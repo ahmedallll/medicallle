@@ -1,0 +1,204 @@
+import React from 'react';
+import {
+  BarChart3,
+  TrendingUp,
+  Users,
+  Stethoscope,
+  CreditCard,
+  CalendarCheck,
+  PieChart,
+  Activity,
+} from 'lucide-react';
+import { StorageRepository } from '../../services/storage';
+import { useTranslation } from '../../i18n/LanguageContext';
+import { formatDZD } from '../../utils/formatters';
+
+export const StatisticsView: React.FC = () => {
+  const { t } = useTranslation();
+  const db = StorageRepository.getDatabase();
+
+  const patients = db.patients.filter((p) => !p.archived);
+  const consultations = db.consultations;
+  const billing = db.billingRecords;
+  const appointments = db.appointments;
+
+  // Demographics
+  const maleCount = patients.filter((p) => p.gender === 'M').length;
+  const femaleCount = patients.filter((p) => p.gender === 'F').length;
+
+  // Revenue totals
+  const totalRevenue = billing.reduce((sum, b) => sum + b.amountPaid, 0);
+
+  // Revenue by method
+  const revenueByMethod: Record<string, number> = {};
+  billing.forEach((b) => {
+    revenueByMethod[b.paymentMethod] = (revenueByMethod[b.paymentMethod] || 0) + b.amountPaid;
+  });
+
+  // Common diagnoses
+  const diagnosisCounts: Record<string, number> = {};
+  consultations.forEach((c) => {
+    if (c.diagnosis) {
+      const d = c.diagnosis.trim();
+      diagnosisCounts[d] = (diagnosisCounts[d] || 0) + 1;
+    }
+  });
+
+  const topDiagnoses = Object.entries(diagnosisCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5);
+
+  // Appointment attendance
+  const totalAppts = appointments.length;
+  const completedAppts = appointments.filter((a) => a.status === 'COMPLETED').length;
+  const cancelledAppts = appointments.filter((a) => a.status === 'CANCELLED' || a.status === 'NO_SHOW').length;
+  const attendanceRate = totalAppts > 0 ? Math.round((completedAppts / totalAppts) * 100) : 100;
+
+  return (
+    <div className="space-y-6">
+      {/* Top Header */}
+      <div>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <BarChart3 className="w-6 h-6 text-blue-600" />
+          {t('statistics.title', 'Statistiques & Bilan d\'Activité')}
+        </h1>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {t('statistics.subtitle', 'Indicateurs de santé du cabinet, flux de patientèle et analyse financière')}
+        </p>
+      </div>
+
+      {/* Top Metric Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-2xs font-bold uppercase tracking-wider">Patientèle Totale</span>
+            <Users className="w-4 h-4 text-blue-600" />
+          </div>
+          <p className="text-2xl font-black text-slate-900 dark:text-white">{patients.length}</p>
+          <span className="text-2xs text-slate-400">Dossiers actifs</span>
+        </div>
+
+        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-2xs font-bold uppercase tracking-wider">Consultations</span>
+            <Stethoscope className="w-4 h-4 text-emerald-600" />
+          </div>
+          <p className="text-2xl font-black text-slate-900 dark:text-white">{consultations.length}</p>
+          <span className="text-2xs text-slate-400">Actes cliniques consignés</span>
+        </div>
+
+        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-2xs font-bold uppercase tracking-wider">Taux de Présence RDV</span>
+            <CalendarCheck className="w-4 h-4 text-purple-600" />
+          </div>
+          <p className="text-2xl font-black text-slate-900 dark:text-white">{attendanceRate}%</p>
+          <span className="text-2xs text-slate-400">{completedAppts} honorés / {cancelledAppts} annulés</span>
+        </div>
+
+        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-2xs font-bold uppercase tracking-wider">Recette Globale</span>
+            <CreditCard className="w-4 h-4 text-amber-600" />
+          </div>
+          <p className="text-xl font-black font-mono text-emerald-600">{formatDZD(totalRevenue)}</p>
+          <span className="text-2xs text-slate-400">Total des encaissements</span>
+        </div>
+      </div>
+
+      {/* Grid of Analytical Panels */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Gender Demographics */}
+        <div className="p-5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+              Répartition par Sexe
+            </h2>
+            <PieChart className="w-4 h-4 text-slate-400" />
+          </div>
+
+          <div className="space-y-3 text-xs">
+            <div>
+              <div className="flex justify-between mb-1">
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Femmes ({femaleCount})</span>
+                <span className="font-mono text-slate-500">
+                  {patients.length > 0 ? Math.round((femaleCount / patients.length) * 100) : 0}%
+                </span>
+              </div>
+              <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                <div
+                  className="bg-pink-500 h-full rounded-full transition-all duration-500"
+                  style={{ width: `${patients.length > 0 ? (femaleCount / patients.length) * 100 : 0}%` }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between mb-1">
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Hommes ({maleCount})</span>
+                <span className="font-mono text-slate-500">
+                  {patients.length > 0 ? Math.round((maleCount / patients.length) * 100) : 0}%
+                </span>
+              </div>
+              <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                <div
+                  className="bg-blue-500 h-full rounded-full transition-all duration-500"
+                  style={{ width: `${patients.length > 0 ? (maleCount / patients.length) * 100 : 0}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Top Diagnoses */}
+        <div className="p-5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+              Pathologies les plus fréquentes
+            </h2>
+            <Activity className="w-4 h-4 text-slate-400" />
+          </div>
+
+          <div className="space-y-2.5 text-xs">
+            {topDiagnoses.length === 0 ? (
+              <p className="text-slate-400 italic text-center py-4">Pas encore assez de données de consultation.</p>
+            ) : (
+              topDiagnoses.map(([diag, count], idx) => (
+                <div key={idx} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                  <span className="font-medium text-slate-800 dark:text-slate-200">{diag}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-bold font-mono text-2xs">
+                    {count} cas
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Payment Methods Breakdown */}
+        <div className="p-5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4 md:col-span-2">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+              Répartition des Règlements par Canal de Paiement
+            </h2>
+            <CreditCard className="w-4 h-4 text-slate-400" />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {Object.entries(revenueByMethod).map(([method, amount]) => (
+              <div key={method} className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-700/60">
+                <span className="text-2xs font-semibold text-slate-500 uppercase">{method}</span>
+                <p className="text-base font-bold font-mono text-slate-900 dark:text-white mt-1">
+                  {formatDZD(amount)}
+                </p>
+                <span className="text-3xs text-slate-400">
+                  {totalRevenue > 0 ? Math.round((amount / totalRevenue) * 100) : 0}% du total
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

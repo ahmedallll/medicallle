@@ -1,0 +1,6 @@
+{
+  "name": "MediFlow DZ — Gestion de Cabinet Médical",
+  "description": "MediFlow DZ — Solution complète de gestion de cabinet médical en Algérie. La gestion médicale, simplement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,538 @@
+import React from 'react';
+import {
+  Users,
+  Stethoscope,
+  CalendarDays,
+  UserCheck,
+  CreditCard,
+  UserPlus,
+  FileSignature,
+  FileText,
+  Clock,
+  ArrowRight,
+  TrendingUp,
+  ChevronRight,
+  AlertCircle,
+  Plus,
+} from 'lucide-react';
+import { StorageRepository } from '../../services/storage';
+import { useTranslation } from '../../i18n/LanguageContext';
+import {
+  formatDZD,
+  formatDateTime,
+  formatWaitingDuration,
+  getAppointmentStatusBadge,
+  getWaitingStatusBadge,
+  calculateAge,
+} from '../../utils/formatters';
+
+interface DashboardViewProps {
+  onNavigate: (module: string) => void;
+  onOpenNewPatient: () => void;
+  onOpenNewConsultation: (patientId?: string) => void;
+  onOpenNewAppointment: () => void;
+  onOpenNewPrescription: () => void;
+  onOpenNewDocument: () => void;
+  onOpenNewPayment: () => void;
+  onSelectPatient: (patientId: string) => void;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  onNavigate,
+  onOpenNewPatient,
+  onOpenNewConsultation,
+  onOpenNewAppointment,
+  onOpenNewPrescription,
+  onOpenNewDocument,
+  onOpenNewPayment,
+  onSelectPatient,
+}) => {
+  const { t, language } = useTranslation();
+  const db = StorageRepository.getDatabase();
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const thisMonthStr = todayStr.slice(0, 7);
+
+  // KPIs
+  const totalPatients = db.patients.filter((p) => !p.archived).length;
+  const newPatientsThisMonth = db.patients.filter(
+    (p) => !p.archived && p.createdAt.startsWith(thisMonthStr)
+  ).length;
+
+  const todayAppointments = db.appointments.filter((a) => a.date === todayStr);
+  const completedConsultationsToday = db.consultations.filter(
+    (c) => c.date.startsWith(todayStr) && c.status === 'FINALIZED'
+  ).length;
+
+  const waitingQueueActive = db.waitingQueue.filter(
+    (q) => q.status === 'WAITING' || q.status === 'CALLED'
+  );
+
+  const todayRevenue = db.billingRecords
+    .filter((b) => b.date.startsWith(todayStr))
+    .reduce((acc, b) => acc + (b.amountPaid || 0), 0);
+
+  // Call next patient handler
+  const handleCallNext = async () => {
+    const res = await StorageRepository.callNextPatient();
+    if (res.success && res.data) {
+      // Refresh by trigger or navigate
+      onNavigate('waiting_room');
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Top Banner / Welcome Strip */}
+      <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 text-white p-5 rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl md:text-2xl font-bold tracking-tight">
+            {db.settings.clinicName || 'Cabinet Médical MediFlow'}
+          </h1>
+          <p className="text-xs md:text-sm text-blue-100 mt-1">
+            {db.settings.doctorName} • {db.settings.specialty} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+          </p>
+        </div>
+
+        {/* Quick CTA to Call Next or TV Mode */}
+        <div className="flex items-center gap-2">
+          {waitingQueueActive.length > 0 ? (
+            <button
+              onClick={handleCallNext}
+              className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold rounded-xl text-xs flex items-center gap-2 shadow-sm transition-transform active:scale-95 cursor-pointer"
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>{t('dash.callNext')} ({waitingQueueActive.length})</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => onOpenNewConsultation()}
+              className="px-4 py-2 bg-white text-blue-700 hover:bg-blue-50 font-bold rounded-xl text-xs flex items-center gap-2 shadow-sm transition-transform active:scale-95 cursor-pointer"
+            >
+              <Stethoscope className="w-4 h-4" />
+              <span>{t('topbar.newConsultation')}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 6 Key Performance Metric Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        {/* Metric 1: Total Patients */}
+        <div
+          onClick={() => onNavigate('patients')}
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-blue-400 dark:hover:border-blue-600 transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {t('dash.totalPatients')}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+              <Users className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="text-2xl font-black font-mono text-slate-900 dark:text-white mt-2">
+            {totalPatients}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1">
+            <span className="text-emerald-600 dark:text-emerald-400 font-bold font-mono">+{newPatientsThisMonth}</span>
+            <span>ce mois</span>
+          </div>
+        </div>
+
+        {/* Metric 2: Today's Appointments */}
+        <div
+          onClick={() => onNavigate('appointments')}
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-blue-400 dark:hover:border-blue-600 transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {t('dash.todayAppointments')}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+              <CalendarDays className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="text-2xl font-black font-mono text-slate-900 dark:text-white mt-2">
+            {todayAppointments.length}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            {todayAppointments.filter((a) => a.status === 'CONFIRMED' || a.status === 'ARRIVED').length} confirmés
+          </div>
+        </div>
+
+        {/* Metric 3: Waiting Queue */}
+        <div
+          onClick={() => onNavigate('waiting_room')}
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-amber-400 dark:hover:border-amber-600 transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {t('dash.waitingPatients')}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+              <UserCheck className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="text-2xl font-black font-mono text-amber-600 dark:text-amber-400 mt-2">
+            {waitingQueueActive.length}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            En salle d'attente
+          </div>
+        </div>
+
+        {/* Metric 4: Completed Consultations */}
+        <div
+          onClick={() => onNavigate('consultations')}
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-blue-400 dark:hover:border-blue-600 transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {t('dash.completedConsultations')}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+              <Stethoscope className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="text-2xl font-black font-mono text-slate-900 dark:text-white mt-2">
+            {completedConsultationsToday}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            Aujourd'hui
+          </div>
+        </div>
+
+        {/* Metric 5: Today's Revenue */}
+        <div
+          onClick={() => onNavigate('billing')}
+          className="col-span-2 md:col-span-2 lg:col-span-2 bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-3.5 rounded-xl shadow-xs hover:shadow-md transition-shadow cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-emerald-100 uppercase tracking-wider">
+              {t('dash.todayRevenue')}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-white/20 text-white flex items-center justify-center">
+              <CreditCard className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="text-2xl font-black font-mono text-white mt-2 tracking-tight">
+            {formatDZD(todayRevenue)}
+          </div>
+          <div className="text-[11px] text-emerald-100 mt-1 flex items-center gap-1">
+            <TrendingUp className="w-3 h-3 text-emerald-200" />
+            <span>Recettes journalières enregistrées</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Quick Action Ribbon */}
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-2">
+          <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <span>{t('dash.quickActions')}</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          <button
+            onClick={onOpenNewPatient}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <UserPlus className="w-5 h-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-blue-600 dark:group-hover:text-blue-400">
+              Nouveau patient
+            </span>
+          </button>
+
+          <button
+            onClick={() => onOpenNewConsultation()}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-900/60 text-teal-600 dark:text-teal-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <Stethoscope className="w-5 h-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-teal-600 dark:group-hover:text-teal-400">
+              Nouvelle consultation
+            </span>
+          </button>
+
+          <button
+            onClick={onOpenNewAppointment}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <CalendarDays className="w-5 h-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+              Nouveau RDV
+            </span>
+          </button>
+
+          <button
+            onClick={onOpenNewPrescription}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-purple-100 dark:bg-purple-900/60 text-purple-600 dark:text-purple-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <FileSignature className="w-5 h-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-purple-600 dark:group-hover:text-purple-400">
+              Nouvelle ordonnance
+            </span>
+          </button>
+
+          <button
+            onClick={onOpenNewDocument}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-900/60 text-amber-600 dark:text-amber-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <FileText className="w-5 h-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-amber-600 dark:group-hover:text-amber-400">
+              Document / Certificat
+            </span>
+          </button>
+
+          <button
+            onClick={onOpenNewPayment}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <CreditCard className="w-5 h-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
+              Encaisser paiement
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Two-Column Workflow Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Left Column: Rendez-vous du jour */}
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden flex flex-col">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950">
+            <div className="flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                {t('dash.todayAppointmentsTitle')} ({todayAppointments.length})
+              </h2>
+            </div>
+            <button
+              onClick={() => onNavigate('appointments')}
+              className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+            >
+              <span>{t('dash.viewCalendar')}</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs flex-1">
+            {todayAppointments.length === 0 ? (
+              <div className="p-12 text-center text-slate-400 dark:text-slate-500">
+                <CalendarDays className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+                <p>{t('dash.noAppointmentsToday')}</p>
+                <button
+                  onClick={onOpenNewAppointment}
+                  className="mt-3 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Prendre un rendez-vous
+                </button>
+              </div>
+            ) : (
+              todayAppointments.map((appt) => {
+                const badge = getAppointmentStatusBadge(appt.status);
+                return (
+                  <div
+                    key={appt.id}
+                    className="p-3.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-12 text-center py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono font-bold text-xs text-blue-700 dark:text-blue-300 shrink-0">
+                        {appt.startTime}
+                      </div>
+                      <div className="min-w-0">
+                        <button
+                          onClick={() => onSelectPatient(appt.patientId)}
+                          className="font-bold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 truncate text-start cursor-pointer block"
+                        >
+                          {appt.patientName}
+                        </button>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {appt.reason}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badge.className}`}>
+                        {badge.label}
+                      </span>
+                      {appt.status !== 'COMPLETED' && (
+                        <button
+                          onClick={() => onOpenNewConsultation(appt.patientId)}
+                          title="Démarrer consultation"
+                          className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer"
+                        >
+                          <Stethoscope className="w-3 h-3" />
+                          <span className="hidden sm:inline">Consulter</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Column: File d'attente en direct */}
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden flex flex-col">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-amber-500" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                {t('dash.waitingRoomTitle')} ({waitingQueueActive.length})
+              </h2>
+            </div>
+            <button
+              onClick={() => onNavigate('waiting_room')}
+              className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+            >
+              <span>Gérer la file</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs flex-1">
+            {waitingQueueActive.length === 0 ? (
+              <div className="p-12 text-center text-slate-400 dark:text-slate-500">
+                <UserCheck className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+                <p>{t('dash.noWaitingPatients')}</p>
+                <button
+                  onClick={() => onNavigate('waiting_room')}
+                  className="mt-3 px-3 py-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Enregistrer une arrivée
+                </button>
+              </div>
+            ) : (
+              waitingQueueActive.map((entry) => {
+                const badge = getWaitingStatusBadge(entry.status);
+                return (
+                  <div
+                    key={entry.id}
+                    className="p-3.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500 text-white font-mono font-black text-sm flex items-center justify-center shrink-0 shadow-xs">
+                        #{entry.ticketNumber}
+                      </div>
+                      <div className="min-w-0">
+                        <button
+                          onClick={() => onSelectPatient(entry.patientId)}
+                          className="font-bold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 truncate text-start cursor-pointer block"
+                        >
+                          {entry.patientName}
+                        </button>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                          <span className="flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-slate-400" />
+                            {formatWaitingDuration(entry.arrivalTime)}
+                          </span>
+                          {entry.isWalkIn ? (
+                            <span className="text-[10px] text-slate-400 font-medium">Sans RDV</span>
+                          ) : (
+                            <span className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">Avec RDV</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badge.className}`}>
+                        {badge.label}
+                      </span>
+                      <button
+                        onClick={() => onOpenNewConsultation(entry.patientId)}
+                        className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer shadow-xs"
+                      >
+                        <Stethoscope className="w-3 h-3" />
+                        <span>Faire entrer</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Row: Recent Activity & Practice Feed */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
+            <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span>{t('dash.recentActivity')}</span>
+          </h2>
+          <button
+            onClick={() => onNavigate('patients')}
+            className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+          >
+            <span>{t('dash.viewPatients')}</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="p-4">
+          {db.consultations.length === 0 && db.prescriptions.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 dark:text-slate-500">
+              {t('dash.noRecentActivity')}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {db.consultations.slice(0, 3).map((c) => (
+                <div
+                  key={c.id}
+                  onClick={() => onSelectPatient(c.patientId)}
+                  className="p-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[10px] mb-1">
+                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{c.reference}</span>
+                    <span>{formatDateTime(c.date)}</span>
+                  </div>
+                  <div className="font-bold text-slate-900 dark:text-white truncate">
+                    {c.patientName}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                    {c.diagnosis || c.reason}
+                  </p>
+                </div>
+              ))}
+
+              {db.prescriptions.slice(0, 3).map((rx) => (
+                <div
+                  key={rx.id}
+                  onClick={() => onNavigate('prescriptions')}
+                  className="p-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[10px] mb-1">
+                    <span className="font-mono font-bold text-purple-600 dark:text-purple-400">{rx.reference}</span>
+                    <span>{rx.date}</span>
+                  </div>
+                  <div className="font-bold text-slate-900 dark:text-white truncate">
+                    {rx.patientName}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                    {rx.items.length} médicament(s) prescrit(s)
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

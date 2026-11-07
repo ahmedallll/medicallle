@@ -1,0 +1,226 @@
+import React, { useState } from 'react';
+import {
+  Pill,
+  Plus,
+  Search,
+  Star,
+  Edit2,
+  Trash2,
+  Filter,
+  CheckCircle2,
+} from 'lucide-react';
+import { StorageRepository } from '../../services/storage';
+import { Medication } from '../../types';
+import { useTranslation } from '../../i18n/LanguageContext';
+import { MedicationModal } from './MedicationModal';
+
+export const MedicationsView: React.FC = () => {
+  const { t } = useTranslation();
+  const [medications, setMedications] = useState<Medication[]>(() =>
+    StorageRepository.getMedications()
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [formFilter, setFormFilter] = useState('');
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [selectedMed, setSelectedMed] = useState<Medication | null>(null);
+
+  const refreshList = () => {
+    setMedications(StorageRepository.getMedications());
+  };
+
+  const toggleFavorite = (med: Medication) => {
+    StorageRepository.saveMedication({
+      ...med,
+      isFavorite: !med.isFavorite,
+    });
+    refreshList();
+  };
+
+  const handleDelete = (id: string) => {
+    if (window.confirm('Voulez-vous vraiment supprimer ce médicament du catalogue ?')) {
+      StorageRepository.deleteMedication(id);
+      refreshList();
+    }
+  };
+
+  const forms = Array.from(new Set(medications.map((m) => m.form))).filter(Boolean);
+
+  const filteredMeds = medications.filter((m) => {
+    const query = searchQuery.toLowerCase();
+    const matchesSearch =
+      !query ||
+      m.commercialName?.toLowerCase().includes(query) ||
+      m.dci?.toLowerCase().includes(query) ||
+      (m.indications && m.indications.toLowerCase().includes(query));
+
+    const matchesForm = !formFilter || m.form === formFilter;
+    const matchesFav = !onlyFavorites || !!m.isFavorite;
+
+    return matchesSearch && matchesForm && matchesFav;
+  });
+
+  return (
+    <div className="space-y-6">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Pill className="w-6 h-6 text-purple-600" />
+            {t('medications.title', 'Catalogue des Médicaments')}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t('medications.subtitle', 'Base de données pharmaceutique, DCI, formes et posologies usuelles')}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedMed(null);
+            setIsModalOpen(true);
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold shadow-sm shadow-purple-500/20 transition-colors"
+        >
+          <Plus className="w-4 h-4" />
+          {t('medications.new', 'Nouveau médicament')}
+        </button>
+      </div>
+
+      {/* Search & Filter Bar */}
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+          <input
+            type="text"
+            placeholder={t('medications.searchPlaceholder', 'Rechercher par nom de marque, DCI, molécule...')}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
+          />
+        </div>
+
+        <select
+          value={formFilter}
+          onChange={(e) => setFormFilter(e.target.value)}
+          className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200"
+        >
+          <option value="">Toutes les formes</option>
+          {forms.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
+
+        <button
+          type="button"
+          onClick={() => setOnlyFavorites(!onlyFavorites)}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border ${
+            onlyFavorites
+              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300'
+              : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <Star className={`w-3.5 h-3.5 ${onlyFavorites ? 'fill-amber-400 text-amber-500' : 'text-slate-400'}`} />
+          Favoris ({medications.filter((m) => m.isFavorite).length})
+        </button>
+      </div>
+
+      {/* Medications Table */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        {filteredMeds.length === 0 ? (
+          <div className="p-12 text-center text-slate-400 text-xs">
+            Aucun médicament trouvé dans le catalogue.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
+                <tr>
+                  <th className="py-3 px-3 text-center w-10">Fav</th>
+                  <th className="py-3 px-4">Nom Commercial</th>
+                  <th className="py-3 px-4">DCI (Molécule)</th>
+                  <th className="py-3 px-4">Forme & Dosage</th>
+                  <th className="py-3 px-4">Posologie Standard</th>
+                  <th className="py-3 px-4">Indications</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredMeds.map((med) => (
+                  <tr
+                    key={med.id}
+                    className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <td className="py-3 px-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => toggleFavorite(med)}
+                        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-300 hover:text-amber-500 transition-colors"
+                      >
+                        <Star
+                          className={`w-4 h-4 ${
+                            med.isFavorite ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
+                          }`}
+                        />
+                      </button>
+                    </td>
+                    <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
+                      {med.commercialName}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">
+                      {med.dci}
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="px-2 py-0.5 rounded-md bg-purple-50 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-medium">
+                        {med.form} • {med.dosage}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-slate-700 dark:text-slate-300 italic">
+                      {med.defaultPosology || '—'}
+                    </td>
+                    <td className="py-3 px-4 text-slate-600 dark:text-slate-400 max-w-xs truncate">
+                      {med.indications || '—'}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMed(med);
+                            setIsModalOpen(true);
+                          }}
+                          className="p-1.5 text-slate-500 hover:text-purple-600 dark:hover:text-purple-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(med.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <MedicationModal
+        isOpen={isModalOpen}
+        onClose={() => {
+          setIsModalOpen(false);
+          setSelectedMed(null);
+        }}
+        medicationToEdit={selectedMed}
+        onSaved={refreshList}
+      />
+    </div>
+  );
+};

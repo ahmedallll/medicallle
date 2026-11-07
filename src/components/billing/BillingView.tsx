@@ -1,0 +1,303 @@
+import React, { useState } from 'react';
+import {
+  CreditCard,
+  Plus,
+  Search,
+  Calendar,
+  Printer,
+  Trash2,
+  TrendingUp,
+  AlertCircle,
+  CheckCircle,
+  Clock,
+  Filter,
+} from 'lucide-react';
+import { StorageRepository } from '../../services/storage';
+import { BillingRecord } from '../../types';
+import { useTranslation } from '../../i18n/LanguageContext';
+import { formatDZD, formatDate } from '../../utils/formatters';
+import { BillingModal } from './BillingModal';
+
+export const BillingView: React.FC = () => {
+  const { t, language } = useTranslation();
+  const db = StorageRepository.getDatabase();
+  const patients = db.patients;
+
+  const [records, setRecords] = useState<BillingRecord[]>(() =>
+    StorageRepository.getBillingRecords().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  );
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [selectedRecord, setSelectedRecord] = useState<BillingRecord | null>(null);
+
+  const refreshList = () => {
+    setRecords(
+      StorageRepository.getBillingRecords().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    );
+  };
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const thisMonthStr = todayStr.slice(0, 7);
+
+  const todayRevenue = records
+    .filter((r) => r.date === todayStr)
+    .reduce((sum, r) => sum + r.amountPaid, 0);
+
+  const monthRevenue = records
+    .filter((r) => r.date.startsWith(thisMonthStr))
+    .reduce((sum, r) => sum + r.amountPaid, 0);
+
+  const totalOutstandingDebt = records.reduce((sum, r) => {
+    const balance = Math.max(0, r.totalAmount - r.amountPaid);
+    return sum + balance;
+  }, 0);
+
+  const handleDelete = (id: string) => {
+    if (window.confirm('Voulez-vous vraiment supprimer cet enregistrement de caisse ?')) {
+      StorageRepository.deleteBillingRecord(id);
+      refreshList();
+    }
+  };
+
+  const filteredRecords = records.filter((r) => {
+    const patient = patients.find((p) => p.id === r.patientId);
+    const patientName = patient ? `${patient.lastName} ${patient.firstName}`.toLowerCase() : '';
+    const query = searchQuery.toLowerCase();
+
+    const matchesSearch =
+      !query ||
+      r.reference.toLowerCase().includes(query) ||
+      patientName.includes(query) ||
+      r.paymentMethod.toLowerCase().includes(query);
+
+    const matchesStatus = statusFilter === 'ALL' || r.status === statusFilter;
+
+    return matchesSearch && matchesStatus;
+  });
+
+  return (
+    <div className="space-y-6">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <CreditCard className="w-6 h-6 text-emerald-600" />
+            {t('billing.title', 'Caisse & Facturation Médicale')}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t('billing.subtitle', 'Suivi des encaissements journaliers, honoraires médicaux et créances patients')}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedRecord(null);
+            setIsModalOpen(true);
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm shadow-emerald-500/20 transition-colors"
+        >
+          <Plus className="w-4 h-4" />
+          {t('billing.new', 'Nouvel encaissement')}
+        </button>
+      </div>
+
+      {/* KPI Financial Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <span className="text-2xs font-bold uppercase tracking-wider text-slate-500">
+            Recettes encaissées aujourd'hui
+          </span>
+          <div className="text-2xl font-black font-mono text-emerald-600 mt-1">
+            {formatDZD(todayRevenue)}
+          </div>
+          <p className="text-2xs text-slate-400 mt-1">
+            Date du jour : {formatDate(todayStr, language)}
+          </p>
+        </div>
+
+        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <span className="text-2xs font-bold uppercase tracking-wider text-slate-500">
+            Total du mois en cours
+          </span>
+          <div className="text-2xl font-black font-mono text-blue-600 mt-1">
+            {formatDZD(monthRevenue)}
+          </div>
+          <p className="text-2xs text-slate-400 mt-1">
+            Cumul des actes facturés ce mois-ci
+          </p>
+        </div>
+
+        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <span className="text-2xs font-bold uppercase tracking-wider text-rose-500">
+            Créances & Reste dû patients
+          </span>
+          <div className="text-2xl font-black font-mono text-rose-600 mt-1">
+            {formatDZD(totalOutstandingDebt)}
+          </div>
+          <p className="text-2xs text-slate-400 mt-1">
+            Montants restants à recouvrer
+          </p>
+        </div>
+      </div>
+
+      {/* Filter and Search Bar */}
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Rechercher par patient, référence FAC, mode de paiement..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
+          />
+        </div>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200"
+        >
+          <option value="ALL">Tous les règlements</option>
+          <option value="PAID">Réglés intégralement</option>
+          <option value="PARTIAL">Partiellement réglés</option>
+          <option value="PENDING">En attente / Impayés</option>
+        </select>
+      </div>
+
+      {/* Billing Ledger Table */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        {filteredRecords.length === 0 ? (
+          <div className="p-12 text-center text-slate-400 text-xs">
+            Aucun enregistrement de caisse trouvé.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
+                <tr>
+                  <th className="py-3 px-4">Réf.</th>
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4">Patient</th>
+                  <th className="py-3 px-4">Actes réalisés</th>
+                  <th className="py-3 px-4">Mode</th>
+                  <th className="py-3 px-4 text-right">Net à Payer</th>
+                  <th className="py-3 px-4 text-right">Encaissé</th>
+                  <th className="py-3 px-4 text-right">Reste dû</th>
+                  <th className="py-3 px-4 text-center">Statut</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredRecords.map((record) => {
+                  const patient = patients.find((p) => p.id === record.patientId);
+                  const balanceDue = Math.max(0, record.totalAmount - record.amountPaid);
+
+                  return (
+                    <tr
+                      key={record.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="py-3 px-4 font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                        {record.reference}
+                      </td>
+
+                      <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
+                        {formatDate(record.date, language)}
+                      </td>
+
+                      <td className="py-3 px-4">
+                        {patient ? (
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {patient.lastName.toUpperCase()} {patient.firstName}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic">Inconnu</span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 text-slate-700 dark:text-slate-300 max-w-xs truncate">
+                        {record.acts.map((a) => a.actName).join(', ')}
+                      </td>
+
+                      <td className="py-3 px-4">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-2xs font-semibold text-slate-700 dark:text-slate-300">
+                          {record.paymentMethod}
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white">
+                        {formatDZD(record.totalAmount)}
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-mono font-bold text-emerald-600">
+                        {formatDZD(record.amountPaid)}
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-rose-600">
+                        {balanceDue > 0 ? formatDZD(balanceDue) : '—'}
+                      </td>
+
+                      <td className="py-3 px-4 text-center">
+                        {record.status === 'PAID' ? (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-2xs">
+                            Réglé
+                          </span>
+                        ) : record.status === 'PARTIAL' ? (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 font-bold text-2xs">
+                            Partiel
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-bold text-2xs">
+                            Impayé
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            title="Reçu de caisse"
+                            onClick={() => {
+                              setSelectedRecord(record);
+                              setIsModalOpen(true);
+                            }}
+                            className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Supprimer"
+                            onClick={() => handleDelete(record.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <BillingModal
+        isOpen={isModalOpen}
+        onClose={() => {
+          setIsModalOpen(false);
+          setSelectedRecord(null);
+        }}
+        billingToEdit={selectedRecord}
+        onSaved={refreshList}
+      />
+    </div>
+  );
+};

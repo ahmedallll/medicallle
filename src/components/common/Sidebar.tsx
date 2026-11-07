@@ -1,0 +1,198 @@
+import React from 'react';
+import {
+  LayoutDashboard,
+  Users,
+  Stethoscope,
+  FileSignature,
+  Pill,
+  CalendarDays,
+  UserCheck,
+  FileText,
+  CreditCard,
+  BarChart3,
+  MessageSquare,
+  Database,
+  Settings,
+  ShieldCheck,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+} from 'lucide-react';
+import { StorageRepository } from '../../services/storage';
+import { useTranslation } from '../../i18n/LanguageContext';
+import { MediFlowLogo } from './MediFlowLogo';
+
+interface SidebarProps {
+  activeModule: string;
+  onSelectModule: (module: string) => void;
+  isCollapsed: boolean;
+  onToggleCollapse: () => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeModule,
+  onSelectModule,
+  isCollapsed,
+  onToggleCollapse,
+}) => {
+  const { t, dir } = useTranslation();
+
+  // Read live counters for waiting room and today's appointments
+  const db = StorageRepository.getDatabase();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const waitingCount = db.waitingQueue.filter((q) => q.status === 'WAITING' || q.status === 'CALLED').length;
+  const todayApptsCount = db.appointments.filter(
+    (a) => a.date === todayStr && a.status !== 'COMPLETED' && a.status !== 'CANCELLED'
+  ).length;
+  const unreadMessagesCount = db.internalMessages.filter((m) => !m.isRead).length;
+
+  const menuSections = [
+    {
+      title: t('nav.activity', 'Activité'),
+      items: [
+        { id: 'dashboard', label: t('nav.dashboard', 'Tableau de bord'), icon: LayoutDashboard },
+        { id: 'patients', label: t('nav.patients', 'Patients'), icon: Users },
+        { id: 'consultations', label: t('nav.consultations', 'Consultations'), icon: Stethoscope },
+        { id: 'prescriptions', label: t('nav.prescriptions', 'Ordonnances'), icon: FileSignature },
+        { id: 'medications', label: t('nav.medications', 'Médicaments'), icon: Pill },
+      ],
+    },
+    {
+      title: t('nav.organization', 'Organisation'),
+      items: [
+        {
+          id: 'appointments',
+          label: t('nav.appointments', 'Planning / Rendez-vous'),
+          icon: CalendarDays,
+          badge: todayApptsCount > 0 ? todayApptsCount : undefined,
+          badgeClass: 'bg-blue-600 text-white',
+        },
+        {
+          id: 'waiting_room',
+          label: t('nav.waitingRoom', 'File d\'attente'),
+          icon: UserCheck,
+          badge: waitingCount > 0 ? waitingCount : undefined,
+          badgeClass: 'bg-amber-500 text-white font-bold',
+        },
+        { id: 'documents', label: t('nav.medicalDocuments', 'Documents médicaux'), icon: FileText },
+      ],
+    },
+    {
+      title: t('nav.management', 'Gestion'),
+      items: [
+        { id: 'billing', label: t('nav.billing', 'Caisse / Facturation'), icon: CreditCard },
+        { id: 'statistics', label: t('nav.statistics', 'Statistiques'), icon: BarChart3 },
+        {
+          id: 'messages',
+          label: t('nav.internalMessages', 'Messages internes'),
+          icon: MessageSquare,
+          badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined,
+          badgeClass: 'bg-rose-500 text-white',
+        },
+      ],
+    },
+    {
+      title: t('nav.administration', 'Administration'),
+      items: [
+        { id: 'backup', label: t('nav.backup', 'Sauvegarde & Données'), icon: Database },
+        { id: 'settings', label: t('nav.settings', 'Paramètres du cabinet'), icon: Settings },
+        { id: 'users', label: t('nav.users', 'Gestion des utilisateurs'), icon: ShieldCheck },
+        { id: 'about_license', label: t('nav.aboutLicense', 'Licence & À propos'), icon: Info },
+      ],
+    },
+  ];
+
+  return (
+    <aside
+      dir={dir}
+      className={`relative flex flex-col justify-between transition-all duration-200 z-20 shrink-0 select-none bg-white dark:bg-slate-900 border-e border-slate-200 dark:border-slate-800 shadow-xs text-slate-700 dark:text-slate-200 ${
+        isCollapsed ? 'w-16' : 'w-60'
+      }`}
+    >
+      {/* Brand Header */}
+      <div
+        className="h-16 px-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0"
+      >
+        <button
+          onClick={() => onSelectModule('dashboard')}
+          className="focus:outline-none cursor-pointer flex items-center justify-center w-full"
+        >
+          <MediFlowLogo isCollapsed={isCollapsed} size="sm" />
+        </button>
+      </div>
+
+      {/* Navigation Menu */}
+      <div className="p-2.5 space-y-4 overflow-y-auto flex-1 scrollbar-none">
+        {menuSections.map((section, sIdx) => (
+          <div key={sIdx} className="space-y-1">
+            {!isCollapsed && (
+              <div className="px-2.5 pt-1 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {section.title}
+              </div>
+            )}
+            {section.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeModule === item.id;
+
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => onSelectModule(item.id)}
+                  aria-label={item.label}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold transition-all relative cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 font-bold border border-blue-200/80 dark:border-blue-900 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {/* Subtle active indicator bar */}
+                  {isActive && (
+                    <span className="absolute start-0 top-1.5 bottom-1.5 w-1 bg-blue-600 rounded-r shadow-xs" />
+                  )}
+
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      isActive ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  />
+
+                  {!isCollapsed && (
+                    <span className="truncate flex-1 text-start">{item.label}</span>
+                  )}
+
+                  {!isCollapsed && item.badge !== undefined && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                        item.badgeClass || 'bg-blue-600 text-white'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      {/* Collapse Toggle Footer */}
+      <div className="p-2 border-t border-slate-200 dark:border-slate-800 shrink-0">
+        <button
+          onClick={onToggleCollapse}
+          className="w-full p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all flex items-center justify-center text-xs font-medium cursor-pointer"
+          title={isCollapsed ? t('nav.expandSidebar', 'Déplier le menu') : t('nav.collapseSidebar', 'Réduire le volet')}
+        >
+          {isCollapsed ? (
+            <ChevronRight className="w-4 h-4" />
+          ) : (
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+              <ChevronLeft className="w-4 h-4" />
+              <span>{t('nav.collapseSidebar', 'Réduire le volet')}</span>
+            </div>
+          )}
+        </button>
+      </div>
+    </aside>
+  );
+};
