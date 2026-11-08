@@ -269,8 +269,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
         const extractionResult = await VisionExtractionService.analyzeImage(
           activeCategory,
           attachedImages.map((i) => i.file),
-          text,
-          thinkingMode
+          text
         );
 
         setConnectionStatus('available');
@@ -806,7 +805,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
                             <span>Tableau isolé (Stage A & B)</span>
                           </span>
                           <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-bold border border-blue-200/60">
-                            {result.dataRowCount} {result.dataRowCount === 1 ? 'ligne détectée' : 'lignes détectées'}
+                            {result.totalDetected} {result.totalDetected === 1 ? 'ligne détectée' : 'lignes détectées'}
                           </span>
                           <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold border border-emerald-200/60">
                             {result.rows.length} {result.rows.length === 1 ? 'enregistrement extrait' : 'enregistrements extraits'}
@@ -825,10 +824,10 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
                         </div>
 
                         {/* Discrepancy warning banner */}
-                        {result.discrepancyWarning && (
+                        {result.uncertainCount > 0 && (
                           <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
                             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                            <span>{result.discrepancyWarning}</span>
+                            <span>{result.uncertainCount} enregistrements contiennent des champs incertains nécessitant une vérification.</span>
                           </div>
                         )}
 
