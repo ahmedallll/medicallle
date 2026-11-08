@@ -9,8 +9,11 @@ import {
   Eye,
   User,
   Filter,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { Prescription } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDate } from '../../utils/formatters';
@@ -27,6 +30,7 @@ export const PrescriptionsView: React.FC = () => {
   const [dateFilter, setDateFilter] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedPrescription, setSelectedPrescription] = useState<Prescription | null>(null);
+  const [prescriptionToArchive, setPrescriptionToArchive] = useState<Prescription | null>(null);
 
   const patients = db.patients;
 
@@ -54,9 +58,13 @@ export const PrescriptionsView: React.FC = () => {
     return matchesSearch && matchesDate;
   });
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (window.confirm(t('prescriptions.confirmDelete', 'Voulez-vous vraiment supprimer cette ordonnance ?'))) {
-      StorageRepository.deletePrescription(id);
+      const res = await StorageRepository.deletePrescription(id);
+      if (!res.success) {
+        alert(res.error || 'Erreur lors de la suppression de l\'ordonnance.');
+        return;
+      }
       refreshList();
     }
   };
@@ -200,6 +208,14 @@ export const PrescriptionsView: React.FC = () => {
                           </button>
                           <button
                             type="button"
+                            title="Archiver"
+                            onClick={() => setPrescriptionToArchive(presc)}
+                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                          >
+                            <Archive className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
                             title="Supprimer"
                             onClick={() => handleDelete(presc.id)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
@@ -227,6 +243,22 @@ export const PrescriptionsView: React.FC = () => {
         prescriptionToEdit={selectedPrescription}
         onSaved={refreshList}
       />
+
+      {prescriptionToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(prescriptionToArchive)}
+          onClose={() => setPrescriptionToArchive(null)}
+          module="prescriptions"
+          itemName={`Ordonnance ${prescriptionToArchive.patientName}`}
+          itemReference={prescriptionToArchive.reference}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('prescriptions', prescriptionToArchive.id, reason);
+            if (res.success) {
+              refreshList();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

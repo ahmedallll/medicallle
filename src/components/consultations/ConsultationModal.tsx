@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Save,
@@ -14,6 +15,8 @@ import {
   ArrowRight,
   ArrowLeft,
   Calendar,
+  UserPlus,
+  Search,
 } from 'lucide-react';
 import { Consultation, MedicalVitals, ConsultationStatus, Patient } from '../../types';
 import { StorageRepository } from '../../services/storage';
@@ -26,6 +29,7 @@ interface ConsultationModalProps {
   onSave: (data: Omit<Consultation, 'id' | 'reference' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   preselectedPatientId?: string;
   consultationToEdit?: Consultation | null;
+  onOpenNewPatient?: () => void;
 }
 
 export const ConsultationModal: React.FC<ConsultationModalProps> = ({
@@ -34,54 +38,46 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
   onSave,
   preselectedPatientId,
   consultationToEdit,
+  onOpenNewPatient,
 }) => {
   const { t } = useTranslation();
-  const db = StorageRepository.getDatabase();
-  const patients = db.patients.filter((p) => !p.archived);
 
-  // Stepper state
+  const [patients, setPatients] = useState<Patient[]>([]);
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
-  // Step 1: Patient
-  const [patientId, setPatientId] = useState(preselectedPatientId || '');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 16));
+  const [patientId, setPatientId] = useState<string>('');
+  const [patientSearchQuery, setPatientSearchQuery] = useState<string>('');
+  const [showPatientDropdown, setShowPatientDropdown] = useState<boolean>(false);
+  const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 16));
 
-  // Step 2: Vitals
   const [systolicBp, setSystolicBp] = useState<string>('');
   const [diastolicBp, setDiastolicBp] = useState<string>('');
   const [weight, setWeight] = useState<string>('');
   const [height, setHeight] = useState<string>('');
-  const [temperature, setTemperature] = useState<string>('');
-  const [heartRate, setHeartRate] = useState<string>('');
+  const [temperature, setTemperature] = useState<string>('37.0');
+  const [heartRate, setHeartRate] = useState<string>('72');
   const [bloodSugar, setBloodSugar] = useState<string>('');
-  const [spO2, setSpO2] = useState<string>('');
+  const [spO2, setSpO2] = useState<string>('98');
 
-  // Step 3: Clinical & Examination
-  const [reason, setReason] = useState('');
-  const [relevantHistory, setRelevantHistory] = useState('');
-  const [clinicalExamination, setClinicalExamination] = useState('');
-  const [observations, setObservations] = useState('');
-  const [diagnosis, setDiagnosis] = useState('');
-  const [actionPlan, setActionPlan] = useState('');
-  const [plannedTreatment, setPlannedTreatment] = useState('');
-  const [recommendations, setRecommendations] = useState('');
-  const [followUpDate, setFollowUpDate] = useState('');
+  const [reason, setReason] = useState<string>('');
+  const [relevantHistory, setRelevantHistory] = useState<string>('');
+  const [clinicalExamination, setClinicalExamination] = useState<string>('');
+  const [observations, setObservations] = useState<string>('');
+  const [diagnosis, setDiagnosis] = useState<string>('');
+  const [actionPlan, setActionPlan] = useState<string>('');
+  const [plannedTreatment, setPlannedTreatment] = useState<string>('');
+  const [recommendations, setRecommendations] = useState<string>('');
+  const [followUpDate, setFollowUpDate] = useState<string>('');
   const [fee, setFee] = useState<number>(2000);
   const [billingStatus, setBillingStatus] = useState<'PAID' | 'UNPAID' | 'PARTIAL'>('PAID');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Selected patient object
-  const selectedPatient = patients.find((p) => p.id === patientId);
-
-  // Computed BMI
-  const numWeight = weight ? parseFloat(weight) : undefined;
-  const numHeight = height ? parseFloat(height) : undefined;
-  const bmi = calculateBMI(numWeight, numHeight);
-  const bmiCategory = bmi ? getBMICategory(bmi) : null;
-
   useEffect(() => {
+    const list = (StorageRepository.getPatients() as any[]).filter((p: any) => !p.archived && p.id);
+    setPatients(list);
+
     if (consultationToEdit) {
       setPatientId(consultationToEdit.patientId);
       setDate(consultationToEdit.date.slice(0, 16));
@@ -105,7 +101,13 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
       setFee(consultationToEdit.fee || 2000);
       setBillingStatus(consultationToEdit.billingStatus || 'PAID');
     } else {
-      setPatientId(preselectedPatientId || '');
+      if (preselectedPatientId && list.some((p: any) => p.id === preselectedPatientId)) {
+        setPatientId(preselectedPatientId);
+      } else {
+        setPatientId('');
+      }
+      setPatientSearchQuery('');
+      setShowPatientDropdown(false);
       setDate(new Date().toISOString().slice(0, 16));
       setSystolicBp('');
       setDiastolicBp('');
@@ -131,11 +133,56 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
     setError(null);
   }, [consultationToEdit, preselectedPatientId, isOpen]);
 
+  useEffect(() => {
+    if (preselectedPatientId) {
+      setPatientId(preselectedPatientId);
+    }
+  }, [preselectedPatientId]);
+
   if (!isOpen) return null;
 
+  const filteredPatients = patients.filter((p) => {
+    const q = patientSearchQuery.toLowerCase().trim();
+    if (!q) return true;
+    const fullName = `${p.lastName} ${p.firstName}`.toLowerCase();
+    const reverseName = `${p.firstName} ${p.lastName}`.toLowerCase();
+    return (
+      fullName.includes(q) ||
+      reverseName.includes(q) ||
+      p.phone.includes(q) ||
+      p.reference.toLowerCase().includes(q)
+    );
+  }).slice(0, 8);
+
+  const handleNext = () => {
+    if (step === 1) {
+      if (!patientId || !patientId.trim()) {
+        setError('Veuillez sélectionner un patient avant de continuer.');
+        return;
+      }
+      const found = patients.find((p) => p.id === patientId);
+      if (!found) {
+        setError('Le patient sélectionné est introuvable. Veuillez le sélectionner à nouveau.');
+        return;
+      }
+      setError(null);
+      setStep(2);
+    } else if (step === 2) {
+      setError(null);
+      setStep(3);
+    }
+  };
+
+  const selectedPatient = patients.find((p) => p.id === patientId);
+
+  const numWeight = weight ? parseFloat(weight) : undefined;
+  const numHeight = height ? parseFloat(height) : undefined;
+  const bmi = calculateBMI(numWeight, numHeight);
+  const bmiCategory = bmi ? getBMICategory(bmi) : null;
+
   const handleSave = async (status: ConsultationStatus) => {
-    if (!patientId) {
-      setError(t('consultations.selectPatient'));
+    if (!patientId || !patientId.trim()) {
+      setError('Veuillez sélectionner un patient.');
       setStep(1);
       return;
     }
@@ -144,10 +191,16 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
       setStep(3);
       return;
     }
+    if (!diagnosis.trim()) {
+      setError(t('consultations.diagnosis') + ' ' + t('common.required'));
+      setStep(3);
+      return;
+    }
 
     const patient = patients.find((p) => p.id === patientId);
     if (!patient) {
       setError('Patient introuvable.');
+      setStep(1);
       return;
     }
 
@@ -194,7 +247,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl overflow-hidden my-6 flex flex-col max-h-[92vh]">
         {/* Modal Header */}
@@ -212,8 +265,9 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -235,7 +289,14 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setStep(2)}
+            onClick={() => {
+              if (!patientId) {
+                setError('Veuillez sélectionner un patient avant de continuer.');
+                return;
+              }
+              setError(null);
+              setStep(2);
+            }}
             className={`py-3 px-4 flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               step === 2
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-900'
@@ -247,7 +308,14 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setStep(3)}
+            onClick={() => {
+              if (!patientId) {
+                setError('Veuillez sélectionner un patient avant de continuer.');
+                return;
+              }
+              setError(null);
+              setStep(3);
+            }}
             className={`py-3 px-4 flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               step === 3
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-900'
@@ -262,7 +330,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
         {/* Modal Form Content */}
         <div className="p-6 overflow-y-auto flex-1 space-y-6 text-xs">
           {error && (
-            <div className="p-3 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs flex items-center gap-2">
+            <div className="p-3 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs flex items-center gap-2 font-medium shadow-xs">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -271,40 +339,120 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
           {/* STEP 1: PATIENT SELECTION */}
           {step === 1 && (
             <div className="space-y-4">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <div className="flex items-center justify-between">
+                <label className="block font-bold text-slate-700 dark:text-slate-300">
                   {t('consultations.selectPatient')} *
                 </label>
-                <select
-                  value={patientId}
-                  onChange={(e) => setPatientId(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-sm"
-                >
-                  <option value="">-- Choisir un patient dans le registre --</option>
-                  {patients.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.lastName.toUpperCase()} {p.firstName} ({p.reference}) - Tél: {p.phone}
-                    </option>
-                  ))}
-                </select>
+                {onOpenNewPatient && (
+                  <button
+                    type="button"
+                    onClick={onOpenNewPatient}
+                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-transform active:scale-95 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> + Nouveau patient
+                  </button>
+                )}
               </div>
 
-              {selectedPatient && (
-                <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 space-y-2">
+              {!selectedPatient ? (
+                <div className="relative">
+                  <div className="relative flex items-center">
+                    <Search className="w-4 h-4 absolute start-3 text-slate-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={patientSearchQuery}
+                      onChange={(e) => {
+                        setPatientSearchQuery(e.target.value);
+                        setShowPatientDropdown(true);
+                      }}
+                      onFocus={() => setShowPatientDropdown(true)}
+                      placeholder="Rechercher par nom, prénom, téléphone ou référence..."
+                      className="w-full ps-9 pe-3 py-2.5 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                  </div>
+
+                  {showPatientDropdown && (
+                    <div className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden z-50 max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredPatients.length === 0 ? (
+                        <div className="p-4 text-center space-y-2">
+                          <p className="text-slate-500 text-xs">Aucun patient trouvé pour « {patientSearchQuery} »</p>
+                          {onOpenNewPatient && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowPatientDropdown(false);
+                                onOpenNewPatient();
+                              }}
+                              className="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" /> Créer ce patient
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        filteredPatients.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setPatientId(p.id);
+                              setPatientSearchQuery('');
+                              setShowPatientDropdown(false);
+                              setError(null);
+                            }}
+                            className="w-full p-3 text-start hover:bg-blue-50/70 dark:hover:bg-slate-800 flex items-center justify-between transition-colors cursor-pointer group"
+                          >
+                            <div>
+                              <div className="font-bold text-slate-900 dark:text-white group-hover:text-blue-600 transition-colors text-xs">
+                                {p.lastName.toUpperCase()} {p.firstName}
+                              </div>
+                              <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5 font-mono">
+                                <span className="text-blue-600 dark:text-blue-400 font-semibold">{p.reference}</span>
+                                <span>•</span>
+                                <span>{p.phone || 'Pas de tél'}</span>
+                                <span>•</span>
+                                <span>{p.gender === 'M' ? 'H' : 'F'}</span>
+                              </div>
+                            </div>
+                            <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 group-hover:translate-x-1 transition-transform">
+                              Sélectionner →
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 space-y-2 animate-in fade-in duration-150">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-blue-900 dark:text-blue-100 text-sm">
+                    <span className="font-bold text-blue-900 dark:text-blue-100 text-sm flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                       {selectedPatient.lastName.toUpperCase()} {selectedPatient.firstName}
                     </span>
-                    <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-300">
-                      {selectedPatient.reference}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-300">
+                        {selectedPatient.reference}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPatientId('');
+                          setPatientSearchQuery('');
+                          setShowPatientDropdown(true);
+                        }}
+                        className="px-2.5 py-1 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg text-[11px] font-bold border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                      >
+                        Changer de patient
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                     <div>Sexe: {selectedPatient.gender === 'M' ? 'Homme' : 'Femme'}</div>
-                    <div>Tél: {selectedPatient.phone}</div>
+                    <div>Tél: {selectedPatient.phone || '-'}</div>
                     <div>Groupe: {selectedPatient.bloodGroup || 'Inconnu'}</div>
-                    <div>Dossier créé: {selectedPatient.createdAt.slice(0, 10)}</div>
+                    <div>Naissance: {selectedPatient.birthDate || '-'}</div>
                   </div>
 
                   {selectedPatient.allergies && selectedPatient.allergies.length > 0 && (
@@ -358,7 +506,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                {/* Blood Pressure Systolic */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Tension Systolique (mmHg)
@@ -372,7 +519,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                   />
                 </div>
 
-                {/* Blood Pressure Diastolic */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Tension Diastolique (mmHg)
@@ -386,7 +532,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                   />
                 </div>
 
-                {/* Heart Rate */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Pouls (bpm)
@@ -400,7 +545,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                   />
                 </div>
 
-                {/* Temperature */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Température (°C)
@@ -417,7 +561,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                {/* Weight */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Poids (kg)
@@ -432,7 +575,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                   />
                 </div>
 
-                {/* Height */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Taille (cm)
@@ -446,7 +588,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                   />
                 </div>
 
-                {/* Blood Sugar */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Glycémie (g/L)
@@ -461,7 +602,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                   />
                 </div>
 
-                {/* SpO2 */}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Saturation SpO2 (%)
@@ -476,7 +616,6 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                 </div>
               </div>
 
-              {/* Automatic BMI Result Card */}
               {bmi && bmiCategory && (
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
                   <div>
@@ -619,7 +758,10 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
             {step > 1 && (
               <button
                 type="button"
-                onClick={() => setStep((s) => (s - 1) as any)}
+                onClick={() => {
+                  setError(null);
+                  setStep((s) => (s - 1) as any);
+                }}
                 className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" /> Précédent
@@ -631,14 +773,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
             {step < 3 ? (
               <button
                 type="button"
-                onClick={() => {
-                  if (step === 1 && !patientId) {
-                    setError('Veuillez sélectionner un patient.');
-                    return;
-                  }
-                  setError(null);
-                  setStep((s) => (s + 1) as any);
-                }}
+                onClick={handleNext}
                 className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-transform active:scale-95 cursor-pointer"
               >
                 Suivant <ArrowRight className="w-3.5 h-3.5" />
@@ -669,6 +804,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

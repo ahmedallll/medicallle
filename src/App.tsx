@@ -32,6 +32,7 @@ import { InternalMessagesView } from './components/messages/InternalMessagesView
 import { SettingsView } from './components/settings/SettingsView';
 import { UsersView } from './components/users/UsersView';
 import { AboutLicenseView } from './components/about/AboutLicenseView';
+import { ArchivesView } from './components/archive/ArchivesView';
 
 // Modals
 import { PatientModal } from './components/patients/PatientModal';
@@ -42,6 +43,11 @@ import { AppointmentModal } from './components/appointments/AppointmentModal';
 import { DocumentModal } from './components/documents/DocumentModal';
 import { BillingModal } from './components/billing/BillingModal';
 import { WaitingTvModal } from './components/waiting/WaitingTvModal';
+import { AIAssistantModal } from './components/ai/AIAssistantModal';
+
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { FirstRunSetupWizard } from './components/setup/FirstRunSetupWizard';
+import { LoginView, LockScreenModal } from './components/auth/LoginView';
 
 export default function App() {
   return (
@@ -50,7 +56,9 @@ export default function App() {
         <LanguageProvider>
           <LicenseProvider>
             <ShortcutProvider>
-              <AppBootGate />
+              <AuthProvider>
+                <AppBootGate />
+              </AuthProvider>
             </ShortcutProvider>
           </LicenseProvider>
         </LanguageProvider>
@@ -60,8 +68,9 @@ export default function App() {
 }
 
 function AppBootGate() {
-  const { isVerifying, isValid, deviceId } = useLicense();
+  const { isVerifying, isValid, deviceId, activateKey, verifyError, isActivating } = useLicense();
   const { setLanguage } = useTranslation();
+  const { isSetupComplete, isCheckingSetup, isAuthenticated, isLocked, refreshSetupStatus } = useAuth();
 
   const [isStorageReady, setIsStorageReady] = useState(false);
   const [initStep, setInitStep] = useState<'initializing' | 'loading' | 'ready'>('initializing');
@@ -108,21 +117,67 @@ function AppBootGate() {
     return cleanup;
   }, [startStorageInit]);
 
-  const isBootstrapping = (!isStorageReady && !initError) || isVerifying;
+  const isBootstrapping = (!isStorageReady && !initError) || isVerifying || isCheckingSetup;
 
-  if (isBootstrapping || initError) {
+  if (isBootstrapping) {
     return (
       <StartupSplashScreen
         statusStep={initStep}
-        error={initError}
+        error={null}
         onRetry={startStorageInit}
-        onContinueAnyway={() => setIsStorageReady(true)}
         isLicenseRequired={false}
       />
     );
   }
 
-  return <MainContent />;
+  if (initError) {
+    return (
+      <StartupSplashScreen
+        statusStep={initStep}
+        error={initError}
+        onRetry={startStorageInit}
+        isLicenseRequired={false}
+      />
+    );
+  }
+
+  const isPreviewMode = import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === 'true' || import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === '1';
+  const effectiveIsValid = isPreviewMode ? false : isValid;
+
+  if (!effectiveIsValid) {
+    return (
+      <StartupSplashScreen
+        statusStep={'ready'}
+        error={null}
+        isLicenseRequired={true}
+        isActivating={isActivating}
+        licenseError={verifyError}
+        deviceId={deviceId}
+        onActivate={async (key) => {
+          if (isPreviewMode) {
+            await new Promise((r) => setTimeout(r, 800));
+            return { success: true };
+          }
+          return activateKey(key);
+        }}
+      />
+    );
+  }
+
+  if (!isSetupComplete) {
+    return <FirstRunSetupWizard onSetupCompleted={() => refreshSetupStatus()} />;
+  }
+
+  if (!isAuthenticated) {
+    return <LoginView />;
+  }
+
+  return (
+    <>
+      <MainContent />
+      {isLocked && <LockScreenModal />}
+    </>
+  );
 }
 
 function MainContent() {
@@ -138,6 +193,7 @@ function MainContent() {
     'billing',
     'statistics',
     'messages',
+    'archives',
     'backup',
     'settings',
     'users',
@@ -167,7 +223,13 @@ function MainContent() {
     }
   }, [activeModule]);
 
-  // Global modals state
+  // Global modals state & coordination
+  const [dataRefreshKey, setDataRefreshKey] = useState(0);
+  const [pendingQuickAction, setPendingQuickAction] = useState<
+    'consultation' | 'appointment' | 'prescription' | 'document' | 'payment' | null
+  >(null);
+  const [patientModalNotice, setPatientModalNotice] = useState<string | undefined>(undefined);
+
   const [isPatientModalOpen, setIsPatientModalOpen] = useState(false);
   const [patientToEdit, setPatientToEdit] = useState<Patient | null>(null);
 
@@ -190,6 +252,28 @@ function MainContent() {
   const [billingPatientId, setBillingPatientId] = useState<string | undefined>(undefined);
 
   const [isTvModalOpen, setIsTvModalOpen] = useState(false);
+  const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
+
+  const closeAllModals = useCallback(() => {
+    setIsPatientModalOpen(false);
+    setPatientToEdit(null);
+    setIsProfileModalOpen(false);
+    setProfilePatientId(null);
+    setIsConsultationModalOpen(false);
+    setConsultationPatientId(undefined);
+    setConsultationToEdit(null);
+    setIsPrescriptionModalOpen(false);
+    setPrescriptionPatientId(undefined);
+    setIsAppointmentModalOpen(false);
+    setIsDocumentModalOpen(false);
+    setDocumentPatientId(undefined);
+    setIsBillingModalOpen(false);
+    setBillingPatientId(undefined);
+    setIsTvModalOpen(false);
+    setIsAiAssistantOpen(false);
+    setPendingQuickAction(null);
+    setPatientModalNotice(undefined);
+  }, []);
 
   // Shortcut registrations
   const { registerManyShortcuts, isHelpModalOpen, setIsHelpModalOpen } = useShortcutContext();
@@ -215,98 +299,228 @@ function MainContent() {
 
   // Modal handlers
   const handleOpenNewPatient = useCallback(() => {
+    closeAllModals();
     setPatientToEdit(null);
+    setPatientModalNotice(undefined);
     setIsPatientModalOpen(true);
-  }, []);
+  }, [closeAllModals]);
 
   const handleEditPatient = useCallback((patient: Patient) => {
+    closeAllModals();
     setPatientToEdit(patient);
+    setPatientModalNotice(undefined);
     setIsPatientModalOpen(true);
-  }, []);
+  }, [closeAllModals]);
+
+  const checkPatientsAndRun = useCallback(
+    (action: 'consultation' | 'appointment' | 'prescription' | 'document' | 'payment', runAction: (patientId?: string) => void) => {
+      closeAllModals();
+      const patients = StorageRepository.getPatients();
+      if (patients.length === 0) {
+        setPendingQuickAction(action);
+        setPatientModalNotice(
+          "Aucun patient enregistré. Veuillez d'abord créer un patient pour continuer ce workflow."
+        );
+        setPatientToEdit(null);
+        setIsPatientModalOpen(true);
+      } else {
+        runAction();
+      }
+    },
+    [closeAllModals]
+  );
 
   const handleSavePatient = useCallback(
     async (data: Omit<Patient, 'id' | 'reference' | 'createdAt' | 'updatedAt'>) => {
-      try {
-        let res;
-        if (patientToEdit) {
-          res = await StorageRepository.updatePatient(patientToEdit.id, data);
-        } else {
-          res = await StorageRepository.addPatient(data);
-        }
+      let res;
+      if (patientToEdit) {
+        res = await StorageRepository.updatePatient(patientToEdit.id, data);
+      } else {
+        res = await StorageRepository.addPatient(data);
+      }
 
-        if (!res.success) {
-          alert(res.error || 'Erreur lors de l\'enregistrement du patient.');
-          return;
-        }
+      if (!res.success || !res.data) {
+        throw new Error(res.error || 'Erreur lors de l\'enregistrement du patient.');
+      }
 
-        setIsPatientModalOpen(false);
-        setPatientToEdit(null);
-      } catch (err: any) {
-        alert(err?.message || 'Erreur inattendue lors de l\'enregistrement du patient.');
+      const newPatient = res.data;
+      setIsPatientModalOpen(false);
+      setPatientToEdit(null);
+      setPatientModalNotice(undefined);
+      setDataRefreshKey((k) => k + 1);
+
+      if (pendingQuickAction) {
+        const action = pendingQuickAction;
+        setPendingQuickAction(null);
+        if (action === 'consultation') {
+          setConsultationPatientId(newPatient.id);
+          setConsultationToEdit(null);
+          setIsConsultationModalOpen(true);
+        } else if (action === 'appointment') {
+          setIsAppointmentModalOpen(true);
+        } else if (action === 'prescription') {
+          setPrescriptionPatientId(newPatient.id);
+          setIsPrescriptionModalOpen(true);
+        } else if (action === 'document') {
+          setDocumentPatientId(newPatient.id);
+          setIsDocumentModalOpen(true);
+        } else if (action === 'payment') {
+          setBillingPatientId(newPatient.id);
+          setIsBillingModalOpen(true);
+        }
       }
     },
-    [patientToEdit]
+    [patientToEdit, pendingQuickAction]
   );
 
   const handleOpenPatientProfile = useCallback((patientId: string) => {
+    closeAllModals();
     setProfilePatientId(patientId);
     setIsProfileModalOpen(true);
-  }, []);
+  }, [closeAllModals]);
 
-  const handleOpenNewConsultation = useCallback((patientId?: string) => {
-    setConsultationPatientId(patientId);
-    setConsultationToEdit(null);
-    setIsConsultationModalOpen(true);
-  }, []);
+  const handleOpenNewConsultation = useCallback((patientId?: string | any) => {
+    setIsProfileModalOpen(false);
+    setProfilePatientId(null);
+    const validPatientId = typeof patientId === 'string' && patientId.trim().length > 0 ? patientId : undefined;
+    if (validPatientId) {
+      closeAllModals();
+      setConsultationPatientId(validPatientId);
+      setConsultationToEdit(null);
+      setIsConsultationModalOpen(true);
+    } else {
+      checkPatientsAndRun('consultation', (pid) => {
+        setConsultationPatientId(pid);
+        setConsultationToEdit(null);
+        setIsConsultationModalOpen(true);
+      });
+    }
+  }, [closeAllModals, checkPatientsAndRun]);
 
   const handleSaveConsultation = useCallback(
     async (data: Omit<Consultation, 'id' | 'reference' | 'createdAt' | 'updatedAt'>) => {
-      try {
-        let res;
-        if (consultationToEdit) {
-          res = await StorageRepository.updateConsultation(consultationToEdit.id, data);
-        } else {
-          res = await StorageRepository.addConsultation(data);
-        }
-
-        if (!res.success) {
-          alert(res.error || 'Erreur lors de l\'enregistrement de la consultation.');
-          return;
-        }
-
-        setIsConsultationModalOpen(false);
-        setConsultationToEdit(null);
-      } catch (err: any) {
-        alert(err?.message || 'Erreur inattendue lors de l\'enregistrement de la consultation.');
+      let res;
+      if (consultationToEdit) {
+        res = await StorageRepository.updateConsultation(consultationToEdit.id, data);
+      } else {
+        res = await StorageRepository.addConsultation(data);
       }
+
+      if (!res.success) {
+        throw new Error(res.error || 'Erreur lors de l\'enregistrement de la consultation.');
+      }
+
+      setIsConsultationModalOpen(false);
+      setConsultationToEdit(null);
+      setDataRefreshKey((k) => k + 1);
     },
     [consultationToEdit]
   );
 
   const handleOpenNewPrescription = useCallback((patientId?: string) => {
-    setPrescriptionPatientId(patientId);
-    setIsPrescriptionModalOpen(true);
-  }, []);
+    if (patientId) {
+      closeAllModals();
+      setPrescriptionPatientId(patientId);
+      setIsPrescriptionModalOpen(true);
+    } else {
+      checkPatientsAndRun('prescription', (pid) => {
+        setPrescriptionPatientId(pid);
+        setIsPrescriptionModalOpen(true);
+      });
+    }
+  }, [closeAllModals, checkPatientsAndRun]);
 
   const handleOpenNewAppointment = useCallback(() => {
-    setIsAppointmentModalOpen(true);
-  }, []);
+    checkPatientsAndRun('appointment', () => {
+      setIsAppointmentModalOpen(true);
+    });
+  }, [checkPatientsAndRun]);
 
   const handleOpenNewDocument = useCallback((patientId?: string) => {
-    setDocumentPatientId(patientId);
-    setIsDocumentModalOpen(true);
-  }, []);
+    if (patientId) {
+      closeAllModals();
+      setDocumentPatientId(patientId);
+      setIsDocumentModalOpen(true);
+    } else {
+      checkPatientsAndRun('document', (pid) => {
+        setDocumentPatientId(pid);
+        setIsDocumentModalOpen(true);
+      });
+    }
+  }, [closeAllModals, checkPatientsAndRun]);
 
   const handleOpenNewPayment = useCallback((patientId?: string) => {
-    setBillingPatientId(patientId);
-    setIsBillingModalOpen(true);
-  }, []);
+    if (patientId) {
+      closeAllModals();
+      setBillingPatientId(patientId);
+      setIsBillingModalOpen(true);
+    } else {
+      checkPatientsAndRun('payment', (pid) => {
+        setBillingPatientId(pid);
+        setIsBillingModalOpen(true);
+      });
+    }
+  }, [closeAllModals, checkPatientsAndRun]);
+
+  const handleQuickAction = useCallback((action: 'patient' | 'consultation' | 'appointment' | 'prescription' | 'document' | 'payment', patientId?: string) => {
+    switch (action) {
+      case 'patient':
+        handleOpenNewPatient();
+        break;
+      case 'consultation':
+        if (patientId) {
+          closeAllModals();
+          setConsultationPatientId(patientId);
+          setConsultationToEdit(null);
+          setIsConsultationModalOpen(true);
+        } else {
+          checkPatientsAndRun('consultation', (pid) => handleOpenNewConsultation(pid));
+        }
+        break;
+      case 'appointment':
+        handleOpenNewAppointment();
+        break;
+      case 'prescription':
+        if (patientId) {
+          closeAllModals();
+          setPrescriptionPatientId(patientId);
+          setIsPrescriptionModalOpen(true);
+        } else {
+          checkPatientsAndRun('prescription', (pid) => handleOpenNewPrescription(pid));
+        }
+        break;
+      case 'document':
+        if (patientId) {
+          closeAllModals();
+          setDocumentPatientId(patientId);
+          setIsDocumentModalOpen(true);
+        } else {
+          checkPatientsAndRun('document', (pid) => handleOpenNewDocument(pid));
+        }
+        break;
+      case 'payment':
+        if (patientId) {
+          closeAllModals();
+          setBillingPatientId(patientId);
+          setIsBillingModalOpen(true);
+        } else {
+          checkPatientsAndRun('payment', (pid) => handleOpenNewPayment(pid));
+        }
+        break;
+    }
+  }, [handleOpenNewPatient, handleOpenNewConsultation, handleOpenNewAppointment, handleOpenNewPrescription, handleOpenNewDocument, handleOpenNewPayment, checkPatientsAndRun, closeAllModals]);
 
   return (
     <div
       dir={dir}
       className="h-screen w-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden font-sans antialiased relative selection:bg-blue-600 selection:text-white"
     >
+      {!StorageRepository.isElectron && (
+        <div className="bg-amber-500 text-slate-950 font-bold px-4 py-1.5 text-center text-xs flex items-center justify-center gap-2 shadow-xs shrink-0 z-40">
+          <span className="bg-slate-950 text-white text-[10px] uppercase px-1.5 py-0.5 rounded font-mono">DEMO MODE</span>
+          <span>Mode démonstration web interactif (Navigateur). Pour la gestion médicale réelle hors-ligne, utilisez l'application de bureau MediFlow DZ.</span>
+        </div>
+      )}
       {/* Global Medical TopBar */}
       <TopBar
         activeModule={activeModule}
@@ -315,6 +529,7 @@ function MainContent() {
         onOpenNewConsultation={handleOpenNewConsultation}
         onOpenNewAppointment={handleOpenNewAppointment}
         onOpenTvMode={() => setIsTvModalOpen(true)}
+        onOpenAIAssistant={() => setIsAiAssistantOpen(true)}
         onSelectPatient={handleOpenPatientProfile}
       />
 
@@ -339,12 +554,7 @@ function MainContent() {
               {activeModule === 'dashboard' && (
                 <DashboardView
                   onNavigate={setActiveModule}
-                  onOpenNewPatient={handleOpenNewPatient}
-                  onOpenNewConsultation={handleOpenNewConsultation}
-                  onOpenNewAppointment={handleOpenNewAppointment}
-                  onOpenNewPrescription={handleOpenNewPrescription}
-                  onOpenNewDocument={handleOpenNewDocument}
-                  onOpenNewPayment={handleOpenNewPayment}
+                  onQuickAction={handleQuickAction}
                   onSelectPatient={handleOpenPatientProfile}
                 />
               )}
@@ -390,6 +600,8 @@ function MainContent() {
 
               {activeModule === 'messages' && <InternalMessagesView />}
 
+              {activeModule === 'archives' && <ArchivesView />}
+
               {(activeModule === 'settings' || activeModule === 'backup') && <SettingsView />}
 
               {activeModule === 'users' && <UsersView />}
@@ -406,9 +618,12 @@ function MainContent() {
         onClose={() => {
           setIsPatientModalOpen(false);
           setPatientToEdit(null);
+          setPatientModalNotice(undefined);
+          setPendingQuickAction(null);
         }}
         onSave={handleSavePatient}
         patientToEdit={patientToEdit}
+        patientModalNotice={patientModalNotice}
       />
 
       <PatientProfileModal
@@ -434,6 +649,13 @@ function MainContent() {
         onSave={handleSaveConsultation}
         preselectedPatientId={consultationPatientId}
         consultationToEdit={consultationToEdit}
+        onOpenNewPatient={() => {
+          setIsConsultationModalOpen(false);
+          setPatientToEdit(null);
+          setPatientModalNotice("Veuillez créer ce patient pour continuer la consultation.");
+          setPendingQuickAction('consultation');
+          setIsPatientModalOpen(true);
+        }}
       />
 
       <PrescriptionModal
@@ -443,13 +665,13 @@ function MainContent() {
           setPrescriptionPatientId(undefined);
         }}
         initialPatientId={prescriptionPatientId}
-        onSaved={() => {}}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
       />
 
       <AppointmentModal
         isOpen={isAppointmentModalOpen}
         onClose={() => setIsAppointmentModalOpen(false)}
-        onSaved={() => {}}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
       />
 
       <DocumentModal
@@ -459,7 +681,7 @@ function MainContent() {
           setDocumentPatientId(undefined);
         }}
         initialPatientId={documentPatientId}
-        onSaved={() => {}}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
       />
 
       <BillingModal
@@ -469,12 +691,22 @@ function MainContent() {
           setBillingPatientId(undefined);
         }}
         initialPatientId={billingPatientId}
-        onSaved={() => {}}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
       />
 
       <WaitingTvModal
         isOpen={isTvModalOpen}
         onClose={() => setIsTvModalOpen(false)}
+      />
+
+      <AIAssistantModal
+        isOpen={isAiAssistantOpen}
+        onClose={() => setIsAiAssistantOpen(false)}
+        onNavigateModule={(mod) => {
+          setActiveModule(mod);
+          setIsAiAssistantOpen(false);
+          setDataRefreshKey((k) => k + 1);
+        }}
       />
 
       <KeyboardShortcutsModal

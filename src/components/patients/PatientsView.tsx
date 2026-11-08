@@ -12,9 +12,12 @@ import {
   FileSpreadsheet,
   Edit,
   Trash2,
+  Archive,
 } from 'lucide-react';
 import { Patient } from '../../types';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { calculateAge, formatDate } from '../../utils/formatters';
 
@@ -35,6 +38,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'M' | 'F'>('ALL');
   const [chronicFilter, setChronicFilter] = useState<boolean>(false);
+  const [patientToArchive, setPatientToArchive] = useState<Patient | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const db = StorageRepository.getDatabase();
   const allPatients = db.patients.filter((p) => !p.archived);
@@ -227,6 +232,13 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                             <Edit className="w-3.5 h-3.5" />
                           </button>
                           <button
+                            onClick={() => setPatientToArchive(p)}
+                            title="Archiver le patient"
+                            className="p-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-400 transition-colors cursor-pointer"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                          </button>
+                          <button
                             onClick={() => onSelectPatient(p.id)}
                             className="px-2.5 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800 font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
                           >
@@ -243,6 +255,22 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
           </div>
         )}
       </div>
+
+      {patientToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(patientToArchive)}
+          onClose={() => setPatientToArchive(null)}
+          module="patients"
+          itemName={`${patientToArchive.lastName.toUpperCase()} ${patientToArchive.firstName}`}
+          itemReference={patientToArchive.reference}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('patients', patientToArchive.id, reason);
+            if (res.success) {
+              setRefreshKey((k) => k + 1);
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

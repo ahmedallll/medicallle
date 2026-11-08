@@ -55,7 +55,9 @@ export const REFERENCE_MEDICATIONS: Medication[] = [
   { id: 'med-15', brandName: 'Aspegic', genericName: 'Acétylsalicylate de lysine', form: 'Poudre pour solution buvable', strength: '100 mg', route: 'Orale', category: 'Antiagrégant plaquettaire', packaging: 'Boîte de 30 sachets', isFavorite: true },
 ];
 
-export const DEFAULT_USERS: UserAccount[] = [
+export const DEFAULT_USERS: UserAccount[] = [];
+
+export const DEMO_USERS: UserAccount[] = [
   { id: 'usr-1', username: 'docteur', displayName: 'Dr. A. Benali', role: 'DOCTOR', email: 'dr.benali@mediflow-dz.com', isActive: true, createdAt: '2026-01-01T08:00:00Z' },
   { id: 'usr-2', username: 'secretaire', displayName: 'Samia K. (Secrétaire)', role: 'SECRETARY', email: 'secretaire@mediflow-dz.com', isActive: true, createdAt: '2026-01-01T08:00:00Z' },
   { id: 'usr-3', username: 'admin', displayName: 'Administrateur Cabinet', role: 'ADMIN', email: 'admin@mediflow-dz.com', isActive: true, createdAt: '2026-01-01T08:00:00Z' },
@@ -66,25 +68,14 @@ export const INITIAL_EMPTY_DATA: DatabaseSchema = {
   patients: [],
   consultations: [],
   prescriptions: [],
-  medications: REFERENCE_MEDICATIONS,
+  medications: [],
   appointments: [],
   waitingQueue: [],
   medicalDocuments: [],
-  medicalActs: STANDARD_MEDICAL_ACTS,
+  medicalActs: [],
   billingRecords: [],
-  internalMessages: [
-    {
-      id: 'msg-1',
-      date: new Date().toISOString(),
-      fromUser: 'Samia (Secrétaire)',
-      toUser: 'Dr. Benali',
-      senderRole: 'SECRETAIRE',
-      content: 'Bonjour Docteur, la salle d’attente est prête et les dossiers du jour sont vérifiés.',
-      priority: 'NORMAL',
-      isRead: false,
-    },
-  ],
-  users: DEFAULT_USERS,
+  internalMessages: [],
+  users: [],
 };
 
 /**
@@ -101,6 +92,44 @@ export function getFreshDemoData(): DatabaseSchema {
   const data = getFreshEmptyData();
   const today = new Date().toISOString().slice(0, 10);
   const now = new Date().toISOString();
+
+  data.medications = JSON.parse(JSON.stringify(REFERENCE_MEDICATIONS));
+  data.medicalActs = JSON.parse(JSON.stringify(STANDARD_MEDICAL_ACTS));
+
+  data.settings = {
+    clinicName: 'Cabinet Médical MediFlow',
+    doctorName: 'Dr. A. Benali',
+    specialty: 'Médecine Générale',
+    orderNumber: 'MD-16-8924',
+    phone: '0550 12 34 56',
+    email: 'contact@mediflow-dz.com',
+    address: '12 Rue Didouche Mourad, Alger',
+    wilaya: 'Alger (16)',
+    receiptFooter: 'Cabinet Médical — Suivi et consultations sur rendez-vous.',
+    currencySymbol: 'DA',
+    language: 'fr',
+    soundAlertsEnabled: true,
+    workingHours: {
+      start: '08:30',
+      end: '17:00',
+      slotDurationMinutes: 20,
+      workingDays: [0, 1, 2, 3, 4, 6],
+    },
+  };
+
+  data.users = DEMO_USERS;
+  data.internalMessages = [
+    {
+      id: 'msg-1',
+      date: now,
+      fromUser: 'Samia (Secrétaire)',
+      toUser: 'Dr. Benali',
+      senderRole: 'SECRETAIRE',
+      content: 'Bonjour Docteur, la salle d’attente est prête et les dossiers du jour sont vérifiés.',
+      priority: 'NORMAL',
+      isRead: false,
+    },
+  ];
 
   data.patients = [
     {

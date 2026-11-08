@@ -3,25 +3,36 @@ import {
   Info,
   ShieldCheck,
   CheckCircle2,
+  AlertTriangle,
   Cpu,
   HardDrive,
   Copy,
   ExternalLink,
   Award,
+  RefreshCw,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { MediFlowLogo } from '../common/MediFlowLogo';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useLicense } from '../../context/LicenseContext';
 
 export const AboutLicenseView: React.FC = () => {
   const { t } = useTranslation();
+  const { isValid, licenseData, deviceId, verifyError, checkLicense, isVerifying } = useLicense();
   const [copied, setCopied] = useState(false);
-  const hardwareId = 'MEDIFLOW-DZ-HW-9842-7105';
+  const [checking, setChecking] = useState(false);
 
   const handleCopyId = () => {
-    navigator.clipboard.writeText(hardwareId);
+    if (!deviceId) return;
+    navigator.clipboard.writeText(deviceId);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleRefreshLicense = async () => {
+    setChecking(true);
+    await checkLicense();
+    setChecking(false);
   };
 
   return (
@@ -58,32 +69,60 @@ export const AboutLicenseView: React.FC = () => {
               Statut de la Licence
             </h2>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-2xs flex items-center gap-1">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Licence Activée (Poste Principal)
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={checking || isVerifying}
+              onClick={handleRefreshLicense}
+              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-2xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checking || isVerifying ? 'animate-spin' : ''}`} />
+              <span>Vérifier</span>
+            </button>
+            <span className={`px-2.5 py-1 rounded-full font-bold text-2xs flex items-center gap-1 ${
+              isValid
+                ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+            }`}>
+              {isValid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+              {isValid ? 'Licence Activée' : 'Licence Non Validée'}
+            </span>
+          </div>
         </div>
+
+        {verifyError && (
+          <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs">
+            {verifyError}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
           <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
             <span className="text-slate-500 text-2xs font-semibold uppercase">Type de licence</span>
-            <p className="font-bold text-slate-900 dark:text-white mt-0.5">Cabinet Médical Illimité (Perpétuelle)</p>
-            <span className="text-3xs text-emerald-600 font-semibold">Fonctionnement 100% hors-ligne garanti</span>
+            <p className="font-bold text-slate-900 dark:text-white mt-0.5 uppercase font-mono">
+              {licenseData?.licenseType ? `Type: ${licenseData.licenseType}` : (isValid ? 'Standard Active' : 'Non activée')}
+            </p>
+            {licenseData?.expiresAt && (
+              <p className="text-3xs text-amber-600 dark:text-amber-400 font-medium mt-1">
+                Expire le : {new Date(licenseData.expiresAt).toLocaleDateString('fr-FR')}
+              </p>
+            )}
+            <span className="text-3xs text-emerald-600 font-semibold block mt-1">Fonctionnement hors-ligne garanti (grâce 24h)</span>
           </div>
 
           <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
             <span className="text-slate-500 text-2xs font-semibold uppercase">Identifiant Machine (Hardware ID)</span>
             <div className="flex items-center justify-between mt-0.5">
-              <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{hardwareId}</span>
+              <span className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate">{deviceId || 'Chargement...'}</span>
               <button
                 type="button"
                 onClick={handleCopyId}
-                className="text-blue-600 hover:text-blue-700 p-1 text-2xs font-semibold"
+                className="text-blue-600 hover:text-blue-700 p-1 text-2xs font-semibold shrink-0 cursor-pointer"
               >
                 {copied ? 'Copié !' : <Copy className="w-3.5 h-3.5" />}
               </button>
             </div>
-            <span className="text-3xs text-slate-400">Nécessaire pour le support technique</span>
+            <span className="text-3xs text-slate-400">Nécessaire pour l'activation et le support technique</span>
           </div>
         </div>
       </div>

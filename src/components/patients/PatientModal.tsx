@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Save, User, HeartPulse, AlertTriangle, Activity } from 'lucide-react';
+import { X, Save, User, HeartPulse, AlertTriangle, Activity, ChevronRight, ChevronDown } from 'lucide-react';
 import { Patient, BloodGroup, Gender } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 
@@ -8,6 +8,7 @@ interface PatientModalProps {
   onClose: () => void;
   onSave: (patientData: Omit<Patient, 'id' | 'reference' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   patientToEdit?: Patient | null;
+  patientModalNotice?: string;
 }
 
 export const PatientModal: React.FC<PatientModalProps> = ({
@@ -15,6 +16,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
   onClose,
   onSave,
   patientToEdit,
+  patientModalNotice,
 }) => {
   const { t } = useTranslation();
 
@@ -28,6 +30,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
   const [address, setAddress] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
+  const [showOptionalInfo, setShowOptionalInfo] = useState(false);
 
   // Medical info
   const [bloodGroup, setBloodGroup] = useState<BloodGroup>('UNKNOWN');
@@ -47,7 +50,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
       setLastName(patientToEdit.lastName);
       setBirthDate(patientToEdit.birthDate);
       setGender(patientToEdit.gender);
-      setPhone(patientToEdit.phone);
+      setPhone(patientToEdit.phone || '');
       setEmail(patientToEdit.email || '');
       setAddress(patientToEdit.address || '');
       setEmergencyContact(patientToEdit.emergencyContact || '');
@@ -59,6 +62,15 @@ export const PatientModal: React.FC<PatientModalProps> = ({
       setSurgicalHistory(patientToEdit.surgicalHistory || '');
       setCurrentTreatments(patientToEdit.currentTreatments || '');
       setNotes(patientToEdit.notes || '');
+
+      const hasOptionalData = Boolean(
+        (patientToEdit.phone && patientToEdit.phone.trim().length > 0) ||
+        (patientToEdit.email && patientToEdit.email.trim().length > 0) ||
+        (patientToEdit.address && patientToEdit.address.trim().length > 0) ||
+        (patientToEdit.emergencyContact && patientToEdit.emergencyContact.trim().length > 0) ||
+        (patientToEdit.emergencyPhone && patientToEdit.emergencyPhone.trim().length > 0)
+      );
+      setShowOptionalInfo(hasOptionalData);
     } else {
       setFirstName('');
       setLastName('');
@@ -76,6 +88,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
       setSurgicalHistory('');
       setCurrentTreatments('');
       setNotes('');
+      setShowOptionalInfo(false);
       setActiveTab('INFO');
     }
     setError(null);
@@ -87,11 +100,6 @@ export const PatientModal: React.FC<PatientModalProps> = ({
     e.preventDefault();
     if (!firstName.trim() || !lastName.trim()) {
       setError(t('patients.fullName') + ' ' + t('common.required'));
-      setActiveTab('INFO');
-      return;
-    }
-    if (!phone.trim()) {
-      setError(t('patients.phone') + ' ' + t('common.required'));
       setActiveTab('INFO');
       return;
     }
@@ -196,6 +204,13 @@ export const PatientModal: React.FC<PatientModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit}>
           <div className="p-6 space-y-4 max-h-[65vh] overflow-y-auto">
+            {patientModalNotice && (
+              <div className="p-3.5 bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-800 rounded-xl text-xs flex items-center gap-2.5 font-medium shadow-xs">
+                <User className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>{patientModalNotice}</span>
+              </div>
+            )}
+
             {error && (
               <div className="p-3 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -281,72 +296,95 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {t('patients.phone')} *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="ex: 0550 12 34 56"
-                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {t('patients.email')} ({t('common.optional')})
-                    </label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="patient@exemple.com"
-                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
+                <div className="pt-2 border-t-2 border-rose-200 dark:border-rose-900/40 my-3"></div>
 
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {t('patients.address')} ({t('common.optional')})
-                  </label>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="ex: Cité 500 Logements, Bab Ezzouar, Alger"
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  />
-                </div>
+                {/* Collapsible Arrow Toggle for Optional Info */}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowOptionalInfo(!showOptionalInfo)}
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ChevronRight className={`w-4 h-4 text-blue-600 dark:text-blue-400 transition-transform duration-200 ${showOptionalInfo ? 'rotate-90' : ''}`} />
+                      <span>Coordonnées & contacts d'urgence (Optionnel)</span>
+                    </span>
+                    <span className="text-[11px] text-slate-400 font-normal">
+                      {showOptionalInfo ? 'Masquer' : 'Afficher'}
+                    </span>
+                  </button>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {t('patients.emergencyContact')}
-                    </label>
-                    <input
-                      type="text"
-                      value={emergencyContact}
-                      onChange={(e) => setEmergencyContact(e.target.value)}
-                      placeholder="ex: Fatima (Épouse / Mère)"
-                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {t('patients.emergencyPhone')}
-                    </label>
-                    <input
-                      type="text"
-                      value={emergencyPhone}
-                      onChange={(e) => setEmergencyPhone(e.target.value)}
-                      placeholder="ex: 0661 22 33 44"
-                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
-                    />
-                  </div>
+                  {/* Optional Fields Container */}
+                  {showOptionalInfo && (
+                    <div className="space-y-3 pt-3 animate-in fade-in duration-150">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {t('patients.phone')} ({t('common.optional')})
+                          </label>
+                          <input
+                            type="text"
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                            placeholder="ex: 0550 12 34 56"
+                            className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {t('patients.email')} ({t('common.optional')})
+                          </label>
+                          <input
+                            type="email"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="patient@exemple.com"
+                            className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          {t('patients.address')} ({t('common.optional')})
+                        </label>
+                        <input
+                          type="text"
+                          value={address}
+                          onChange={(e) => setAddress(e.target.value)}
+                          placeholder="ex: Cité 500 Logements, Bab Ezzouar, Alger"
+                          className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <div>
+                          <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {t('patients.emergencyContact')} ({t('common.optional')})
+                          </label>
+                          <input
+                            type="text"
+                            value={emergencyContact}
+                            onChange={(e) => setEmergencyContact(e.target.value)}
+                            placeholder="ex: Fatima (Épouse / Mère)"
+                            className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {t('patients.emergencyPhone')} ({t('common.optional')})
+                          </label>
+                          <input
+                            type="text"
+                            value={emergencyPhone}
+                            onChange={(e) => setEmergencyPhone(e.target.value)}
+                            placeholder="ex: 0661 22 33 44"
+                            className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (

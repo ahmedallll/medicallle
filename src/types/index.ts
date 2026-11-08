@@ -29,7 +29,30 @@ export interface Patient {
   createdAt: string;
   updatedAt: string;
   archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
+
+export interface ArchivalMetadata {
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
+}
+
+export type ArchivableModule =
+  | 'patients'
+  | 'consultations'
+  | 'prescriptions'
+  | 'appointments'
+  | 'waiting_queue'
+  | 'medical_documents'
+  | 'billing'
+  | 'medications'
+  | 'medical_acts'
+  | 'messages'
+  | 'users';
 
 export interface MedicalVitals {
   systolicBp?: number;  // mmHg (e.g. 120)
@@ -76,15 +99,24 @@ export interface Consultation {
   billingStatus: 'PAID' | 'UNPAID' | 'PARTIAL';
   createdAt: string;
   updatedAt: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export interface PrescriptionItem {
   id: string;
   medicationId?: string;
   medicationName: string;
+  catalogueId?: string;
+  commercialName?: string;
   dci?: string;
   dosage?: string; // e.g. "1000 mg", "500 mg"
   form?: string;   // e.g. "Comprimé", "Gélule", "Sirop", "Sachet", "Injectable"
+  packaging?: string; // e.g. "B/8", "B/1 FL DE 240 ML"
+  laboratory?: string; // e.g. "SAFI-AVENTIS"
+  sourceCatalogueEdition?: string; // e.g. "juin 2026"
   frequency?: string; // e.g. "1 comprimé 3 fois par jour"
   route?: string;  // e.g. "Orale", "Cutanée", "Intramusculaire"
   duration?: string; // e.g. "7 jours", "1 mois"
@@ -94,6 +126,21 @@ export interface PrescriptionItem {
 }
 
 export type PrescriptionType = 'STANDARD' | 'CHRONIQUE' | 'URGENCE' | 'RENOUVELLEMENT';
+
+export interface NationalMedicineItem {
+  id: string;
+  registrationNumber?: string;
+  brandName: string;
+  dci: string;
+  dosage: string;
+  form: string;
+  packaging?: string;
+  laboratory?: string;
+  country?: string;
+  list?: string;
+  listLabel?: string;
+  edition?: string;
+}
 
 export interface Prescription {
   id: string;
@@ -109,6 +156,10 @@ export interface Prescription {
   items: PrescriptionItem[];
   notes?: string;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export interface Medication {
@@ -129,6 +180,9 @@ export interface Medication {
   notes?: string;
   isFavorite?: boolean;
   archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export type AppointmentType = 'CONSULTATION' | 'FOLLOW_UP' | 'EMERGENCY' | 'ROUTINE' | 'OTHER';
@@ -158,6 +212,10 @@ export interface Appointment {
   status: AppointmentStatus;
   notes?: string;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export type WaitingStatus =
@@ -183,6 +241,10 @@ export interface WaitingQueueEntry {
   completedAt?: string;
   priority: WaitingPriority;
   notes?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export type MedicalDocumentType =
@@ -219,6 +281,10 @@ export interface MedicalDocument {
   doctorName?: string;
   customFields?: Record<string, any>;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export interface MedicalAct {
@@ -228,6 +294,10 @@ export interface MedicalAct {
   defaultPrice: number; // in DA
   category: 'CONSULTATION' | 'DIAGNOSTIC' | 'SOIN' | 'AUTRE';
   description?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export type BillingPaymentMethod =
@@ -263,6 +333,10 @@ export interface BillingRecord {
   status: 'PAID' | 'PARTIAL' | 'UNPAID' | 'PENDING';
   notes?: string;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export interface InternalMessage {
@@ -278,6 +352,10 @@ export interface InternalMessage {
   urgency?: 'LOW' | 'NORMAL' | 'URGENT';
   isRead: boolean;
   readAt?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export type UserRole = 'ADMIN' | 'DOCTOR' | 'SECRETARY';
@@ -293,6 +371,10 @@ export interface UserAccount {
   isActive: boolean;
   lastLoginAt?: string;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
 }
 
 export interface ClinicWorkingHours {

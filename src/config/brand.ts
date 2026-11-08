@@ -17,16 +17,20 @@ export const BRAND_CONFIG = {
   currency: 'DA',
   currencyAr: 'دج',
   colors: {
-    primary: '#2563EB',      // Medical Blue
-    primaryHover: '#1D4ED8',
-    darkNavy: '#172B4D',     // Deep Navy
-    accentCyan: '#06B6D4',   // Cyan / Teal
-    success: '#059669',
+    primary: '#1265F4',        // MediFlow Blue
+    secondaryBlue: '#087FCB',  // MediFlow Cyan/Blue
+    teal: '#08B89B',           // MediFlow Teal
+    green: '#10B981',          // MediFlow Green
+    primaryHover: '#0F56D9',
+    darkNavy: '#0F172A',       // Deep Navy
+    accentCyan: '#08B89B',
+    success: '#10B981',
     warning: '#D97706',
     danger: '#DC2626',
     surfaceBg: '#F8FAFC',
     cardBg: '#FFFFFF',
     border: '#E2E8F0',
+    gradient: 'linear-gradient(120deg, #1265F4 0%, #087FCB 45%, #10B981 100%)',
   },
   meta: {
     appId: 'dz.mediflow.app',
@@ -34,15 +38,15 @@ export const BRAND_CONFIG = {
     installerName: 'MediFlow-DZ-Setup.exe',
   },
   defaultClinic: {
-    name: 'Cabinet Médical MediFlow',
-    doctorName: 'Dr. A. Benali',
-    specialty: 'Médecine Générale',
-    phone: '0550 12 34 56',
-    email: 'contact@mediflow-dz.com',
-    address: '12 Rue Didouche Mourad, Alger',
-    wilaya: 'Alger (16)',
-    orderNumber: 'MD-16-8924',
-    receiptFooter: 'Cabinet Médical — Suivi et consultations sur rendez-vous. Bon rétablissement !',
+    name: '',
+    doctorName: '',
+    specialty: '',
+    phone: '',
+    email: '',
+    address: '',
+    wilaya: '',
+    orderNumber: '',
+    receiptFooter: 'Cabinet Médical — Suivi et consultations sur rendez-vous.',
   },
 };
 export const BRAND = BRAND_CONFIG;

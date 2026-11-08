@@ -215,6 +215,485 @@ function runMigrations(db) {
       VALUES (1, datetime('now'));
     `);
   }
+
+  // Migration V2: User Credentials & Auth Sessions
+  if (!appliedVersions.has(2)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS user_credentials (
+        user_id TEXT PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        role TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL,
+        is_locked INTEGER NOT NULL DEFAULT 0
+      );
+
+      INSERT INTO schema_migrations (version, applied_at)
+      VALUES (2, datetime('now'));
+    `);
+  }
+
+  // Migration V3: Clean up fictitious demo data from existing SQLite databases
+  if (!appliedVersions.has(3)) {
+    try {
+      db.exec(`
+        DELETE FROM waiting_queue WHERE id IN ('wait-1', 'wait-2') OR patient_id IN ('pat-1', 'pat-2', 'pat-3', 'pat-4');
+        DELETE FROM internal_messages WHERE id = 'msg-1';
+        DELETE FROM patients WHERE id IN ('pat-1', 'pat-2', 'pat-3', 'pat-4') OR reference IN ('PAT-2026-0001', 'PAT-2026-0002', 'PAT-2026-0003', 'PAT-2026-0004');
+        DELETE FROM consultations WHERE id = 'cs-1' OR reference = 'CS-2026-0089';
+        DELETE FROM prescriptions WHERE id = 'ord-1' OR reference = 'ORD-2026-0089';
+        DELETE FROM billing_records WHERE id = 'fac-1' OR reference = 'FAC-2026-0089';
+        DELETE FROM medical_documents WHERE id = 'doc-1' OR reference = 'DOC-2026-0034';
+        DELETE FROM appointments WHERE id IN ('rdv-1', 'rdv-2', 'rdv-3', 'rdv-4') OR reference IN ('RDV-2026-001', 'RDV-2026-002', 'RDV-2026-003', 'RDV-2026-004');
+      `);
+
+      const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+      if (settingsRow && settingsRow.value) {
+        try {
+          const s = JSON.parse(settingsRow.value);
+          if (s.clinicName === 'Cabinet Médical MediFlow' || s.doctorName === 'Dr. A. Benali') {
+            s.clinicName = '';
+            s.doctorName = '';
+            if (s.orderNumber === 'MD-16-8924') s.orderNumber = '';
+            if (s.phone === '0550 12 34 56') s.phone = '';
+            if (s.email === 'contact@mediflow-dz.com') s.email = '';
+            if (s.address === '12 Rue Didouche Mourad, Alger') s.address = '';
+            db.prepare("UPDATE settings SET value = ? WHERE key = 'clinic_settings'").run(JSON.stringify(s));
+          }
+        } catch {}
+      }
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (3, datetime('now'));
+      `);
+    } catch (err) {
+      console.error('Migration V3 failed:', err);
+    }
+  }
+
+  // Migration V4: Full sweep demo cleanup
+  if (!appliedVersions.has(4)) {
+    try {
+      db.exec(`
+        DELETE FROM waiting_queue WHERE id IN ('wait-1', 'wait-2') OR patient_id IN ('pat-1', 'pat-2', 'pat-3', 'pat-4');
+        DELETE FROM internal_messages WHERE id = 'msg-1';
+        DELETE FROM patients WHERE id IN ('pat-1', 'pat-2', 'pat-3', 'pat-4') OR reference IN ('PAT-2026-0001', 'PAT-2026-0002', 'PAT-2026-0003', 'PAT-2026-0004');
+        DELETE FROM consultations WHERE id = 'cs-1' OR reference = 'CS-2026-0089';
+        DELETE FROM prescriptions WHERE id = 'ord-1' OR reference = 'ORD-2026-0089';
+        DELETE FROM billing_records WHERE id = 'fac-1' OR reference = 'FAC-2026-0089';
+        DELETE FROM medical_documents WHERE id = 'doc-1' OR reference = 'DOC-2026-0034';
+        DELETE FROM appointments WHERE id IN ('rdv-1', 'rdv-2', 'rdv-3', 'rdv-4') OR reference IN ('RDV-2026-001', 'RDV-2026-002', 'RDV-2026-003', 'RDV-2026-004');
+      `);
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (4, datetime('now'));
+      `);
+    } catch (err) {
+      console.error('Migration V4 failed:', err);
+    }
+  }
+
+  // Migration V5: Deep purge demo medications, acts, and demo accounts from production DB
+  if (!appliedVersions.has(5)) {
+    try {
+      db.exec(`
+        DELETE FROM medications WHERE id IN ('med-1','med-2','med-3','med-4','med-5','med-6','med-7','med-8','med-9','med-10','med-11','med-12','med-13','med-14','med-15');
+        DELETE FROM medical_acts WHERE id IN ('act-1','act-2','act-3','act-4','act-5','act-6','act-7');
+        DELETE FROM users WHERE id IN ('usr-1','usr-2','usr-3') AND username IN ('admin','medecin','secretaire');
+        DELETE FROM user_credentials WHERE user_id IN ('usr-1','usr-2','usr-3');
+        DELETE FROM auth_sessions WHERE user_id IN ('usr-1','usr-2','usr-3');
+      `);
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (5, datetime('now'));
+      `);
+    } catch (err) {
+      console.error('Migration V5 failed:', err);
+    }
+  }
+
+  // Migration V6: National Medicine Reference Catalogue (Algeria - June 2026)
+  if (!appliedVersions.has(6)) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS medicine_catalogue (
+          id TEXT PRIMARY KEY,
+          registration_number TEXT,
+          brand_name TEXT NOT NULL,
+          dci TEXT NOT NULL,
+          dosage TEXT,
+          form TEXT,
+          packaging TEXT,
+          laboratory TEXT,
+          country TEXT,
+          reg_date_initial TEXT,
+          reg_date_final TEXT,
+          classification TEXT,
+          medicine_type TEXT,
+          origin TEXT,
+          edition TEXT NOT NULL DEFAULT 'juin 2026',
+          search_index TEXT NOT NULL,
+          data TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_med_cat_brand ON medicine_catalogue(brand_name);
+        CREATE INDEX IF NOT EXISTS idx_med_cat_dci ON medicine_catalogue(dci);
+        CREATE INDEX IF NOT EXISTS idx_med_cat_search ON medicine_catalogue(search_index);
+      `);
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (6, datetime('now'));
+      `);
+
+      importNationalCatalogueFromDisk(db);
+    } catch (err) {
+      console.error('Migration V6 failed:', err);
+    }
+  }
+
+  // Migration V7: Universal Archive System Columns & Indices
+  if (!appliedVersions.has(7)) {
+    try {
+      const archivableTables = [
+        'patients',
+        'consultations',
+        'prescriptions',
+        'medications',
+        'appointments',
+        'waiting_queue',
+        'medical_documents',
+        'medical_acts',
+        'billing_records',
+        'internal_messages',
+        'users',
+      ];
+
+      for (const table of archivableTables) {
+        try {
+          const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+          if (!cols.includes('archived')) {
+            db.exec(`ALTER TABLE ${table} ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;`);
+          }
+          if (!cols.includes('archived_at')) {
+            db.exec(`ALTER TABLE ${table} ADD COLUMN archived_at TEXT;`);
+          }
+          if (!cols.includes('archived_by')) {
+            db.exec(`ALTER TABLE ${table} ADD COLUMN archived_by TEXT;`);
+          }
+          if (!cols.includes('archive_reason')) {
+            db.exec(`ALTER TABLE ${table} ADD COLUMN archive_reason TEXT;`);
+          }
+
+          db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_archived ON ${table}(archived);`);
+        } catch (tableErr) {
+          console.warn(`[Migration V7] Table ${table} update warning:`, tableErr.message);
+        }
+      }
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (7, datetime('now'));
+      `);
+      console.log('[Migration V7] Universal archive columns and indices applied successfully.');
+    } catch (err) {
+      console.error('Migration V7 failed:', err);
+    }
+  }
+}
+
+function removeAccents(str) {
+  if (!str) return '';
+  return String(str)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function importNationalCatalogueFromDisk(db, force = false) {
+  if (!db) return false;
+  try {
+    const countRow = db.prepare('SELECT COUNT(*) as count FROM medicine_catalogue').get();
+    if (!force && countRow && countRow.count > 5000) {
+      return true;
+    }
+
+    const possiblePaths = [
+      path.join(__dirname, '../public/data/medicines/medications.json'),
+      path.join(process.cwd(), 'public/data/medicines/medications.json'),
+      path.join(process.cwd(), 'dist/data/medicines/medications.json'),
+    ];
+
+    let jsonPath = possiblePaths.find((p) => fs.existsSync(p));
+    if (!jsonPath) {
+      console.warn('[Medicine Catalogue] medications.json not found on disk.');
+      return false;
+    }
+
+    const raw = fs.readFileSync(jsonPath, 'utf8');
+    const items = JSON.parse(raw);
+    if (!Array.isArray(items) || items.length === 0) return false;
+
+    const importTx = db.transaction((meds) => {
+      db.prepare('DELETE FROM medicine_catalogue').run();
+
+      const insertStmt = db.prepare(`
+        INSERT INTO medicine_catalogue (
+          id, registration_number, brand_name, dci, dosage, form, packaging,
+          laboratory, country, reg_date_initial, reg_date_final, classification,
+          medicine_type, origin, edition, search_index, data
+        ) VALUES (
+          @id, @registration_number, @brand_name, @dci, @dosage, @form, @packaging,
+          @laboratory, @country, @reg_date_initial, @reg_date_final, @classification,
+          @medicine_type, @origin, @edition, @search_index, @data
+        )
+      `);
+
+      for (const item of meds) {
+        const brandName = item.brandName || item.brand || item.nomCommercial || '';
+        const dci = item.dci || item.substanceActive || '';
+        const dosage = item.dosage || item.strength || item.dosageStrength || '';
+        const form = item.form || item.forme || '';
+        const packaging = item.packaging || item.conditionnement || '';
+        const laboratory = item.laboratory || item.laboratoire || '';
+        const country = item.country || item.pays || '';
+
+        const searchParts = [brandName, dci, dosage, form, packaging, laboratory, country].filter(Boolean).join(' ');
+        const searchIndex = removeAccents(searchParts);
+
+        insertStmt.run({
+          id: item.id || `medcat-${Math.random().toString(36).slice(2)}`,
+          registration_number: item.registrationNumber || item.code || null,
+          brand_name: brandName,
+          dci: dci,
+          dosage: dosage,
+          form: form,
+          packaging: packaging,
+          laboratory: laboratory,
+          country: country,
+          reg_date_initial: item.registrationDateInitial || null,
+          reg_date_final: item.registrationDateFinal || null,
+          classification: item.list || item.listLabel || null,
+          medicine_type: typeof item.type === 'object' ? item.type?.label : (item.type || null),
+          origin: typeof item.origin === 'object' ? item.origin?.label : (item.origin || null),
+          edition: 'juin 2026',
+          search_index: searchIndex,
+          data: JSON.stringify(item),
+        });
+      }
+
+      const statsObj = {
+        edition: 'juin 2026',
+        importedAt: new Date().toISOString(),
+        medicationCount: meds.length,
+      };
+
+      db.prepare(`
+        INSERT INTO settings (key, value)
+        VALUES ('medicine_catalogue_info', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run(JSON.stringify(statsObj));
+    });
+
+    importTx(items);
+    console.log(`[Medicine Catalogue] Successfully imported ${items.length} medicines into SQLite.`);
+    return true;
+  } catch (err) {
+    console.error('[Medicine Catalogue] Import error:', err);
+    return false;
+  }
+}
+
+function searchMedicineCatalogue(query, limit = 20) {
+  if (!dbInstance) return { success: false, error: 'Database SQLite non disponible.', results: [] };
+  if (!query || !query.trim()) return { success: true, results: [] };
+
+  try {
+    const normalizedQuery = removeAccents(query);
+    const terms = normalizedQuery.split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return { success: true, results: [] };
+
+    const whereClauses = terms.map((_, idx) => `search_index LIKE @term${idx}`).join(' AND ');
+    const params = { limit: Math.min(Number(limit) || 20, 50) };
+    terms.forEach((term, idx) => {
+      params[`term${idx}`] = `%${term}%`;
+    });
+
+    const rows = dbInstance.prepare(`
+      SELECT data, id, registration_number, brand_name, dci, dosage, form, packaging, laboratory, edition
+      FROM medicine_catalogue
+      WHERE ${whereClauses}
+      ORDER BY 
+        CASE 
+          WHEN lower(brand_name) = lower(@rawQuery) THEN 0
+          WHEN lower(brand_name) LIKE lower(@rawStart) THEN 1
+          WHEN lower(dci) LIKE lower(@rawStart) THEN 2
+          ELSE 3
+        END, brand_name ASC
+      LIMIT @limit
+    `).all({
+      ...params,
+      rawQuery: query.trim(),
+      rawStart: `${query.trim()}%`,
+    });
+
+    const results = rows.map((r) => {
+      try {
+        const parsed = JSON.parse(r.data);
+        return {
+          id: parsed.id || r.id,
+          registrationNumber: parsed.registrationNumber || r.registration_number,
+          brandName: r.brand_name,
+          dci: r.dci,
+          dosage: r.dosage,
+          form: r.form,
+          packaging: r.packaging,
+          laboratory: r.laboratory,
+          country: parsed.country,
+          list: parsed.list,
+          edition: r.edition || 'juin 2026',
+        };
+      } catch {
+        return {
+          id: r.id,
+          brandName: r.brand_name,
+          dci: r.dci,
+          dosage: r.dosage,
+          form: r.form,
+          packaging: r.packaging,
+          laboratory: r.laboratory,
+          edition: 'juin 2026',
+        };
+      }
+    });
+
+    return { success: true, results };
+  } catch (err) {
+    console.error('[Medicine Catalogue] Search error:', err);
+    return { success: false, error: err.message, results: [] };
+  }
+}
+
+function getMedicineCatalogueStats() {
+  if (!dbInstance) return { success: false, error: 'Database SQLite non disponible.' };
+  try {
+    const totalRow = dbInstance.prepare('SELECT COUNT(*) as count FROM medicine_catalogue').get();
+    const dciRow = dbInstance.prepare('SELECT COUNT(DISTINCT dci) as count FROM medicine_catalogue').get();
+    const labRow = dbInstance.prepare('SELECT COUNT(DISTINCT laboratory) as count FROM medicine_catalogue').get();
+    const formRow = dbInstance.prepare('SELECT COUNT(DISTINCT form) as count FROM medicine_catalogue').get();
+
+    let catalogueInfo = { edition: 'juin 2026', importedAt: null };
+    try {
+      const infoRow = dbInstance.prepare("SELECT value FROM settings WHERE key = 'medicine_catalogue_info'").get();
+      if (infoRow && infoRow.value) {
+        catalogueInfo = JSON.parse(infoRow.value);
+      }
+    } catch {}
+
+    return {
+      success: true,
+      stats: {
+        totalMedicines: totalRow ? totalRow.count : 0,
+        totalDci: dciRow ? dciRow.count : 0,
+        totalLaboratories: labRow ? labRow.count : 0,
+        totalForms: formRow ? formRow.count : 0,
+        edition: catalogueInfo.edition || 'juin 2026',
+        importedAt: catalogueInfo.importedAt || new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function importCustomMedicineCatalogue(items, editionName = 'Personnalisé') {
+  if (!dbInstance) return { success: false, error: 'Database SQLite non disponible.' };
+  if (!Array.isArray(items) || items.length === 0) {
+    return { success: false, error: 'Aucun médicament valide à importer.' };
+  }
+
+  try {
+    const importTx = dbInstance.transaction((meds) => {
+      dbInstance.prepare('DELETE FROM medicine_catalogue').run();
+
+      const insertStmt = dbInstance.prepare(`
+        INSERT INTO medicine_catalogue (
+          id, registration_number, brand_name, dci, dosage, form, packaging,
+          laboratory, country, reg_date_initial, reg_date_final, classification,
+          medicine_type, origin, edition, search_index, data
+        ) VALUES (
+          @id, @registration_number, @brand_name, @dci, @dosage, @form, @packaging,
+          @laboratory, @country, @reg_date_initial, @reg_date_final, @classification,
+          @medicine_type, @origin, @edition, @search_index, @data
+        )
+      `);
+
+      for (const item of meds) {
+        const brandName = item.brandName || item.brand || item.nomCommercial || item['Nom commercial'] || '';
+        const dci = item.dci || item.substanceActive || item.DCI || '';
+        const dosage = item.dosage || item.strength || item.Dosage || '';
+        const form = item.form || item.forme || item.Forme || '';
+        const packaging = item.packaging || item.conditionnement || item.Conditionnement || '';
+        const laboratory = item.laboratory || item.laboratoire || item.Laboratoire || '';
+        const country = item.country || item.pays || '';
+
+        const searchParts = [brandName, dci, dosage, form, packaging, laboratory, country].filter(Boolean).join(' ');
+        const searchIndex = removeAccents(searchParts);
+
+        insertStmt.run({
+          id: item.id || `medcat-${Math.random().toString(36).slice(2)}`,
+          registration_number: item.registrationNumber || item.code || item['N° Enregistrement'] || null,
+          brand_name: brandName,
+          dci: dci,
+          dosage: dosage,
+          form: form,
+          packaging: packaging,
+          laboratory: laboratory,
+          country: country,
+          reg_date_initial: item.registrationDateInitial || null,
+          reg_date_final: item.registrationDateFinal || null,
+          classification: item.list || item.listLabel || null,
+          medicine_type: typeof item.type === 'object' ? item.type?.label : (item.type || null),
+          origin: typeof item.origin === 'object' ? item.origin?.label : (item.origin || null),
+          edition: editionName,
+          search_index: searchIndex,
+          data: JSON.stringify(item),
+        });
+      }
+
+      const statsObj = {
+        edition: editionName,
+        importedAt: new Date().toISOString(),
+        medicationCount: meds.length,
+      };
+
+      dbInstance.prepare(`
+        INSERT INTO settings (key, value)
+        VALUES ('medicine_catalogue_info', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run(JSON.stringify(statsObj));
+    });
+
+    importTx(items);
+    return { success: true, count: items.length };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
 }
 
 /** Check whether database contains any patient or consultation records */
@@ -298,14 +777,14 @@ function readFullSchemaFromDb(db) {
   const users = safeSelect('users');
 
   let settings = {
-    clinicName: 'Cabinet Médical MediFlow',
-    doctorName: 'Dr. A. Benali',
-    specialty: 'Médecine Générale',
-    orderNumber: 'MD-16-8924',
-    phone: '0550 12 34 56',
-    email: 'contact@mediflow-dz.com',
-    address: '12 Rue Didouche Mourad, Alger',
-    wilaya: 'Alger (16)',
+    clinicName: '',
+    doctorName: '',
+    specialty: '',
+    orderNumber: '',
+    phone: '',
+    email: '',
+    address: '',
+    wilaya: '',
     receiptFooter: 'Cabinet Médical — Suivi et consultations sur rendez-vous.',
     currencySymbol: 'DA',
     language: 'fr',
@@ -357,14 +836,14 @@ function initCleanDatabaseFile(dbPath) {
   runMigrations(db);
 
   const defaultSettings = {
-    clinicName: 'Cabinet Médical MediFlow',
-    doctorName: 'Dr. A. Benali',
-    specialty: 'Médecine Générale',
-    orderNumber: 'MD-16-8924',
-    phone: '0550 12 34 56',
-    email: 'contact@mediflow-dz.com',
-    address: '12 Rue Didouche Mourad, Alger',
-    wilaya: 'Alger (16)',
+    clinicName: '',
+    doctorName: '',
+    specialty: '',
+    orderNumber: '',
+    phone: '',
+    email: '',
+    address: '',
+    wilaya: '',
     receiptFooter: 'Cabinet Médical — Suivi et consultations sur rendez-vous.',
     currencySymbol: 'DA',
     language: 'fr',
@@ -823,6 +1302,321 @@ function getDatabaseHealth() {
   };
 }
 
+const MODULE_TO_TABLE = {
+  patients: 'patients',
+  consultations: 'consultations',
+  prescriptions: 'prescriptions',
+  medications: 'medications',
+  appointments: 'appointments',
+  waiting_queue: 'waiting_queue',
+  medical_documents: 'medical_documents',
+  medical_acts: 'medical_acts',
+  billing: 'billing_records',
+  billing_records: 'billing_records',
+  messages: 'internal_messages',
+  internal_messages: 'internal_messages',
+  users: 'users',
+};
+
+/**
+ * Checks whether an archived record can be safely permanently deleted without destroying
+ * critical medical, legal, financial, or audit history.
+ */
+function canPermanentlyDeleteRecord(moduleName, recordId) {
+  if (!dbInstance) return { canDelete: false, reason: 'Base de données SQLite non disponible.' };
+  const table = MODULE_TO_TABLE[moduleName] || moduleName;
+
+  try {
+    if (table === 'patients') {
+      const consCount = dbInstance.prepare('SELECT COUNT(*) as c FROM consultations WHERE patient_id = ?').get(recordId)?.c || 0;
+      if (consCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Ce dossier patient contient ${consCount} consultation(s) médicale(s). L'historique clinique doit être légalement préservé.`,
+        };
+      }
+      const rxCount = dbInstance.prepare('SELECT COUNT(*) as c FROM prescriptions WHERE patient_id = ?').get(recordId)?.c || 0;
+      if (rxCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Ce patient possède ${rxCount} ordonnance(s) délivrée(s).`,
+        };
+      }
+      const docCount = dbInstance.prepare('SELECT COUNT(*) as c FROM medical_documents WHERE patient_id = ?').get(recordId)?.c || 0;
+      if (docCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Ce patient possède ${docCount} document(s) médical(aux) rattaché(s).`,
+        };
+      }
+      const billCount = dbInstance.prepare('SELECT COUNT(*) as c FROM billing_records WHERE patient_id = ?').get(recordId)?.c || 0;
+      if (billCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Ce patient possède ${billCount} facture(s) ou encaissement(s) en comptabilité.`,
+        };
+      }
+      const apptCount = dbInstance.prepare('SELECT COUNT(*) as c FROM appointments WHERE patient_id = ?').get(recordId)?.c || 0;
+      if (apptCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Ce patient a ${apptCount} rendez-vous planifié(s).`,
+        };
+      }
+      const waitCount = dbInstance.prepare('SELECT COUNT(*) as c FROM waiting_queue WHERE patient_id = ?').get(recordId)?.c || 0;
+      if (waitCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Ce patient est présent dans la file d'attente.`,
+        };
+      }
+      return { canDelete: true };
+    }
+
+    if (table === 'consultations') {
+      const row = dbInstance.prepare('SELECT status, data FROM consultations WHERE id = ?').get(recordId);
+      if (row) {
+        let isFinalized = row.status === 'FINALIZED';
+        try {
+          const parsed = JSON.parse(row.data);
+          if (parsed.status === 'FINALIZED') isFinalized = true;
+        } catch {}
+        if (isFinalized) {
+          return {
+            canDelete: false,
+            reason: "Suppression définitive impossible : Cette consultation médicale est finalisée et scellée pour des raisons légales et d'immutabilité du dossier médical.",
+          };
+        }
+      }
+      const rxCount = dbInstance.prepare('SELECT COUNT(*) as c FROM prescriptions WHERE consultation_id = ?').get(recordId)?.c || 0;
+      if (rxCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : ${rxCount} ordonnance(s) médicale(s) sont rattachée(s) à cette consultation.`,
+        };
+      }
+      const docCount = dbInstance.prepare('SELECT COUNT(*) as c FROM medical_documents WHERE consultation_id = ?').get(recordId)?.c || 0;
+      if (docCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : ${docCount} document(s) médical(aux) sont rattaché(s) à cette consultation.`,
+        };
+      }
+      const billCount = dbInstance.prepare('SELECT COUNT(*) as c FROM billing_records WHERE consultation_id = ?').get(recordId)?.c || 0;
+      if (billCount > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Une facture a été émise pour cette consultation.`,
+        };
+      }
+      return { canDelete: true };
+    }
+
+    if (table === 'billing_records') {
+      const row = dbInstance.prepare('SELECT amount_paid FROM billing_records WHERE id = ?').get(recordId);
+      if (row && Number(row.amount_paid) > 0) {
+        return {
+          canDelete: false,
+          reason: "Suppression définitive impossible : Cette facture comporte des encaissements enregistrés en comptabilité.",
+        };
+      }
+      return { canDelete: true };
+    }
+
+    if (table === 'medications') {
+      const rxMatch = dbInstance.prepare(
+        "SELECT COUNT(*) as c FROM prescriptions WHERE data LIKE '%\"medicationId\":\"' || ? || '\"%' OR data LIKE '%\"catalogueId\":\"' || ? || '\"%'"
+      ).get(recordId, recordId)?.c || 0;
+      if (rxMatch > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Ce médicament figure dans ${rxMatch} ordonnance(s) délivrée(s).`,
+        };
+      }
+      return { canDelete: true };
+    }
+
+    if (table === 'medical_acts') {
+      const billMatch = dbInstance.prepare(
+        "SELECT COUNT(*) as c FROM billing_records WHERE data LIKE '%\"actId\":\"' || ? || '\"%'"
+      ).get(recordId)?.c || 0;
+      if (billMatch > 0) {
+        return {
+          canDelete: false,
+          reason: `Suppression définitive impossible : Cet acte médical est référencé dans ${billMatch} facture(s) existante(s).`,
+        };
+      }
+      return { canDelete: true };
+    }
+
+    if (table === 'users') {
+      const userRow = dbInstance.prepare('SELECT role, username FROM users WHERE id = ?').get(recordId);
+      if (userRow && userRow.role === 'ADMIN') {
+        const adminCount = dbInstance.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'ADMIN'").get()?.c || 0;
+        if (adminCount <= 1) {
+          return {
+            canDelete: false,
+            reason: "Suppression définitive impossible : Impossible de supprimer le dernier compte administrateur du cabinet.",
+          };
+        }
+      }
+      return { canDelete: true };
+    }
+
+    return { canDelete: true };
+  } catch (err) {
+    return { canDelete: false, reason: `Erreur lors de la vérification des dépendances: ${err.message}` };
+  }
+}
+
+/**
+ * Archives a record in SQLite
+ */
+function archiveRecord(moduleName, recordId, userId = 'admin', reason = '') {
+  if (!dbInstance) return { success: false, error: 'Base de données non disponible.' };
+  const table = MODULE_TO_TABLE[moduleName] || moduleName;
+
+  try {
+    const row = dbInstance.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(recordId);
+    if (!row) {
+      return { success: false, error: `Enregistrement introuvable dans ${table} (ID: ${recordId}).` };
+    }
+
+    let parsed = {};
+    try {
+      parsed = JSON.parse(row.data);
+    } catch {}
+
+    const now = new Date().toISOString();
+    parsed.archived = true;
+    parsed.archivedAt = now;
+    parsed.archivedBy = userId || 'admin';
+    parsed.archiveReason = reason || '';
+
+    const archiveTx = dbInstance.transaction(() => {
+      dbInstance.prepare(`
+        UPDATE ${table}
+        SET archived = 1, archived_at = ?, archived_by = ?, archive_reason = ?, data = ?
+        WHERE id = ?
+      `).run(now, userId || 'admin', reason || '', JSON.stringify(parsed), recordId);
+    });
+
+    archiveTx();
+    return { success: true, data: parsed };
+  } catch (err) {
+    console.error(`[Archive] Error archiving ${moduleName} id ${recordId}:`, err);
+    return { success: false, error: `Erreur d'archivage: ${err.message}` };
+  }
+}
+
+/**
+ * Restores an archived record in SQLite
+ */
+function restoreRecord(moduleName, recordId, userId = 'admin') {
+  if (!dbInstance) return { success: false, error: 'Base de données non disponible.' };
+  const table = MODULE_TO_TABLE[moduleName] || moduleName;
+
+  try {
+    const row = dbInstance.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(recordId);
+    if (!row) {
+      return { success: false, error: `Enregistrement introuvable dans ${table} (ID: ${recordId}).` };
+    }
+
+    let parsed = {};
+    try {
+      parsed = JSON.parse(row.data);
+    } catch {}
+
+    parsed.archived = false;
+    delete parsed.archivedAt;
+    delete parsed.archivedBy;
+    delete parsed.archiveReason;
+
+    const restoreTx = dbInstance.transaction(() => {
+      dbInstance.prepare(`
+        UPDATE ${table}
+        SET archived = 0, archived_at = NULL, archived_by = NULL, archive_reason = NULL, data = ?
+        WHERE id = ?
+      `).run(JSON.stringify(parsed), recordId);
+    });
+
+    restoreTx();
+    return { success: true, data: parsed };
+  } catch (err) {
+    console.error(`[Restore] Error restoring ${moduleName} id ${recordId}:`, err);
+    return { success: false, error: `Erreur de restauration: ${err.message}` };
+  }
+}
+
+/**
+ * Permanently deletes an eligible record from SQLite after verifying dependency safety
+ */
+function permanentlyDeleteRecord(moduleName, recordId, userRole = 'ADMIN') {
+  if (!dbInstance) return { success: false, error: 'Base de données non disponible.' };
+  const table = MODULE_TO_TABLE[moduleName] || moduleName;
+
+  // Enforce ADMIN permission
+  if (userRole !== 'ADMIN') {
+    return {
+      success: false,
+      error: 'Autorisation refusée : Seul un administrateur peut supprimer définitivement un enregistrement archivé.',
+    };
+  }
+
+  // Enforce dependency checks
+  const check = canPermanentlyDeleteRecord(moduleName, recordId);
+  if (!check.canDelete) {
+    return { success: false, error: check.reason };
+  }
+
+  try {
+    const delTx = dbInstance.transaction(() => {
+      dbInstance.prepare(`DELETE FROM ${table} WHERE id = ?`).run(recordId);
+    });
+
+    delTx();
+    return { success: true };
+  } catch (err) {
+    console.error(`[PermanentDelete] Error deleting ${moduleName} id ${recordId}:`, err);
+    return { success: false, error: `Erreur de suppression définitive: ${err.message}` };
+  }
+}
+
+/**
+ * Gets archived records from SQLite
+ */
+function getArchivedRecords(moduleName = null) {
+  if (!dbInstance) return { success: false, error: 'Base de données non disponible.', results: [] };
+
+  try {
+    const tables = moduleName
+      ? [MODULE_TO_TABLE[moduleName] || moduleName]
+      : Object.values(MODULE_TO_TABLE);
+
+    const uniqueTables = Array.from(new Set(tables));
+    const allArchived = [];
+
+    for (const t of uniqueTables) {
+      try {
+        const rows = dbInstance.prepare(`SELECT data FROM ${t} WHERE archived = 1`).all();
+        rows.forEach((r) => {
+          try {
+            const parsed = JSON.parse(r.data);
+            allArchived.push({
+              moduleTable: t,
+              ...parsed,
+            });
+          } catch {}
+        });
+      } catch {}
+    }
+
+    return { success: true, results: allArchived };
+  } catch (err) {
+    return { success: false, error: err.message, results: [] };
+  }
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -832,4 +1626,14 @@ module.exports = {
   getDatabaseHealth,
   getDatabasePaths,
   handleFirstRunMigration,
+  getDbInstance,
+  searchMedicineCatalogue,
+  getMedicineCatalogueStats,
+  importCustomMedicineCatalogue,
+  importNationalCatalogueFromDisk,
+  canPermanentlyDeleteRecord,
+  archiveRecord,
+  restoreRecord,
+  permanentlyDeleteRecord,
+  getArchivedRecords,
 };

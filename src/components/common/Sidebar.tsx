@@ -17,8 +17,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Info,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { MediFlowLogo } from './MediFlowLogo';
 
@@ -45,6 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     (a) => a.date === todayStr && a.status !== 'COMPLETED' && a.status !== 'CANCELLED'
   ).length;
   const unreadMessagesCount = db.internalMessages.filter((m) => !m.isRead).length;
+  const archivedCount = ArchiveService.getArchivedCount();
 
   const menuSections = [
     {
@@ -94,6 +97,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       title: t('nav.administration', 'Administration'),
       items: [
+        {
+          id: 'archives',
+          label: t('nav.archives', 'Archives'),
+          icon: Archive,
+          badge: archivedCount > 0 ? archivedCount : undefined,
+          badgeClass: 'bg-teal-600 text-white font-bold',
+        },
         { id: 'backup', label: t('nav.backup', 'Sauvegarde & Données'), icon: Database },
         { id: 'settings', label: t('nav.settings', 'Paramètres du cabinet'), icon: Settings },
         { id: 'users', label: t('nav.users', 'Gestion des utilisateurs'), icon: ShieldCheck },
@@ -141,18 +151,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   aria-label={item.label}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold transition-all relative cursor-pointer ${
                     isActive
-                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 font-bold border border-blue-200/80 dark:border-blue-900 shadow-xs'
+                      ? 'bg-gradient-to-r from-blue-50/90 via-teal-50/50 to-emerald-50/40 dark:from-blue-950/70 dark:via-teal-950/40 dark:to-emerald-950/30 text-slate-900 dark:text-white font-bold border border-blue-200/80 dark:border-teal-900/60 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  {/* Subtle active indicator bar */}
+                  {/* Active indicator bar using brand gradient */}
                   {isActive && (
-                    <span className="absolute start-0 top-1.5 bottom-1.5 w-1 bg-blue-600 rounded-r shadow-xs" />
+                    <span className="absolute start-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#1265F4] via-[#087FCB] to-[#10B981] rounded-r shadow-xs" />
                   )}
 
                   <Icon
                     className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
+                      isActive ? 'text-[#1265F4] dark:text-[#08B89B]' : 'text-slate-400 dark:text-slate-500'
                     }`}
                   />
 

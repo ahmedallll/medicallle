@@ -4,12 +4,10 @@ import {
   AlertTriangle,
   RotateCcw,
   KeyRound,
-  Copy,
-  Check,
   Loader2,
-  ShieldCheck,
   AlertCircle,
   Globe,
+  Check,
 } from 'lucide-react';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { MediFlowLogo } from './MediFlowLogo';
@@ -47,13 +45,13 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
   const [inputKey, setInputKey] = useState<string>('');
   const [localSubmitting, setLocalSubmitting] = useState<boolean>(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<boolean>(false);
 
   // Derive active submission state
   const isSubmitting = localSubmitting || isActivating;
 
-  // Truthful error message prioritizing user action errors or verification failures
-  const activeError = localError;
+  // Truthful error message prioritizing user action errors or verification failures (ignoring initial "no active license")
+  const rawError = localError || licenseError;
+  const activeError = rawError && !rawError.toLowerCase().includes('aucune licence') && !rawError.toLowerCase().includes('no active license') ? rawError : null;
 
   // Resolve localized status message based on actual current step
   const getStatusMessage = () => {
@@ -67,13 +65,6 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
       default:
         return t('splash.statusInitializing', 'Initialisation du stockage sécurisé...');
     }
-  };
-
-  const handleCopyDeviceId = () => {
-    if (!deviceId) return;
-    navigator.clipboard.writeText(deviceId);
-    setCopiedId(true);
-    setTimeout(() => setCopiedId(false), 2000);
   };
 
   const getLocalizedActivationError = (message?: string): string => {
@@ -136,354 +127,174 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
 
   return (
     <div
-      className="w-screen h-screen overflow-hidden flex flex-col md:flex-row select-none bg-[#0a0d1e] text-white font-sans antialiased"
+      className="w-screen h-screen overflow-hidden flex flex-col items-center justify-center select-none bg-gradient-to-br from-slate-50 via-blue-50/50 to-indigo-50/40 text-slate-900 font-sans antialiased relative p-4"
       dir={dir}
     >
-      {/* ====================================================================
-          LEFT SIDE — BRAND IDENTITY
-          Deep purple & dark navy background matching TechDesk DZ sidebar
-          Large crisp isometric cube brand mark with elegant accent line
-          PRESERVED COMPLETELY
-          ==================================================================== */}
-      <section
-        aria-label="TechDesk DZ Brand Identity"
-        className="w-full md:w-[44%] lg:w-[42%] bg-gradient-to-br from-[#0c1024] via-[#141238] to-[#250f4a] p-8 md:p-12 lg:p-16 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-indigo-900/40 shrink-0"
-      >
-        {/* Subtle geometric isometric motif inspired by the TechDesk 3D cube logo */}
-        <div className="absolute inset-0 pointer-events-none opacity-20 flex items-center justify-center">
-          <svg
-            className="w-[120%] h-[120%] text-indigo-400"
-            viewBox="0 0 400 400"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            {/* Architectural Isometric Grid lines */}
-            <path
-              d="M200 40 L340 120 L340 280 L200 360 L60 280 L60 120 Z"
-              stroke="currentColor"
-              strokeWidth="1.2"
-              strokeDasharray="4 4"
-            />
-            <path
-              d="M200 40 L200 200 L340 280"
-              stroke="currentColor"
-              strokeWidth="1.2"
-            />
-            <path
-              d="M200 200 L60 280"
-              stroke="currentColor"
-              strokeWidth="1.2"
-            />
-            <path
-              d="M60 120 L200 200 L340 120"
-              stroke="currentColor"
-              strokeWidth="1.2"
-            />
-            <circle cx="200" cy="200" r="3" fill="currentColor" />
-          </svg>
-        </div>
+      {/* Top Language Switcher */}
+      <div className="absolute top-6 right-8 z-20 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => setLanguage(language === 'fr' ? 'ar' : 'fr')}
+          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer text-xs font-semibold shadow-sm"
+          title={language === 'fr' ? 'Passer en Arabe' : 'Changer en Français'}
+        >
+          <Globe className="w-4 h-4 text-blue-600" />
+          <span>{language === 'fr' ? 'العربية' : 'Français'}</span>
+        </button>
+      </div>
 
-        {/* Soft, restrained radial blue-violet accent highlight behind logo */}
+      {showActivationWelcome ? (
         <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-80 h-80 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none"
-          aria-hidden="true"
-        />
-
-        {/* Top brand category tag */}
-        <div className="relative z-10">
-          <span className="text-[11px] font-mono tracking-widest uppercase text-blue-300/80 font-semibold">
-            MediFlow DZ · Pratique Médicale
-          </span>
-        </div>
-
-        {/* Central Brand Mark Composition */}
-        <div className="relative z-10 my-auto py-6 flex flex-col items-center justify-center text-center">
-          <div className="w-32 h-32 md:w-36 md:h-36 relative flex items-center justify-center mb-4">
-            <MediFlowLogo size={80} />
+          role="status"
+          aria-live="polite"
+          className="relative z-10 max-w-lg w-full mx-auto text-center bg-white text-slate-900 rounded-3xl p-10 shadow-2xl border border-slate-200/80"
+        >
+          <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 shadow-inner">
+            <Check className="h-10 w-10" strokeWidth={3} />
           </div>
 
-          <h2 className="text-xl font-bold tracking-tight text-white mb-1">
-            MediFlow DZ
-          </h2>
-          <p className="text-xs text-blue-200/80 max-w-xs">
-            La gestion médicale, simplement.
+          <h1 className="mb-2 text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900">
+            Licence activée avec succès !
+          </h1>
+
+          <p className="mx-auto max-w-sm text-xs leading-relaxed text-slate-500">
+            Préparation de votre espace de travail MediFlow DZ...
           </p>
 
-          {/* Short elegant accent line */}
-          <div
-            className="w-16 h-1 bg-gradient-to-r from-blue-500 to-cyan-400 rounded-full mt-5 mb-2 shadow-[0_0_12px_rgba(37,99,235,0.5)]"
-            aria-hidden="true"
-          />
-
-          <span className="text-2xs text-blue-200/60 font-medium tracking-wide">
-            Logiciel Médical Hors-Ligne Algérie
-          </span>
-        </div>
-
-        {/* Bottom system edition marker */}
-        <div className="relative z-10 pt-4 border-t border-blue-900/40">
-          <p className="text-[11px] text-blue-200/60 font-normal leading-relaxed">
-            {t('splash.systemTag', 'Cabinet Médical · Poste de Travail Local')}
-          </p>
-        </div>
-      </section>
-
-      {/* ====================================================================
-          RIGHT SIDE — DUAL-STATE PANEL
-          State A: Startup Progress & Initialization
-          State B, C, E: Integrated Compact License Activation
-          ==================================================================== */}
-      <main
-        aria-label={isLicenseRequired ? "Activation de la licence" : "Startup Status and Progress"}
-        className="flex-1 bg-[#0b0e20] p-8 md:p-12 lg:p-16 flex flex-col justify-between relative overflow-hidden"
-      >
-        {/* Subtle ambient lighting on top corner */}
-        <div
-          className="absolute -top-24 -right-24 w-80 h-80 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"
-          aria-hidden="true"
-        />
-
-        {/* Top Zone: Environment & Session Indicator + Language Switcher */}
-        <header className="relative z-10 flex items-center justify-between text-xs text-slate-400 font-mono">
-          <span className="tracking-wide">
-            {dir === 'rtl' ? 'محطة العمل المحلية · قاعدة بيانات مؤمنة' : 'Poste de travail local · Base de données sécurisée'}
-          </span>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setLanguage(language === 'fr' ? 'ar' : 'fr')}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer text-[11px] font-sans"
-              title={language === 'fr' ? 'Passer en Arabe' : 'Changer en Français'}
-            >
-              <Globe className="w-3.5 h-3.5 text-indigo-400" />
-              <span>{language === 'fr' ? 'العربية' : 'Français'}</span>
-            </button>
-            <span className="text-indigo-400/80 font-semibold tracking-wider">v2.5</span>
+          <div className="mx-auto mt-6 h-1 w-40 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full w-full origin-left rounded-full bg-gradient-to-r from-blue-600 to-emerald-500 animate-welcome-progress" />
           </div>
-        </header>
-
-        {/* Middle Zone: Startup, activation, or successful activation */}
-        {showActivationWelcome ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="relative z-10 my-auto py-8 max-w-lg w-full mx-auto text-center"
-          >
-            <div className="mx-auto mb-7 flex h-24 w-24 items-center justify-center rounded-3xl border border-emerald-400/30 bg-emerald-400/10 shadow-[0_0_60px_rgba(16,185,129,0.12)]">
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-white shadow-xl">
-                <Check className="h-9 w-9" strokeWidth={3} />
-              </div>
-            </div>
-
-            <p className="mb-3 text-xs font-mono font-semibold tracking-[0.28em] text-emerald-300">
-              TECHDESK DZ
-            </p>
-
-            <h1 className="mb-3 text-3xl md:text-4xl font-bold tracking-tight text-white">
-              {t('license.welcomeTitle', 'Bienvenue dans TechDesk DZ')}
-            </h1>
-
-            <p className="mx-auto max-w-sm text-sm leading-relaxed text-slate-300">
-              {t(
-                'license.welcomeDesc',
-                'Votre licence est activée. Préparation de votre espace de travail...'
-              )}
-            </p>
-
-            <div className="mx-auto mt-8 h-1 w-48 overflow-hidden rounded-full bg-slate-800">
-              <div className="h-full w-full origin-left rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 animate-welcome-progress" />
-            </div>
+        </div>
+      ) : !isLicenseRequired ? (
+        /* NORMAL STARTUP INITIALIZATION */
+        <div className="relative z-10 max-w-md w-full mx-auto text-center bg-white text-slate-900 rounded-3xl p-10 shadow-2xl border border-slate-200/80 space-y-6">
+          <div className="w-20 h-20 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto shadow-inner">
+            <MediFlowLogo size={56} />
           </div>
-        ) : !isLicenseRequired ? (
-          /* ================================================================
-             STATE A: NORMAL STARTUP INITIALIZATION
-             ================================================================ */
-          <>
-            <div className="relative z-10 my-auto py-8 max-w-xl">
-              <div className="space-y-3">
-                <h1 className="text-3xl md:text-4xl lg:text-5xl font-bold tracking-tight text-white">
-                  {t('splash.brandTitle', 'TechDesk DZ')}
-                </h1>
-                <p className="text-base md:text-lg font-medium text-indigo-200/90 leading-snug">
-                  {t('splash.subtitle', 'Logiciel de Gestion pour Magasins IT & SAV')}
-                </p>
-                <p className="text-sm text-slate-400 leading-relaxed pt-1">
-                  {t('splash.description', 'Votre espace de gestion démarre...')}
-                </p>
-              </div>
-            </div>
+          <div>
+            <h1 className="text-2xl font-black text-slate-900 tracking-tight">MediFlow DZ</h1>
+            <p className="text-xs text-slate-500 mt-1">Cabinet Médical • Gestion Professionnelle</p>
+          </div>
 
-            {/* Bottom Zone: Refined Loading Indicator or Database Error State */}
-            <footer className="relative z-10 pt-6">
-              {!error ? (
-                <div className="space-y-3 max-w-md">
-                  {/* Thin progress track with smooth indeterminate indicator */}
-                  <div
-                    className="w-full h-1.5 bg-slate-800/90 rounded-full overflow-hidden relative border border-slate-700/60 shadow-inner"
-                    role="progressbar"
-                    aria-label="Progression du démarrage"
-                  >
-                    <div className="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-500 rounded-full animate-startup-indeterminate shadow-[0_0_8px_rgba(59,130,246,0.5)]" />
-                  </div>
-
-                  {/* Real status step reflection */}
-                  <div className="flex items-center gap-2.5 text-xs text-slate-300 font-mono tracking-wide">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" />
-                    <span className="truncate">{getStatusMessage()}</span>
-                  </div>
-                </div>
-              ) : (
-                /* Error State: Clear, readable diagnostic with retry action */
-                <div className="w-full max-w-md p-4 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-xs shadow-lg backdrop-blur-sm">
-                  <div className="flex items-center gap-2 font-semibold text-rose-300 mb-1.5">
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                    <span>{t('splash.errorTitle', 'Erreur lors du démarrage')}</span>
-                  </div>
-                  <p className="text-rose-300/80 font-mono text-[11px] mb-3 leading-relaxed break-words">
-                    {error}
-                  </p>
-                  <div className="flex items-center gap-2.5 pt-1">
-                    {onRetry && (
-                      <button
-                        onClick={onRetry}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>{t('splash.retryBtn', 'Réessayer')}</span>
-                      </button>
-                    )}
-                    {onContinueAnyway && (
-                      <button
-                        onClick={onContinueAnyway}
-                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                      >
-                        {t('splash.recoveryBtn', 'Ouvrir en mode récupération')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </footer>
-          </>
-        ) : (
-          /* ================================================================
-             STATES B, C, E: INTEGRATED COMPACT LICENSE ACTIVATION
-             ================================================================ */
-          <>
-            <div className="relative z-10 my-auto py-4 max-w-md w-full">
-              {/* Heading & Description */}
-              <div className="space-y-2 mb-6">
-                <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white">
-                  {t('license.title', 'Activation de votre licence')}
-                </h1>
-                <p className="text-sm text-slate-300 leading-relaxed font-normal">
-                  {t('license.subtitle', 'Entrez votre clé de licence pour activer TechDesk DZ sur cet appareil.')}
-                </p>
-              </div>
-
-              {/* Truthful Diagnostic Alert Banner when error is present */}
-              {activeError && (
-                <div className="mb-5 p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-rose-200 text-xs shadow-md flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <div className="leading-relaxed break-words flex-1">
-                    {activeError}
-                  </div>
-                </div>
-              )}
-
-              {/* Compact Integrated Activation Form */}
-              <form onSubmit={handleSubmitActivation} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="splash-license-key-input"
-                    className="block text-xs font-medium text-slate-300"
-                  >
-                    {t('license.inputLabel', 'Clé de licence')}
-                  </label>
-                  <div className="relative flex items-center">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <KeyRound className="w-4 h-4" />
-                    </div>
-                    <input
-                      id="splash-license-key-input"
-                      type="text"
-                      dir="ltr"
-                      value={inputKey}
-                      onChange={(e) => {
-                        setInputKey(e.target.value.toUpperCase());
-                        if (localError) setLocalError(null);
-                      }}
-                      placeholder={t('license.inputPlaceholder', 'TDZ-XXXX-XXXX-XXXX-XXXX-XXXX')}
-                      disabled={isSubmitting}
-                      className="w-full pl-10 pr-4 py-2.5 bg-[#0f142b] border border-slate-700/80 rounded-xl text-white placeholder-slate-500 text-sm font-mono tracking-wider focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors disabled:opacity-50"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </div>
-                </div>
-
-                {/* Prominent Cobalt-Blue / Violet Action Button */}
-                <button
-                  type="submit"
-                  disabled={isSubmitting || !inputKey.trim()}
-                  className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+          <div className="space-y-3 pt-2">
+            {!error ? (
+              <>
+                <div
+                  className="w-full h-2 bg-slate-100 rounded-full overflow-hidden relative"
+                  role="progressbar"
                 >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
-                      <span>{t('license.verifying', 'Vérification de la licence...')}</span>
-                    </>
-                  ) : (
-                    <span>{t('license.activateBtn', 'Activer TechDesk DZ')}</span>
-                  )}
-                </button>
-              </form>
+                  <div className="h-full bg-blue-600 rounded-full animate-startup-indeterminate" />
+                </div>
+                <div className="flex items-center justify-center gap-2 text-xs text-slate-500 font-mono">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                  <span>{getStatusMessage()}</span>
+                </div>
+              </>
+            ) : (
+              <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs text-start space-y-2">
+                <div className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>Erreur d'initialisation</span>
+                </div>
+                <p className="font-mono text-[11px]">{error}</p>
+                {onRetry && (
+                  <button
+                    onClick={onRetry}
+                    className="mt-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Réessayer
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* LIGHT BACKGROUND LICENSE ACTIVATION SCREEN WITH LOGO & DEVICE ID */
+        <div className="relative z-10 max-w-xl w-full mx-auto bg-white text-slate-900 rounded-3xl p-8 md:p-10 shadow-2xl border border-slate-200/80 animate-in fade-in duration-300">
+          {/* Logo & Header */}
+          <div className="text-center mb-6">
+            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-4 shadow-inner">
+              <MediFlowLogo size={44} />
+            </div>
+            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
+              Activez votre licence
+            </h1>
+            <p className="text-xs md:text-sm text-slate-500 mt-1.5">
+              Entrez votre clé de licence pour commencer.
+            </p>
+          </div>
+
+          {activeError && (
+            <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5 font-medium shadow-xs">
+              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+              <div className="leading-relaxed break-words flex-1">
+                {activeError}
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmitActivation} className="space-y-5">
+            <div className="space-y-2">
+              <label
+                htmlFor="splash-license-key-input"
+                className="block text-xs font-bold text-slate-500 uppercase tracking-wider"
+              >
+                Clé de licence
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  id="splash-license-key-input"
+                  type="text"
+                  dir="ltr"
+                  value={inputKey}
+                  onChange={(e) => {
+                    setInputKey(e.target.value.toUpperCase());
+                    if (localError) setLocalError(null);
+                  }}
+                  placeholder="XXXX-XXXX-XXXX-XXXX"
+                  disabled={isSubmitting}
+                  className="w-full px-4 py-3.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 text-base font-mono tracking-widest focus:outline-none focus:border-[#1265F4] focus:ring-2 focus:ring-blue-500/20 transition-all disabled:opacity-50"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
             </div>
 
-            {/* Bottom Zone: Hardware Device ID & Security Note */}
-            <footer className="relative z-10 pt-4 space-y-3 max-w-md">
-              {/* Compact Monospace Device ID indicator with one-click copy */}
-              {deviceId && (
-                <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px] font-mono text-slate-400">
-                  <span className="truncate">
-                    {t('license.deviceIdLabel', 'Identifiant Appareil :')}{' '}
-                    <span className="text-indigo-300 font-semibold">{deviceId}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyDeviceId}
-                    className="ml-2 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
-                    title={t('license.copyDeviceId', 'Copier')}
-                  >
-                    {copiedId ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-400" />
-                        <span className="text-[10px] text-emerald-300">{t('license.copied', 'Copié !')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span className="text-[10px]">{t('license.copyDeviceId', 'Copier')}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+            <button
+              type="submit"
+              disabled={isSubmitting || !inputKey.trim()}
+              className="w-full py-3.5 px-6 bg-[#1265F4] hover:bg-blue-600 active:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
+                  <span>Vérification de la licence...</span>
+                </>
+              ) : (
+                <span>Activer MediFlow DZ</span>
               )}
+            </button>
+          </form>
 
-              {/* Quiet security & hardware binding guarantee */}
-              <div className="text-[11px] text-slate-400/80 flex items-center gap-1.5 justify-center text-center">
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                <span>
-                  {t(
-                    'license.securityDeviceNote',
-                    'Prend en charge les licences d\'essai et permanentes. Lié à cet appareil.'
-                  )}
-                </span>
-              </div>
-            </footer>
-          </>
-        )}
-      </main>
+          {deviceId && (
+            <div className="mt-6 pt-5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+              <span className="truncate max-w-[320px] font-mono text-[11px]">
+                Identifiant de l'appareil: <strong className="text-slate-700">{deviceId}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(deviceId);
+                }}
+                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+              >
+                Copier
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

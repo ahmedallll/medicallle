@@ -50,6 +50,9 @@ export const BillingModal: React.FC<BillingModalProps> = ({
   const [notes, setNotes] = useState('');
   const [showReceipt, setShowReceipt] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [manualName, setManualName] = useState('');
+  const [manualPrice, setManualPrice] = useState<number>(2000);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (billingToEdit) {
@@ -126,7 +129,16 @@ export const BillingModal: React.FC<BillingModalProps> = ({
     setAmountPaid(Math.max(0, newTotal));
   };
 
-  const handleSave = () => {
+  const handleAddManualAct = () => {
+    if (!manualName.trim()) return;
+    const newActs = [...selectedActs, { actId: `manual-${Date.now()}`, name: manualName.trim(), price: manualPrice }];
+    setSelectedActs(newActs);
+    setManualName('');
+    const newTotal = newActs.reduce((sum, i) => sum + i.price, 0) - discount;
+    setAmountPaid(Math.max(0, newTotal));
+  };
+
+  const handleSave = async () => {
     if (!patientId) {
       setError('Veuillez sélectionner un patient');
       return;
@@ -136,27 +148,54 @@ export const BillingModal: React.FC<BillingModalProps> = ({
       return;
     }
 
-    const saved = StorageRepository.saveBillingRecord({
-      id: billingToEdit ? billingToEdit.id : undefined,
-      reference: billingToEdit ? billingToEdit.reference : undefined,
-      patientId,
-      consultationId: consultationId || undefined,
-      date,
-      acts: selectedActs.map((a) => ({
-        actId: a.actId,
-        actName: a.name,
-        price: a.price,
-      })),
-      totalAmount: totalDue,
-      amountPaid,
-      discount,
-      status: paymentStatus,
-      paymentMethod,
-      notes: notes.trim() || undefined,
-    });
+    const patient = patients.find((p) => p.id === patientId);
+    if (!patient) {
+      setError('Patient introuvable.');
+      return;
+    }
 
-    onSaved(saved);
-    onClose();
+    setIsSubmitting(true);
+    setError(null);
+
+    try {
+      let res;
+      const billData = {
+        patientId,
+        patientName: `${patient.lastName.toUpperCase()} ${patient.firstName}`,
+        consultationId: consultationId || undefined,
+        date,
+        acts: selectedActs.map((a) => ({
+          actId: a.actId,
+          actName: a.name,
+          price: a.price,
+        })),
+        totalAmount: totalDue,
+        amountPaid,
+        balanceDue,
+        discount,
+        status: paymentStatus,
+        paymentMethod,
+        notes: notes.trim() || undefined,
+      };
+
+      if (billingToEdit) {
+        res = await StorageRepository.updateBillingRecord(billingToEdit.id, billData);
+      } else {
+        res = await StorageRepository.addBillingRecord(billData);
+      }
+
+      if (!res.success || !res.data) {
+        setError(res.error || 'Erreur lors de l\'enregistrement du règlement.');
+        return;
+      }
+
+      onSaved(res.data);
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur inattendue.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handlePrint = () => {
@@ -221,7 +260,6 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                   <select
                     value={patientId}
                     onChange={(e) => setPatientId(e.target.value)}
-                    disabled={!!initialPatientId}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
                   >
                     <option value="">-- Sélectionner un patient --</option>
@@ -246,28 +284,59 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 </div>
               </div>
 
-              {/* Medical acts picker */}
+              {/* Medical acts picker & Manual entry */}
               <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                    Actes Médicaux Dispensés
+                    Actes Médicaux & Honoraires Dispensés
                   </span>
-                  <span className="text-2xs text-slate-500">Ajoutez les prestations réalisées</span>
+                  <span className="text-2xs text-slate-500">Ajoutez ou saisissez les prestations</span>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  {actsCatalog.map((act) => (
-                    <button
-                      key={act.id}
-                      type="button"
-                      onClick={() => handleAddAct(act.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors shadow-2xs"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>{act.name}</span>
-                      <span className="font-mono text-emerald-600 font-semibold">({formatDZD(act.defaultPrice)})</span>
-                    </button>
-                  ))}
+                {actsCatalog.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {actsCatalog.map((act) => (
+                      <button
+                        key={act.id}
+                        type="button"
+                        onClick={() => handleAddAct(act.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors shadow-2xs"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>{act.name}</span>
+                        <span className="font-mono text-emerald-600 font-semibold">({formatDZD(act.defaultPrice)})</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-500 italic">
+                    Catalogue d'actes vide. Utilisez la saisie manuelle ci-dessous.
+                  </div>
+                )}
+
+                {/* Manual Act Saisie Line */}
+                <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <input
+                    type="text"
+                    placeholder="Libellé de l'acte (ex: Consultation, Échographie)..."
+                    value={manualName}
+                    onChange={(e) => setManualName(e.target.value)}
+                    className="flex-1 px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
+                  />
+                  <input
+                    type="number"
+                    placeholder="Prix (DA)"
+                    value={manualPrice}
+                    onChange={(e) => setManualPrice(Number(e.target.value))}
+                    className="w-28 px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddManualAct}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> + Saisie manuelle
+                  </button>
                 </div>
 
                 {/* Selected Acts List */}

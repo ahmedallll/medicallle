@@ -56,6 +56,11 @@ export interface ElectronAPI {
   exportBackup: () => Promise<{ success: boolean; data?: string; error?: string }>;
   restoreBackup: (jsonString: string) => Promise<{ success: boolean; data?: DatabaseSchema; error?: string }>;
   getDatabaseHealth: () => Promise<{ success: boolean; health?: ElectronDatabaseHealth; error?: string }>;
+  archiveRecord: (module: string, id: string, userId?: string, reason?: string) => Promise<{ success: boolean; data?: any; error?: string }>;
+  restoreRecord: (module: string, id: string, userId?: string) => Promise<{ success: boolean; data?: any; error?: string }>;
+  permanentDeleteRecord: (module: string, id: string, userRole?: string) => Promise<{ success: boolean; error?: string }>;
+  canDeleteRecord: (module: string, id: string) => Promise<{ canDelete: boolean; reason?: string }>;
+  getArchivedRecords: (moduleName?: string) => Promise<{ success: boolean; results?: any[]; error?: string }>;
   exportRawRecovery: () => Promise<{ success: boolean; data?: string; error?: string }>;
   discardRawRecovery: () => Promise<{ success: boolean; error?: string }>;
   courierGetCredentialStatus?: (provider: string) => Promise<{ success: boolean; configured?: boolean; secureStorageAvailable?: boolean; legacyPlaintextFound?: boolean; error?: string }>;
@@ -119,6 +124,33 @@ export interface ElectronAPI {
   getUpdateState?: () => Promise<{ success: boolean; state: UpdateStateData }>;
   onUpdateStatus?: (callback: (data: UpdateStateData) => void) => () => void;
   onUpdateProgress?: (callback: (data: UpdateProgressData) => void) => () => void;
+
+  // Medicine Catalogue methods
+  searchMedicineCatalogue?: (
+    query: string,
+    limit?: number
+  ) => Promise<{ success: boolean; results: NationalMedicineItem[]; error?: string }>;
+  getMedicineCatalogueStats?: () => Promise<{
+    success: boolean;
+    stats?: {
+      totalMedicines: number;
+      totalDci: number;
+      totalLaboratories: number;
+      totalForms: number;
+      edition: string;
+      importedAt: string;
+    };
+    error?: string;
+  }>;
+  importCustomMedicineCatalogue?: (
+    items: any[],
+    edition?: string
+  ) => Promise<{ success: boolean; count?: number; error?: string }>;
+  reimportNationalCatalogue?: () => Promise<{
+    success: boolean;
+    stats?: any;
+    error?: string;
+  }>;
 
   // Scanner beep listener
   onScannerBeep?: (callback: () => void) => () => void;

@@ -12,8 +12,11 @@ import {
   Edit2,
   Trash2,
   Filter,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { Appointment, AppointmentStatus } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import {
@@ -42,6 +45,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedAppt, setSelectedAppt] = useState<Appointment | null>(null);
+  const [apptToArchive, setApptToArchive] = useState<Appointment | null>(null);
 
   // In-line consultation modal state
   const [consultModalOpen, setConsultModalOpen] = useState(false);
@@ -370,6 +374,15 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
                   <button
                     type="button"
+                    title="Archiver ce rendez-vous"
+                    onClick={() => setApptToArchive(appt)}
+                    className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                  >
+                    <Archive className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleDelete(appt.id)}
                     className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                   >
@@ -408,6 +421,22 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
           refreshList();
         }}
       />
+
+      {apptToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(apptToArchive)}
+          onClose={() => setApptToArchive(null)}
+          module="appointments"
+          itemName={`RDV ${apptToArchive.patientName}`}
+          itemReference={apptToArchive.reference}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('appointments', apptToArchive.id, reason);
+            if (res.success) {
+              refreshList();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -1,11 +1,11 @@
 /**
- * TechDesk DZ — Central Auto-Updater Configuration
+ * MediFlow DZ — Central Auto-Updater Configuration
  *
  * ============================================================================
  * CRITICAL ARCHITECTURAL WARNING FOR CUSTOMIZED / CLIENT-SPECIFIC BUILDS:
  * ============================================================================
  * Standard automatic updates are delivered from the central GitHub repository:
- *   Repository: ahmedallll/TechDesk-dz
+ *   Repository: mediflow-dz/mediflow-dz
  *   Platform:   Windows x64 (NSIS)
  *
  * Client-specific customized copies MUST:
@@ -23,12 +23,12 @@
 const updateConfig = {
   // Master toggle for auto-updater.
   // Set to false for client-specific / customized builds to prevent standard updates.
-  enabled: true,
+  enabled: false,
 
-  // GitHub repository hosting standard TechDesk DZ releases
+  // GitHub repository hosting standard MediFlow DZ releases
   provider: 'github',
-  owner: 'ahmedallll',
-  repo: 'TechDesk-dz',
+  owner: 'mediflow-dz',
+  repo: 'mediflow-dz',
 
   // Periodic background update check interval (milliseconds): 6 hours
   checkIntervalMs: 6 * 60 * 60 * 1000,

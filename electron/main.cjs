@@ -37,6 +37,8 @@ try {
 
 const database = require('./database.cjs');
 const courier = require('./courier.cjs');
+const auth = require('./auth.cjs');
+const backup = require('./backup.cjs');
 const { autoUpdater } = require('electron-updater');
 const updateConfig = require('./update-config.cjs');
 
@@ -446,7 +448,84 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('db:save', async (_event, payload) => {
+    // Preserve canonical user list and clinical records from current DB if missing from payload
+    const existing = database.getDatabase();
+    if (existing.success && existing.data) {
+      const currentDb = existing.data;
+      if (!payload.users || payload.users.length === 0) {
+        payload.users = currentDb.users;
+      }
+      if (!payload.consultations || payload.consultations.length === 0) {
+        if (currentDb.consultations && currentDb.consultations.length > 0) {
+          payload.consultations = currentDb.consultations;
+        }
+      }
+      if (!payload.prescriptions || payload.prescriptions.length === 0) {
+        if (currentDb.prescriptions && currentDb.prescriptions.length > 0) {
+          payload.prescriptions = currentDb.prescriptions;
+        }
+      }
+      if (!payload.medicalDocuments || payload.medicalDocuments.length === 0) {
+        if (currentDb.medicalDocuments && currentDb.medicalDocuments.length > 0) {
+          payload.medicalDocuments = currentDb.medicalDocuments;
+        }
+      }
+    }
     return database.saveDatabase(payload);
+  });
+
+  // Auth IPC Handlers
+  ipcMain.handle('auth:check-setup', async () => {
+    return auth.checkSetupStatus();
+  });
+
+  ipcMain.handle('auth:setup-cabinet', async (_event, payload) => {
+    return auth.setupInitialCabinetAndAdmin(payload);
+  });
+
+  ipcMain.handle('auth:login', async (_event, { username, password }) => {
+    return auth.loginUser(username, password);
+  });
+
+  ipcMain.handle('auth:validate-session', async (_event, token) => {
+    return auth.validateSession(token);
+  });
+
+  ipcMain.handle('auth:logout', async (_event, token) => {
+    return auth.logoutSession(token);
+  });
+
+  ipcMain.handle('auth:lock', async (_event, token) => {
+    return auth.lockSession(token);
+  });
+
+  ipcMain.handle('auth:unlock', async (_event, { token, password }) => {
+    return auth.unlockSession(token, password);
+  });
+
+  ipcMain.handle('auth:create-user', async (_event, { token, user, password }) => {
+    return auth.createUserAccount(token, user, password);
+  });
+
+  ipcMain.handle('auth:change-password', async (_event, payload) => {
+    return auth.changeUserPassword(payload.token, payload);
+  });
+
+  ipcMain.handle('auth:delete-user', async (_event, { token, userId }) => {
+    return auth.deleteUserAccount(token, userId);
+  });
+
+  ipcMain.handle('auth:toggle-user-active', async (_event, { token, userId, isActive }) => {
+    return auth.toggleUserActiveStatus(token, userId, isActive);
+  });
+
+  // Encrypted Backup IPC Handlers
+  ipcMain.handle('db:export-backup-encrypted', async (_event, password) => {
+    return backup.exportEncryptedBackup(mainWindow, password);
+  });
+
+  ipcMain.handle('db:restore-backup-encrypted', async (_event, { jsonString, password }) => {
+    return backup.restoreEncryptedBackup(app, jsonString, password);
   });
 
   ipcMain.handle('db:export-backup', async () => {
@@ -470,6 +549,46 @@ function registerIpcHandlers() {
 
   ipcMain.handle('db:discard-raw-recovery', async () => {
     return database.discardRawRecovery();
+  });
+
+  // Universal Archive and Restore IPC Handlers
+  ipcMain.handle('db:archive-record', async (_event, { module, id, userId, reason }) => {
+    return database.archiveRecord(module, id, userId, reason);
+  });
+
+  ipcMain.handle('db:restore-record', async (_event, { module, id, userId }) => {
+    return database.restoreRecord(module, id, userId);
+  });
+
+  ipcMain.handle('db:permanent-delete-record', async (_event, { module, id, userRole }) => {
+    return database.permanentlyDeleteRecord(module, id, userRole || 'ADMIN');
+  });
+
+  ipcMain.handle('db:can-delete-record', async (_event, { module, id }) => {
+    return database.canPermanentlyDeleteRecord(module, id);
+  });
+
+  ipcMain.handle('db:get-archived-records', async (_event, moduleName) => {
+    return database.getArchivedRecords(moduleName);
+  });
+
+  // National Medicine Reference Catalogue IPC Handlers
+  ipcMain.handle('medicine-catalogue:search', async (_event, { query, limit }) => {
+    return database.searchMedicineCatalogue(query, limit);
+  });
+
+  ipcMain.handle('medicine-catalogue:get-stats', async () => {
+    return database.getMedicineCatalogueStats();
+  });
+
+  ipcMain.handle('medicine-catalogue:import', async (_event, { items, edition }) => {
+    return database.importCustomMedicineCatalogue(items, edition);
+  });
+
+  ipcMain.handle('medicine-catalogue:reimport-default', async () => {
+    const success = database.importNationalCatalogueFromDisk(database.getDbInstance(), true);
+    if (!success) return { success: false, error: 'Échec de la réimportation du catalogue.' };
+    return database.getMedicineCatalogueStats();
   });
 
   function getPageSizeForDimension(labelDimension) {
@@ -1447,9 +1566,9 @@ function registerIpcHandlers() {
 }
 
 // App lifecycle
-app.setName('TechDesk DZ');
+app.setName('MediFlow DZ');
 if (process.platform === 'win32') {
-  app.setAppUserModelId('dz.techdesk.app');
+  app.setAppUserModelId('dz.mediflow.app');
 }
 
 let scannerServer = null;
@@ -2151,7 +2270,11 @@ function setupElectronScannerServer(preferredPort = 3000, attempt = 0) {
 
 app.whenReady().then(() => {
   registerIpcHandlers();
-  setupElectronScannerServer();
+  if (process.env.ENABLE_NETWORK_SCANNER === 'true') {
+    setupElectronScannerServer();
+  } else {
+    console.log('[Scanner] Network scanner server disabled on startup. Can be enabled via configuration or process.env.ENABLE_NETWORK_SCANNER.');
+  }
   createWindow();
 
   app.on('activate', () => {

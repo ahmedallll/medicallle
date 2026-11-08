@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Settings,
   Save,
@@ -15,8 +15,18 @@ import {
   Trash2,
   FileText,
   DollarSign,
+  Pill,
+  BookOpen,
+  ExternalLink,
+  FileSpreadsheet,
+  Building2,
+  Info,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
+import { MedicineCatalogueService, CatalogueStats } from '../../services/medicineCatalogueService';
 import { ClinicSettings, MedicalAct } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -33,14 +43,25 @@ export const SettingsView: React.FC = () => {
     StorageRepository.getMedicalActs()
   );
 
-  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'printing' | 'backup' | 'system'>('clinic');
+  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'catalogue' | 'printing' | 'backup' | 'system'>('clinic');
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Catalogue stats & import state
+  const [catalogueStats, setCatalogueStats] = useState<CatalogueStats | null>(null);
+  const [isReimporting, setIsReimporting] = useState(false);
+  const [importPreviewData, setImportPreviewData] = useState<{ items: any[]; edition: string } | null>(null);
+  const catalogueFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    MedicineCatalogueService.getStats().then(setCatalogueStats);
+  }, []);
 
   // New act form state
   const [newActName, setNewActName] = useState('');
   const [newActCode, setNewActCode] = useState('');
-  const [newActPrice, setNewActPrice] = useState<number>(2000);
+  const [newActPrice, setNewActPrice] = useState<number | ''>('');
+  const [actToArchive, setActToArchive] = useState<MedicalAct | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -58,17 +79,21 @@ export const SettingsView: React.FC = () => {
   const handleAddAct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newActName.trim()) return;
+    if (newActPrice === '' || Number(newActPrice) <= 0) {
+      alert('Veuillez indiquer un tarif valide pour cet acte.');
+      return;
+    }
 
     StorageRepository.saveMedicalAct({
       name: newActName.trim(),
       code: newActCode.trim() || newActName.slice(0, 4).toUpperCase(),
-      defaultPrice: newActPrice,
+      defaultPrice: Number(newActPrice),
       durationMinutes: 20,
     });
 
     setNewActName('');
     setNewActCode('');
-    setNewActPrice(2000);
+    setNewActPrice('');
     setMedicalActs(StorageRepository.getMedicalActs());
   };
 
@@ -147,6 +172,98 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const handleReimportDefaultCatalogue = async () => {
+    setIsReimporting(true);
+    try {
+      const stats = await MedicineCatalogueService.reimportDefaultCatalogue();
+      setCatalogueStats(stats);
+      setSaveSuccess(true);
+      setErrorMessage(null);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Erreur lors de la réimportation de la nomenclature.');
+    } finally {
+      setIsReimporting(false);
+    }
+  };
+
+  const handleCatalogueFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      try {
+        const text = event.target?.result as string;
+        let items: any[] = [];
+        let edition = `Nomenclature Importée (${file.name})`;
+
+        if (file.name.endsWith('.json')) {
+          const parsed = JSON.parse(text);
+          if (Array.isArray(parsed)) {
+            items = parsed;
+          } else if (parsed && Array.isArray(parsed.medications || parsed.items)) {
+            items = parsed.medications || parsed.items;
+            if (parsed.edition || parsed.version) edition = parsed.edition || parsed.version;
+          }
+        } else if (file.name.endsWith('.csv') || file.name.endsWith('.txt')) {
+          const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+          if (lines.length > 1) {
+            const delimiter = lines[0].includes(';') ? ';' : ',';
+            const headers = lines[0].split(delimiter).map((h) => h.trim().replace(/^["']|["']$/g, '').toLowerCase());
+
+            for (let i = 1; i < lines.length; i++) {
+              const cols = lines[i].split(delimiter).map((c) => c.trim().replace(/^["']|["']$/g, ''));
+              if (cols.length < 2) continue;
+              const item: any = {};
+              headers.forEach((h, idx) => {
+                if (h.includes('commercial') || h.includes('brand') || h.includes('nom')) item.commercialName = cols[idx];
+                else if (h.includes('dci') || h.includes('substance') || h.includes('generic')) item.dci = cols[idx];
+                else if (h.includes('dosage') || h.includes('strength')) item.dosage = cols[idx];
+                else if (h.includes('form') || h.includes('galenique')) item.form = cols[idx];
+                else if (h.includes('cond') || h.includes('pack')) item.packaging = cols[idx];
+                else if (h.includes('lab') || h.includes('marque')) item.laboratory = cols[idx];
+              });
+              if (!item.commercialName && cols[0]) item.commercialName = cols[0];
+              if (!item.dci && cols[1]) item.dci = cols[1];
+              if (item.commercialName) items.push(item);
+            }
+          }
+        }
+
+        if (items.length === 0) {
+          alert("Fichier non reconnu ou aucun médicament valide trouvé. Utilisez un fichier JSON ou CSV comportant au minimum les colonnes Nom Commercial et DCI.");
+          return;
+        }
+
+        setImportPreviewData({ items, edition });
+      } catch (err: any) {
+        alert("Erreur de lecture du fichier : " + (err?.message || "Format invalide"));
+      } finally {
+        e.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmCustomImport = async () => {
+    if (!importPreviewData) return;
+    setIsReimporting(true);
+    try {
+      const stats = await MedicineCatalogueService.importCustomCatalogue(
+        importPreviewData.items,
+        importPreviewData.edition
+      );
+      setCatalogueStats(stats);
+      setImportPreviewData(null);
+      setSaveSuccess(true);
+      alert(`Nomenclature mise à jour avec succès (${stats.totalMedicines} médicaments importés) !`);
+    } catch (err: any) {
+      alert("Erreur lors de l'importation : " + (err?.message || "Échec"));
+    } finally {
+      setIsReimporting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header */}
@@ -211,6 +328,19 @@ export const SettingsView: React.FC = () => {
         >
           <DollarSign className="w-4 h-4" />
           Actes Médicaux & Tarifs ({medicalActs.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('catalogue')}
+          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'catalogue'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <BookOpen className="w-4 h-4" />
+          Catalogue des Médicaments
         </button>
 
         <button
@@ -373,7 +503,7 @@ export const SettingsView: React.FC = () => {
                   required
                   placeholder="Tarif en DZD"
                   value={newActPrice}
-                  onChange={(e) => setNewActPrice(Number(e.target.value))}
+                  onChange={(e) => setNewActPrice(e.target.value === '' ? '' : Number(e.target.value))}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white"
                 />
               </div>
@@ -409,19 +539,206 @@ export const SettingsView: React.FC = () => {
                       {formatDZD(act.defaultPrice)}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAct(act.id)}
-                        className="text-slate-400 hover:text-rose-600 p-1 rounded"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          title="Archiver cet acte"
+                          onClick={() => setActToArchive(act)}
+                          className="text-slate-400 hover:text-amber-600 p-1 rounded transition-colors"
+                        >
+                          <Archive className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAct(act.id)}
+                          className="text-slate-400 hover:text-rose-600 p-1 rounded transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          {actToArchive && (
+            <ArchiveConfirmModal
+              isOpen={Boolean(actToArchive)}
+              onClose={() => setActToArchive(null)}
+              module="medical_acts"
+              itemName={actToArchive.name}
+              itemReference={actToArchive.code}
+              onConfirm={async (reason) => {
+                const res = await ArchiveService.archiveRecord('medical_acts', actToArchive.id, reason);
+                if (res.success) {
+                  setMedicalActs(StorageRepository.getMedicalActs());
+                }
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Tab: Medicine Catalogue */}
+      {activeTab === 'catalogue' && (
+        <div className="space-y-6">
+          {/* Header & Status Card */}
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Pill className="w-5 h-5 text-emerald-600" />
+                  Nomenclature Nationale des Produits Pharmaceutiques
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Édition active : <strong className="text-emerald-700 dark:text-emerald-400 font-semibold">{catalogueStats?.edition || 'Juin 2026'}</strong> · Base officielle du Ministère de l'Industrie Pharmaceutique
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isReimporting}
+                  onClick={handleReimportDefaultCatalogue}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-200 dark:border-slate-700 flex items-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isReimporting ? 'animate-spin' : ''}`} />
+                  Réimporter Nomenclature Juin 2026
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isReimporting}
+                  onClick={() => catalogueFileInputRef.current?.click()}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-xs disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Importer une autre édition (CSV / JSON)
+                </button>
+                <input
+                  ref={catalogueFileInputRef}
+                  type="file"
+                  accept=".csv,.json,.txt"
+                  className="hidden"
+                  onChange={handleCatalogueFileSelect}
+                />
+              </div>
+            </div>
+
+            {/* Warning Banner */}
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+              <Info className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <div>
+                <p className="font-semibold mb-0.5">Note de référence médicale et conformité</p>
+                <p className="opacity-90">
+                  Cette base officielle alimente l'autocomplétion lors de la rédaction des ordonnances (Nom Commercial, DCI, Forme, Dosage et Laboratoire). La posologie, la durée du traitement et les consignes particulières restent sous le contrôle strict du médecin praticien.
+                </p>
+              </div>
+            </div>
+
+            {/* Statistics Grid */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2">
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
+                <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+                  {(catalogueStats?.totalMedicines || 5381).toLocaleString('fr-FR')}
+                </p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Médicaments enregistrés</p>
+              </div>
+
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
+                <p className="text-2xl font-black text-blue-600 dark:text-blue-400">
+                  {(catalogueStats?.totalDci || 1375).toLocaleString('fr-FR')}
+                </p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Substances actives (DCI)</p>
+              </div>
+
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
+                <p className="text-2xl font-black text-purple-600 dark:text-purple-400">
+                  {(catalogueStats?.totalLaboratories || 518).toLocaleString('fr-FR')}
+                </p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Laboratoires pharmas</p>
+              </div>
+
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
+                <p className="text-2xl font-black text-teal-600 dark:text-teal-400">
+                  {(catalogueStats?.totalForms || 671).toLocaleString('fr-FR')}
+                </p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Formes galéniques</p>
+              </div>
+            </div>
+
+            {/* Official Ministry Link Footer */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+              <span>Mise à jour suivante annoncée : Édition Août 2026</span>
+              <a
+                href="https://www.miph.gov.dz/fr/nomenclature-nationale-des-produits-pharmaceutiques/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 font-medium"
+              >
+                Portail officiel du Ministère (miph.gov.dz)
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+
+          {/* Import Preview Modal */}
+          {importPreviewData && (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 max-w-lg w-full space-y-4 shadow-xl">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                  Aperçu de la nouvelle nomenclature
+                </h3>
+                
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Vérification du fichier importé avant remplacement de la base active :
+                </p>
+
+                <div className="bg-slate-50 dark:bg-slate-800 rounded-xl p-4 text-xs space-y-2 border border-slate-200 dark:border-slate-700">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Nom / Édition :</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{importPreviewData.edition}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Nombre de médicaments valides :</span>
+                    <span className="font-bold text-emerald-600">{importPreviewData.items.length.toLocaleString('fr-FR')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Exemple de premier enregistrement :</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200">
+                      {importPreviewData.items[0]?.commercialName || 'N/A'} ({importPreviewData.items[0]?.dci || 'N/A'})
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">
+                  Cette action remplacera la nomenclature actuelle par cette nouvelle version. Les ordonnances déjà imprimées conservent leur historique intact.
+                </p>
+
+                <div className="flex justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setImportPreviewData(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isReimporting}
+                    onClick={handleConfirmCustomImport}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2"
+                  >
+                    {isReimporting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
+                    Confirmer l'importation
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -511,22 +828,24 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/60 p-6 space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4" />
-              Zone de Réinitialisation
-            </h2>
-            <p className="text-xs text-rose-600 dark:text-rose-400">
-              Réinitialise la base de données avec le jeu d'essai médical standard algérien (patients fictifs, ordonnances et catalogue de test).
-            </p>
-            <button
-              type="button"
-              onClick={handleResetDemoData}
-              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition-colors"
-            >
-              Recharger les données de démonstration
-            </button>
-          </div>
+          {!StorageRepository.isElectron && (
+            <div className="bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/60 p-6 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4" />
+                Zone de Réinitialisation Démo
+              </h2>
+              <p className="text-xs text-rose-600 dark:text-rose-400">
+                Réinitialise la base de données avec le jeu d'essai médical (mode démonstration web uniquement).
+              </p>
+              <button
+                type="button"
+                onClick={handleResetDemoData}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition-colors"
+              >
+                Recharger les données de démonstration
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -586,3 +905,4 @@ export const SettingsView: React.FC = () => {
     </div>
   );
 };
+

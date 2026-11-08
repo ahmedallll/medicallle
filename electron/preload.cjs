@@ -13,6 +13,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportBackup: () => ipcRenderer.invoke('db:export-backup'),
   restoreBackup: (jsonString) => ipcRenderer.invoke('db:restore-backup', jsonString),
   getDatabaseHealth: () => ipcRenderer.invoke('db:health'),
+  // Universal Archive and Restore methods
+  archiveRecord: (module, id, userId, reason) =>
+    ipcRenderer.invoke('db:archive-record', { module, id, userId, reason }),
+  restoreRecord: (module, id, userId) =>
+    ipcRenderer.invoke('db:restore-record', { module, id, userId }),
+  permanentDeleteRecord: (module, id, userRole) =>
+    ipcRenderer.invoke('db:permanent-delete-record', { module, id, userRole }),
+  canDeleteRecord: (module, id) =>
+    ipcRenderer.invoke('db:can-delete-record', { module, id }),
+  getArchivedRecords: (moduleName) =>
+    ipcRenderer.invoke('db:get-archived-records', moduleName),
+  // Auth methods
+  checkSetupStatus: () => ipcRenderer.invoke('auth:check-setup'),
+  setupInitialCabinet: (payload) => ipcRenderer.invoke('auth:setup-cabinet', payload),
+  login: (username, password) => ipcRenderer.invoke('auth:login', { username, password }),
+  validateSession: (token) => ipcRenderer.invoke('auth:validate-session', token),
+  logout: (token) => ipcRenderer.invoke('auth:logout', token),
+  lockSession: (token) => ipcRenderer.invoke('auth:lock', token),
+  unlockSession: (token, password) => ipcRenderer.invoke('auth:unlock', { token, password }),
+  createUserAccount: (token, user, password) => ipcRenderer.invoke('auth:create-user', { token, user, password }),
+  changeUserPassword: (token, payload) => ipcRenderer.invoke('auth:change-password', { token, ...payload }),
+  deleteUserAccount: (token, userId) => ipcRenderer.invoke('auth:delete-user', { token, userId }),
+  toggleUserActiveStatus: (token, userId, isActive) => ipcRenderer.invoke('auth:toggle-user-active', { token, userId, isActive }),
+  // Encrypted backup methods
+  exportEncryptedBackup: (password) => ipcRenderer.invoke('db:export-backup-encrypted', password),
+  restoreEncryptedBackup: (jsonString, password) => ipcRenderer.invoke('db:restore-backup-encrypted', { jsonString, password }),
   exportRawRecovery: () => ipcRenderer.invoke('db:export-raw-recovery'),
   discardRawRecovery: () => ipcRenderer.invoke('db:discard-raw-recovery'),
   getScannerStatus: () => ipcRenderer.invoke('scanner:status'),
@@ -67,6 +93,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('updater:progress', handler);
     return () => ipcRenderer.removeListener('updater:progress', handler);
   },
+  // Medicine Catalogue methods
+  searchMedicineCatalogue: (query, limit) =>
+    ipcRenderer.invoke('medicine-catalogue:search', { query, limit }),
+  getMedicineCatalogueStats: () =>
+    ipcRenderer.invoke('medicine-catalogue:get-stats'),
+  importCustomMedicineCatalogue: (items, edition) =>
+    ipcRenderer.invoke('medicine-catalogue:import', { items, edition }),
+  reimportNationalCatalogue: () =>
+    ipcRenderer.invoke('medicine-catalogue:reimport-default'),
   // Scanner beep IPC listeners
   onScannerBeep: (callback) => {
     if (typeof callback !== 'function') return () => {};

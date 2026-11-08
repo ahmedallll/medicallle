@@ -35,6 +35,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (appointmentToEdit) {
@@ -61,7 +62,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!patientId) {
       setError(t('appointments.patientRequired', 'Veuillez sélectionner un patient'));
       return;
@@ -75,21 +76,48 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
       return;
     }
 
-    const saved = StorageRepository.saveAppointment({
-      id: appointmentToEdit ? appointmentToEdit.id : undefined,
-      reference: appointmentToEdit ? appointmentToEdit.reference : undefined,
-      patientId,
-      date,
-      time,
-      durationMinutes: duration,
-      type,
-      status,
-      reason: reason.trim() || undefined,
-      notes: notes.trim() || undefined,
-    });
+    const patient = patients.find((p) => p.id === patientId);
+    if (!patient) {
+      setError('Patient introuvable.');
+      return;
+    }
 
-    onSaved(saved);
-    onClose();
+    setIsSubmitting(true);
+    setError(null);
+
+    try {
+      let res;
+      const apptData = {
+        patientId,
+        patientName: `${patient.lastName.toUpperCase()} ${patient.firstName}`,
+        patientPhone: patient.phone || '',
+        date,
+        startTime: time,
+        durationMinutes: duration,
+        type,
+        status,
+        reason: reason.trim() || '',
+        notes: notes.trim() || '',
+      };
+
+      if (appointmentToEdit) {
+        res = await StorageRepository.updateAppointment(appointmentToEdit.id, apptData);
+      } else {
+        res = await StorageRepository.addAppointment(apptData);
+      }
+
+      if (!res.success || !res.data) {
+        setError(res.error || 'Erreur lors de l\'enregistrement du rendez-vous.');
+        return;
+      }
+
+      onSaved(res.data);
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur inattendue.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -133,7 +161,6 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
             <select
               value={patientId}
               onChange={(e) => setPatientId(e.target.value)}
-              disabled={!!initialPatientId}
               className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
             >
               <option value="">-- {t('prescriptions.selectPatient', 'Sélectionner un patient')} --</option>

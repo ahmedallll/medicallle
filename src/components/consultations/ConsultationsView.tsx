@@ -10,9 +10,12 @@ import {
   FileSignature,
   FileText,
   User,
+  Archive,
 } from 'lucide-react';
 import { Consultation } from '../../types';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDateTime, formatDZD } from '../../utils/formatters';
 
@@ -30,9 +33,11 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'FINALIZED' | 'DRAFT'>('ALL');
+  const [consultationToArchive, setConsultationToArchive] = useState<Consultation | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const db = StorageRepository.getDatabase();
-  const consultations = db.consultations;
+  const consultations = db.consultations.filter((c) => !c.archived);
 
   const filtered = consultations.filter((c) => {
     const term = search.toLowerCase().trim();
@@ -194,6 +199,13 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                           <span className="hidden md:inline">Ordonnance</span>
                         </button>
                         <button
+                          onClick={() => setConsultationToArchive(c)}
+                          title="Archiver cette consultation"
+                          className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 cursor-pointer"
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                        </button>
+                        <button
                           onClick={() => onSelectPatient(c.patientId)}
                           className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
                           title="Voir le dossier patient"
@@ -209,6 +221,22 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
           </div>
         )}
       </div>
+
+      {consultationToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(consultationToArchive)}
+          onClose={() => setConsultationToArchive(null)}
+          module="consultations"
+          itemName={`Consultation ${consultationToArchive.patientName}`}
+          itemReference={consultationToArchive.reference}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('consultations', consultationToArchive.id, reason);
+            if (res.success) {
+              setRefreshKey((k) => k + 1);
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

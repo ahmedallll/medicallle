@@ -41,6 +41,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   const [daysOfRest, setDaysOfRest] = useState<number>(3);
   const [showPreview, setShowPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const selectedPatient = patients.find((p) => p.id === patientId);
 
@@ -126,7 +127,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!patientId) {
       setError('Veuillez sélectionner un patient');
       return;
@@ -136,20 +137,46 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
       return;
     }
 
-    const saved = StorageRepository.saveMedicalDocument({
-      id: documentToEdit ? documentToEdit.id : undefined,
-      reference: documentToEdit ? documentToEdit.reference : undefined,
-      patientId,
-      type,
-      title: title.trim() || getDocumentTypeLabel(type),
-      date,
-      content: content.trim(),
-      doctorName: settings.doctorName,
-      daysOfRest: type === 'WORK_STOPPAGE' ? daysOfRest : undefined,
-    });
+    const patient = patients.find((p) => p.id === patientId);
+    if (!patient) {
+      setError('Patient introuvable.');
+      return;
+    }
 
-    onSaved(saved);
-    onClose();
+    setIsSubmitting(true);
+    setError(null);
+
+    try {
+      let res;
+      const docData = {
+        patientId,
+        patientName: `${patient.lastName.toUpperCase()} ${patient.firstName}`,
+        type,
+        title: title.trim() || getDocumentTypeLabel(type),
+        date,
+        content: content.trim(),
+        doctorName: settings.doctorName || 'Dr. Praticien',
+        daysOfRest: type === 'WORK_STOPPAGE' ? daysOfRest : undefined,
+      };
+
+      if (documentToEdit) {
+        res = await StorageRepository.updateMedicalDocument(documentToEdit.id, docData);
+      } else {
+        res = await StorageRepository.addMedicalDocument(docData);
+      }
+
+      if (!res.success || !res.data) {
+        setError(res.error || 'Erreur lors de l\'enregistrement du document.');
+        return;
+      }
+
+      onSaved(res.data);
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Erreur inattendue.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handlePrint = () => {
@@ -234,7 +261,6 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                   <select
                     value={patientId}
                     onChange={(e) => handlePatientChange(e.target.value)}
-                    disabled={!!initialPatientId}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
                   >
                     <option value="">-- Sélectionner un patient --</option>

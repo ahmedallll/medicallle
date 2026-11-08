@@ -11,8 +11,11 @@ import {
   CheckCircle,
   Clock,
   Filter,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { BillingRecord } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDZD, formatDate } from '../../utils/formatters';
@@ -31,6 +34,7 @@ export const BillingView: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<BillingRecord | null>(null);
+  const [recordToArchive, setRecordToArchive] = useState<BillingRecord | null>(null);
 
   const refreshList = () => {
     setRecords(
@@ -272,6 +276,14 @@ export const BillingView: React.FC = () => {
                           </button>
                           <button
                             type="button"
+                            title="Archiver"
+                            onClick={() => setRecordToArchive(record)}
+                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                          >
+                            <Archive className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
                             title="Supprimer"
                             onClick={() => handleDelete(record.id)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
@@ -298,6 +310,22 @@ export const BillingView: React.FC = () => {
         billingToEdit={selectedRecord}
         onSaved={refreshList}
       />
+
+      {recordToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(recordToArchive)}
+          onClose={() => setRecordToArchive(null)}
+          module="billing"
+          itemName={`Facture ${recordToArchive.patientName}`}
+          itemReference={recordToArchive.reference}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('billing', recordToArchive.id, reason);
+            if (res.success) {
+              refreshList();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

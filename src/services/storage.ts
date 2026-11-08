@@ -73,6 +73,129 @@ export class StorageRepository {
     }
   }
 
+  private static DEMO_PATIENT_IDS = new Set(['pat-1', 'pat-2', 'pat-3', 'pat-4']);
+  private static DEMO_PATIENT_REFS = new Set(['PAT-2026-0001', 'PAT-2026-0002', 'PAT-2026-0003', 'PAT-2026-0004']);
+  private static DEMO_APPT_IDS = new Set(['rdv-1', 'rdv-2', 'rdv-3', 'rdv-4']);
+  private static DEMO_APPT_REFS = new Set(['RDV-2026-001', 'RDV-2026-002', 'RDV-2026-003', 'RDV-2026-004']);
+  private static DEMO_WAIT_IDS = new Set(['wait-1', 'wait-2']);
+  private static DEMO_CONS_IDS = new Set(['cs-1']);
+  private static DEMO_CONS_REFS = new Set(['CS-2026-0089']);
+  private static DEMO_ORD_IDS = new Set(['ord-1']);
+  private static DEMO_ORD_REFS = new Set(['ORD-2026-0089']);
+  private static DEMO_FAC_IDS = new Set(['fac-1']);
+  private static DEMO_FAC_REFS = new Set(['FAC-2026-0089']);
+  private static DEMO_DOC_IDS = new Set(['doc-1']);
+  private static DEMO_DOC_REFS = new Set(['DOC-2026-0034']);
+  private static DEMO_MSG_IDS = new Set(['msg-1']);
+  private static DEMO_MED_IDS = new Set(Array.from({ length: 15 }, (_, i) => `med-${i + 1}`));
+  private static DEMO_ACT_IDS = new Set(Array.from({ length: 7 }, (_, i) => `act-${i + 1}`));
+  private static DEMO_USER_IDS = new Set(['usr-1', 'usr-2', 'usr-3']);
+
+  /** Check if database payload contains any residual fictitious demo records */
+  public static hasDemoRecords(db: DatabaseSchema): boolean {
+    if (!db) return false;
+    const hasDemoPatients = (db.patients || []).some(
+      (p) => this.DEMO_PATIENT_IDS.has(p.id) || this.DEMO_PATIENT_REFS.has(p.reference)
+    );
+    const hasDemoAppts = (db.appointments || []).some(
+      (a) => this.DEMO_APPT_IDS.has(a.id) || this.DEMO_APPT_REFS.has(a.reference)
+    );
+    const hasDemoWait = (db.waitingQueue || []).some((w) => this.DEMO_WAIT_IDS.has(w.id));
+    const hasDemoCons = (db.consultations || []).some(
+      (c) => this.DEMO_CONS_IDS.has(c.id) || this.DEMO_CONS_REFS.has(c.reference)
+    );
+    const hasDemoOrd = (db.prescriptions || []).some(
+      (rx) => this.DEMO_ORD_IDS.has(rx.id) || this.DEMO_ORD_REFS.has(rx.reference)
+    );
+    const hasDemoFac = (db.billingRecords || []).some(
+      (b) => this.DEMO_FAC_IDS.has(b.id) || this.DEMO_FAC_REFS.has(b.reference)
+    );
+    const hasDemoDoc = (db.medicalDocuments || []).some(
+      (d) => this.DEMO_DOC_IDS.has(d.id) || this.DEMO_DOC_REFS.has(d.reference)
+    );
+    const hasDemoMsg = (db.internalMessages || []).some((m) => this.DEMO_MSG_IDS.has(m.id));
+    const hasDemoMeds = (db.medications || []).some((m) => this.DEMO_MED_IDS.has(m.id));
+    const hasDemoActs = (db.medicalActs || []).some((a) => this.DEMO_ACT_IDS.has(a.id));
+    const hasDemoClinic =
+      db.settings?.clinicName === 'Cabinet Médical MediFlow' ||
+      db.settings?.doctorName === 'Dr. A. Benali';
+
+    return (
+      hasDemoPatients ||
+      hasDemoAppts ||
+      hasDemoWait ||
+      hasDemoCons ||
+      hasDemoOrd ||
+      hasDemoFac ||
+      hasDemoDoc ||
+      hasDemoMsg ||
+      hasDemoMeds ||
+      hasDemoActs ||
+      hasDemoClinic
+    );
+  }
+
+  /** Safe non-destructive purge of demonstration records while preserving user accounts & settings */
+  public static sanitizeAndPurgeDemoData(db: DatabaseSchema): DatabaseSchema {
+    if (!db) return db;
+
+    const cleaned: DatabaseSchema = {
+      ...db,
+      patients: (db.patients || []).filter(
+        (p) => !this.DEMO_PATIENT_IDS.has(p.id) && !this.DEMO_PATIENT_REFS.has(p.reference)
+      ),
+      consultations: (db.consultations || []).filter(
+        (c) => !this.DEMO_CONS_IDS.has(c.id) && !this.DEMO_CONS_REFS.has(c.reference)
+      ),
+      prescriptions: (db.prescriptions || []).filter(
+        (rx) => !this.DEMO_ORD_IDS.has(rx.id) && !this.DEMO_ORD_REFS.has(rx.reference)
+      ),
+      appointments: (db.appointments || []).filter(
+        (a) => !this.DEMO_APPT_IDS.has(a.id) && !this.DEMO_APPT_REFS.has(a.reference)
+      ),
+      waitingQueue: (db.waitingQueue || []).filter(
+        (w) => !this.DEMO_WAIT_IDS.has(w.id) && (!w.patientId || !this.DEMO_PATIENT_IDS.has(w.patientId))
+      ),
+      medicalDocuments: (db.medicalDocuments || []).filter(
+        (d) => !this.DEMO_DOC_IDS.has(d.id) && !this.DEMO_DOC_REFS.has(d.reference)
+      ),
+      billingRecords: (db.billingRecords || []).filter(
+        (b) => !this.DEMO_FAC_IDS.has(b.id) && !this.DEMO_FAC_REFS.has(b.reference)
+      ),
+      internalMessages: (db.internalMessages || []).filter(
+        (m) => !this.DEMO_MSG_IDS.has(m.id)
+      ),
+      medications: (db.medications || []).filter((m) => !this.DEMO_MED_IDS.has(m.id)),
+      medicalActs: (db.medicalActs || []).filter((a) => !this.DEMO_ACT_IDS.has(a.id)),
+      users: (db.users || []).filter(
+        (u) => !this.DEMO_USER_IDS.has(u.id) || (u.username !== 'admin' && u.username !== 'medecin' && u.username !== 'secretaire')
+      ),
+    };
+
+    if (cleaned.settings) {
+      if (cleaned.settings.clinicName === 'Cabinet Médical MediFlow') {
+        cleaned.settings.clinicName = '';
+      }
+      if (cleaned.settings.doctorName === 'Dr. A. Benali') {
+        cleaned.settings.doctorName = '';
+      }
+      if (cleaned.settings.phone === '0550 12 34 56') {
+        cleaned.settings.phone = '';
+      }
+      if (cleaned.settings.email === 'contact@mediflow-dz.com') {
+        cleaned.settings.email = '';
+      }
+      if (cleaned.settings.address === '12 Rue Didouche Mourad, Alger') {
+        cleaned.settings.address = '';
+      }
+      if (cleaned.settings.orderNumber === 'MD-16-8924') {
+        cleaned.settings.orderNumber = '';
+      }
+    }
+
+    return cleaned;
+  }
+
   /**
    * Initialize authoritative storage layer.
    */
@@ -93,7 +216,21 @@ export class StorageRepository {
           return { success: false, error: getRes.error || 'Impossible de lire les données SQLite.' };
         }
 
-        this.cachedDb = getRes.data;
+        let rawDb = getRes.data;
+        if (this.hasDemoRecords(rawDb)) {
+          const purged = this.sanitizeAndPurgeDemoData(rawDb);
+          const saveRes = await (window as any).electronAPI.saveDatabase(purged);
+          if (!saveRes || !saveRes.success) {
+            this.isWriteBlocked = true;
+            return {
+              success: false,
+              error: saveRes?.error || 'Échec d\'enregistrement SQLite lors du nettoyage des données de démonstration.',
+            };
+          }
+          rawDb = purged;
+        }
+
+        this.cachedDb = rawDb;
         this.isWriteBlocked = false;
         this.isInitialized = true;
         onStep?.('ready');
@@ -163,34 +300,42 @@ export class StorageRepository {
    */
   private static getDatabaseInternal(): DatabaseSchema {
     try {
+      if (typeof localStorage === 'undefined') {
+        return getFreshEmptyData();
+      }
       const dataStr = localStorage.getItem(STORAGE_KEY);
 
       if (dataStr === null) {
-        // First run in web mode: load demo data for rich preview
-        const demoData = getFreshDemoData();
-        this.saveDatabaseInternal(demoData);
-        return demoData;
+        // First run in web mode: initialize completely empty database for new clinic
+        const emptyData = getFreshEmptyData();
+        this.saveDatabaseInternal(emptyData);
+        return emptyData;
       }
 
       let parsed: any;
       try {
         parsed = JSON.parse(dataStr);
       } catch (jsonErr) {
-        const fallback = getFreshDemoData();
+        const fallback = getFreshEmptyData();
         return fallback;
       }
 
       if (!this.hasMinimumDatabaseShape(parsed)) {
-        const fallback = getFreshDemoData();
+        const fallback = getFreshEmptyData();
         this.saveDatabaseInternal(fallback);
         return fallback;
+      }
+
+      if (this.hasDemoRecords(parsed)) {
+        parsed = this.sanitizeAndPurgeDemoData(parsed);
+        this.saveDatabaseInternal(parsed);
       }
 
       this.isWriteBlocked = false;
       return parsed as DatabaseSchema;
     } catch (error) {
       console.error('Critical error loading MediFlow database:', error);
-      const fallback = getFreshDemoData();
+      const fallback = getFreshEmptyData();
       return fallback;
     }
   }
@@ -198,6 +343,9 @@ export class StorageRepository {
   /** Internal persistence method for browser storage. */
   private static saveDatabaseInternal(db: DatabaseSchema): StorageOperationResult<void> {
     try {
+      if (typeof localStorage === 'undefined') {
+        return { success: true };
+      }
       const serialized = JSON.stringify(db);
       localStorage.setItem(STORAGE_KEY, serialized);
       return { success: true };
@@ -393,14 +541,12 @@ export class StorageRepository {
       if (!patientData.firstName?.trim() || !patientData.lastName?.trim()) {
         return { success: false, error: 'Le nom et le prénom du patient sont obligatoires.' };
       }
-      if (!patientData.phone?.trim()) {
-        return { success: false, error: 'Le numéro de téléphone du patient est obligatoire.' };
-      }
 
       const db = this.cloneDatabase(this.getDatabase());
       const now = new Date().toISOString();
       const newPatient: Patient = {
         ...patientData,
+        phone: patientData.phone?.trim() || '',
         id: `pat-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('PAT'),
         createdAt: now,
@@ -452,11 +598,11 @@ export class StorageRepository {
   // ==================== CONSULTATIONS ====================
 
   public static getConsultations(): Consultation[] {
-    return this.getDatabase().consultations;
+    return this.getDatabase().consultations.filter((c) => !c.archived);
   }
 
   public static getConsultationsByPatient(patientId: string): Consultation[] {
-    return this.getDatabase().consultations.filter((c) => c.patientId === patientId);
+    return this.getDatabase().consultations.filter((c) => c.patientId === patientId && !c.archived);
   }
 
   public static async addConsultation(
@@ -524,7 +670,7 @@ export class StorageRepository {
 
   public static async updateConsultation(
     id: string,
-    updates: Partial<Consultation>
+    updates: Partial<Consultation> & { amendmentNote?: string; amendmentAuthor?: string }
   ): Promise<StorageOperationResult<Consultation>> {
     return this.withWriteLock(async () => {
       const db = this.cloneDatabase(this.getDatabase());
@@ -535,18 +681,32 @@ export class StorageRepository {
 
       const existing = db.consultations[idx];
 
-      // If existing was finalized, record changes as amendment rather than overwriting
-      if (existing.status === 'FINALIZED' && updates.observations && updates.observations !== existing.observations) {
-        const amendments = existing.amendments || [];
+      if (existing.status === 'FINALIZED') {
+        // Finalized consultations preserve all original clinical fields
+        const amendments = [...(existing.amendments || [])];
+        const author = updates.amendmentAuthor || 'Dr. Praticien';
+        const note = updates.amendmentNote || updates.observations || 'Addendum / rectification apportée à la consultation clôturée.';
+
         amendments.push({
-          id: `amd-${Date.now()}`,
+          id: `amd-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           date: new Date().toISOString(),
-          author: 'Médecin traitant',
-          note: `Modification observation: ${updates.observations}`,
+          author,
+          note,
         });
-        updates.amendments = amendments;
+
+        const updated: Consultation = {
+          ...existing, // Preserve original clinical record
+          amendments,
+          updatedAt: new Date().toISOString(),
+        };
+        db.consultations[idx] = updated;
+
+        const saveRes = await this.saveDatabase(db);
+        if (!saveRes.success) return { success: false, error: saveRes.error };
+        return { success: true, data: updated };
       }
 
+      // Draft consultation: update normally
       const updated: Consultation = {
         ...existing,
         ...updates,
@@ -563,11 +723,11 @@ export class StorageRepository {
   // ==================== PRESCRIPTIONS ====================
 
   public static getPrescriptions(): Prescription[] {
-    return this.getDatabase().prescriptions;
+    return this.getDatabase().prescriptions.filter((rx) => !rx.archived);
   }
 
   public static getPrescriptionsByPatient(patientId: string): Prescription[] {
-    return this.getDatabase().prescriptions.filter((rx) => rx.patientId === patientId);
+    return this.getDatabase().prescriptions.filter((rx) => rx.patientId === patientId && !rx.archived);
   }
 
   public static async addPrescription(
@@ -602,6 +762,62 @@ export class StorageRepository {
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };
       return { success: true, data: newPrescription };
+    });
+  }
+
+  public static async updatePrescription(
+    id: string,
+    updates: Partial<Prescription>
+  ): Promise<StorageOperationResult<Prescription>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const idx = db.prescriptions.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        return { success: false, error: 'Ordonnance introuvable.' };
+      }
+
+      const existing = db.prescriptions[idx];
+      const targetPatientId = updates.patientId || existing.patientId;
+      if (!targetPatientId) {
+        return { success: false, error: 'Veuillez sélectionner un patient.' };
+      }
+
+      const patient = db.patients.find((p) => p.id === targetPatientId);
+      if (!patient) {
+        return { success: false, error: 'Patient introuvable dans la base de données.' };
+      }
+
+      const updatedItems = updates.items || existing.items;
+      if (!updatedItems || updatedItems.length === 0) {
+        return { success: false, error: 'L\'ordonnance doit contenir au moins un médicament.' };
+      }
+
+      const patientName = `${patient.lastName.toUpperCase()} ${patient.firstName}`;
+
+      const updatedPrescription: Prescription = {
+        ...existing,
+        ...updates,
+        id: existing.id, // Preserve original ID
+        reference: existing.reference, // Preserve original reference
+        createdAt: existing.createdAt, // Preserve original creation timestamp
+        patientId: targetPatientId,
+        patientName,
+        items: updatedItems,
+      };
+
+      db.prescriptions[idx] = updatedPrescription;
+
+      // Link to consultation if consultationId provided
+      if (updatedPrescription.consultationId) {
+        const cs = db.consultations.find((c) => c.id === updatedPrescription.consultationId);
+        if (cs) {
+          cs.linkedPrescriptionId = updatedPrescription.id;
+        }
+      }
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: updatedPrescription };
     });
   }
 
@@ -685,11 +901,11 @@ export class StorageRepository {
   // ==================== APPOINTMENTS ====================
 
   public static getAppointments(): Appointment[] {
-    return this.getDatabase().appointments;
+    return this.getDatabase().appointments.filter((a) => !a.archived);
   }
 
   public static getAppointmentsByDate(date: string): Appointment[] {
-    return this.getDatabase().appointments.filter((a) => a.date === date);
+    return this.getDatabase().appointments.filter((a) => a.date === date && !a.archived);
   }
 
   public static async addAppointment(
@@ -796,7 +1012,7 @@ export class StorageRepository {
   // ==================== WAITING ROOM (FILE D'ATTENTE) ====================
 
   public static getWaitingQueue(): WaitingQueueEntry[] {
-    return this.getDatabase().waitingQueue;
+    return this.getDatabase().waitingQueue.filter((w) => !w.archived);
   }
 
   public static async addToWaitingQueue(
@@ -856,7 +1072,7 @@ export class StorageRepository {
   public static async callNextPatient(): Promise<StorageOperationResult<WaitingQueueEntry | null>> {
     return this.withWriteLock(async () => {
       const db = this.cloneDatabase(this.getDatabase());
-      const waiting = db.waitingQueue.find((q) => q.status === 'WAITING');
+      const waiting = db.waitingQueue.find((q) => q.status === 'WAITING' && !q.archived);
       if (!waiting) {
         return { success: true, data: null };
       }
@@ -873,11 +1089,11 @@ export class StorageRepository {
   // ==================== MEDICAL DOCUMENTS ====================
 
   public static getMedicalDocuments(): MedicalDocument[] {
-    return this.getDatabase().medicalDocuments;
+    return this.getDatabase().medicalDocuments.filter((d) => !d.archived);
   }
 
   public static getMedicalDocumentsByPatient(patientId: string): MedicalDocument[] {
-    return this.getDatabase().medicalDocuments.filter((d) => d.patientId === patientId);
+    return this.getDatabase().medicalDocuments.filter((d) => d.patientId === patientId && !d.archived);
   }
 
   public static async addMedicalDocument(
@@ -911,10 +1127,28 @@ export class StorageRepository {
     });
   }
 
+  public static async updateMedicalDocument(
+    id: string,
+    updates: Partial<MedicalDocument>
+  ): Promise<StorageOperationResult<MedicalDocument>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const idx = db.medicalDocuments.findIndex((d) => d.id === id);
+      if (idx === -1) return { success: false, error: 'Document introuvable.' };
+
+      const updated = { ...db.medicalDocuments[idx], ...updates };
+      db.medicalDocuments[idx] = updated;
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: updated };
+    });
+  }
+
   // ==================== MEDICAL ACTS ====================
 
   public static getMedicalActs(): MedicalAct[] {
-    return this.getDatabase().medicalActs;
+    return this.getDatabase().medicalActs.filter((a) => !a.archived);
   }
 
   public static async addMedicalAct(actData: Omit<MedicalAct, 'id'>): Promise<StorageOperationResult<MedicalAct>> {
@@ -954,7 +1188,7 @@ export class StorageRepository {
   // ==================== BILLING & CASHIER ====================
 
   public static getBillingRecords(): BillingRecord[] {
-    return this.getDatabase().billingRecords;
+    return this.getDatabase().billingRecords.filter((b) => !b.archived);
   }
 
   public static async addBillingRecord(
@@ -980,10 +1214,37 @@ export class StorageRepository {
     });
   }
 
+  public static async updateBillingRecord(
+    id: string,
+    updates: Partial<BillingRecord>
+  ): Promise<StorageOperationResult<BillingRecord>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const idx = db.billingRecords.findIndex((b) => b.id === id);
+      if (idx === -1) return { success: false, error: 'Facture introuvable.' };
+
+      const existing = db.billingRecords[idx];
+      const updatedTotal = updates.totalAmount !== undefined ? updates.totalAmount : existing.totalAmount;
+      const updatedPaid = updates.amountPaid !== undefined ? updates.amountPaid : existing.amountPaid;
+      const balanceDue = Math.max(0, updatedTotal - updatedPaid);
+
+      const updated: BillingRecord = {
+        ...existing,
+        ...updates,
+        balanceDue,
+      };
+      db.billingRecords[idx] = updated;
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: updated };
+    });
+  }
+
   // ==================== INTERNAL MESSAGES ====================
 
   public static getInternalMessages(): InternalMessage[] {
-    return this.getDatabase().internalMessages;
+    return this.getDatabase().internalMessages.filter((m) => !m.archived);
   }
 
   public static async addInternalMessage(
@@ -1025,7 +1286,7 @@ export class StorageRepository {
   // ==================== USERS ====================
 
   public static getUsers(): UserAccount[] {
-    return this.getDatabase().users;
+    return this.getDatabase().users.filter((u) => !u.archived);
   }
 
   public static getUserAccounts(): UserAccount[] {
@@ -1293,7 +1554,7 @@ export class StorageRepository {
       id: data.id || `act-${Date.now()}`,
       code: data.code || 'ACT',
       name: data.name,
-      defaultPrice: data.defaultPrice || data.price || 2000,
+      defaultPrice: Number(data.defaultPrice ?? data.price ?? 0),
       category: data.category || 'CONSULTATION',
       description: data.description,
     };
@@ -1321,8 +1582,173 @@ export class StorageRepository {
     return true;
   }
 
-  public static resetToDemoData(): void {
+  public static async resetToDemoData(): Promise<StorageOperationResult<DatabaseSchema>> {
+    if (this.isElectron) {
+      return { success: false, error: 'La réinitialisation vers les données démo est désactivée en mode production.' };
+    }
     const demo = getFreshDemoData();
-    this.saveDatabase(demo);
+    const saveRes = await this.saveDatabase(demo);
+    if (!saveRes.success) {
+      return { success: false, error: saveRes.error || 'Échec de réinitialisation démo.' };
+    }
+    return { success: true, data: demo };
+  }
+  // ==================== BATCH IMPORTS ====================
+
+  public static async importPatientsBatch(patients: Omit<Patient, 'id' | 'reference' | 'createdAt' | 'updatedAt'>[]): Promise<StorageOperationResult<number>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
+      let importedCount = 0;
+
+      for (const pData of patients) {
+        if (!pData.firstName?.trim() || !pData.lastName?.trim()) continue;
+        const newPatient: Patient = {
+          ...pData,
+          id: `pat-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          reference: this.generateUniqueRef('PAT'),
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.patients.unshift(newPatient);
+        importedCount++;
+      }
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: importedCount };
+    });
+  }
+
+  public static async importAppointmentsBatch(appointments: Omit<Appointment, 'id' | 'reference' | 'createdAt'>[]): Promise<StorageOperationResult<number>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
+      let importedCount = 0;
+
+      for (const aData of appointments) {
+        if (!aData.patientName?.trim() || !aData.date || !aData.startTime) continue;
+        
+        const newAppt: Appointment = {
+          ...aData,
+          id: `rdv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          reference: this.generateUniqueRef('RDV'),
+          createdAt: now,
+        };
+        db.appointments.push(newAppt);
+        importedCount++;
+      }
+      
+      db.appointments.sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: importedCount };
+    });
+  }
+
+  public static async importConsultationsBatch(consultations: Omit<Consultation, 'id' | 'reference' | 'createdAt' | 'updatedAt'>[]): Promise<StorageOperationResult<number>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
+      let importedCount = 0;
+
+      for (const cData of consultations) {
+        if (!cData.patientId || !cData.reason?.trim()) continue;
+        
+        const newConsultation: Consultation = {
+          ...cData,
+          id: `cs-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          reference: this.generateUniqueRef('CS'),
+          createdAt: now,
+          updatedAt: now,
+          status: 'DRAFT', // Enforce DRAFT status for imports
+        };
+        db.consultations.unshift(newConsultation);
+        importedCount++;
+      }
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: importedCount };
+    });
+  }
+
+  public static async importPrescriptionsBatch(prescriptions: Omit<Prescription, 'id' | 'reference' | 'createdAt'>[]): Promise<StorageOperationResult<number>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
+      let importedCount = 0;
+
+      for (const rxData of prescriptions) {
+        if (!rxData.patientId || !rxData.items || rxData.items.length === 0) continue;
+        
+        const newPrescription: Prescription = {
+          ...rxData,
+          id: `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          reference: this.generateUniqueRef('ORD'),
+          createdAt: now,
+        };
+        db.prescriptions.unshift(newPrescription);
+        importedCount++;
+      }
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: importedCount };
+    });
+  }
+
+  public static async importMedicalDocumentsBatch(documents: Omit<MedicalDocument, 'id' | 'reference' | 'createdAt'>[]): Promise<StorageOperationResult<number>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
+      let importedCount = 0;
+
+      for (const dData of documents) {
+        if (!dData.patientName?.trim() || !dData.content?.trim()) continue;
+        
+        const newDoc: MedicalDocument = {
+          ...dData,
+          id: `doc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          reference: this.generateUniqueRef('DOC'),
+          createdAt: now,
+        };
+        db.medicalDocuments.unshift(newDoc);
+        importedCount++;
+      }
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: importedCount };
+    });
+  }
+
+  public static async importPaymentsBatch(payments: Omit<BillingRecord, 'id' | 'reference' | 'createdAt'>[]): Promise<StorageOperationResult<number>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
+      let importedCount = 0;
+
+      for (const bData of payments) {
+        if (!bData.patientId || bData.totalAmount < 0) continue;
+        
+        const balanceDue = Math.max(0, bData.totalAmount - bData.amountPaid);
+
+        const newBill: BillingRecord = {
+          ...bData,
+          id: `fac-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          reference: this.generateUniqueRef('FAC'),
+          balanceDue,
+          createdAt: now,
+        };
+        db.billingRecords.unshift(newBill);
+        importedCount++;
+      }
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: importedCount };
+    });
   }
 }

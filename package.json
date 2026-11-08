@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "mediflow-dz",
   "private": true,
   "version": "1.0.1",
   "type": "module",
@@ -17,23 +17,25 @@
     "test:delivery-migration": "node scripts/run-delivery-migration-tests.cjs",
     "test:updater": "node scripts/run-updater-tests.cjs",
     "test:i18n": "tsx scripts/test-i18n.ts",
-    "test": "npm run test:shortcuts && npm run test:license && npm run test:updater && npm run test:i18n",
+    "test:vision": "tsx scripts/test-vision-extraction.ts",
+    "test:archive": "tsx scripts/test-archive-system.ts",
+    "test": "npm run test:shortcuts && npm run test:license && npm run test:updater && npm run test:i18n && npm run test:vision && npm run test:archive",
     "lint": "tsc --noEmit",
     "electron:dev": "npm run build:scanner && concurrently -k -s first \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
     "electron:rebuild": "electron-rebuild -f -w better-sqlite3",
     "electron:pack": "npm run build && electron-builder --dir",
     "electron:dist": "npm run build && electron-builder --win",
-    "electron:release": "npm run build && electron-builder --win --publish always",
+    "electron:release": "npm run build && electron-builder --win --publish never",
     "electron:start": "electron ."
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/jsbarcode": "^3.11.4",
     "@vitejs/plugin-react": "^6.1.1",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
     "better-sqlite3": "^12.11.1",
+    "clsx": "^2.1.1",
     "courier-dz": "^1.1.3",
     "dotenv": "^17.2.3",
     "electron-updater": "^6.8.9",
@@ -45,7 +47,11 @@
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "react-hook-form": "^7.91.0",
+    "react-router-dom": "^7.18.5",
     "recharts": "^3.10.1",
+    "tailwind-merge": "^3.7.0",
+    "tesseract.js": "^7.0.0",
     "vite": "^8.3.0",
     "xlsx": "^0.18.5"
   },
@@ -71,14 +77,6 @@
   "build": {
     "appId": "dz.mediflow.app",
     "productName": "MediFlow DZ",
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "ahmedallll",
-        "repo": "TechDesk-dz",
-        "releaseType": "draft"
-      }
-    ],
     "directories": {
       "output": "release"
     },

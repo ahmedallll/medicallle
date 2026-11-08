@@ -28,23 +28,13 @@ import {
 
 interface DashboardViewProps {
   onNavigate: (module: string) => void;
-  onOpenNewPatient: () => void;
-  onOpenNewConsultation: (patientId?: string) => void;
-  onOpenNewAppointment: () => void;
-  onOpenNewPrescription: () => void;
-  onOpenNewDocument: () => void;
-  onOpenNewPayment: () => void;
+  onQuickAction: (action: 'patient' | 'consultation' | 'appointment' | 'prescription' | 'document' | 'payment', patientId?: string) => void;
   onSelectPatient: (patientId: string) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
-  onOpenNewPatient,
-  onOpenNewConsultation,
-  onOpenNewAppointment,
-  onOpenNewPrescription,
-  onOpenNewDocument,
-  onOpenNewPayment,
+  onQuickAction,
   onSelectPatient,
 }) => {
   const { t, language } = useTranslation();
@@ -84,13 +74,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Top Banner / Welcome Strip */}
-      <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 text-white p-5 rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-[#1265F4] via-[#087FCB] to-[#10B981] text-white p-5 rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl md:text-2xl font-bold tracking-tight">
-            {db.settings.clinicName || 'Cabinet Médical MediFlow'}
+            {db.settings.clinicName || 'Cabinet non configuré'}
           </h1>
           <p className="text-xs md:text-sm text-blue-100 mt-1">
-            {db.settings.doctorName} • {db.settings.specialty} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+            {db.settings.doctorName || 'Médecin non configuré'} • {db.settings.specialty || 'Spécialité non configurée'} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
 
@@ -106,10 +96,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           ) : (
             <button
-              onClick={() => onOpenNewConsultation()}
-              className="px-4 py-2 bg-white text-blue-700 hover:bg-blue-50 font-bold rounded-xl text-xs flex items-center gap-2 shadow-sm transition-transform active:scale-95 cursor-pointer"
+              type="button"
+              onClick={() => onQuickAction('consultation')}
+              className="px-4 py-2 bg-white text-[#1265F4] hover:bg-blue-50 font-bold rounded-xl text-xs flex items-center gap-2 shadow-sm transition-transform active:scale-95 cursor-pointer"
             >
-              <Stethoscope className="w-4 h-4" />
+              <Stethoscope className="w-4 h-4 text-[#1265F4]" />
               <span>{t('topbar.newConsultation')}</span>
             </button>
           )}
@@ -121,13 +112,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Metric 1: Total Patients */}
         <div
           onClick={() => onNavigate('patients')}
-          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-blue-400 dark:hover:border-blue-600 transition-all cursor-pointer group"
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-[#1265F4] dark:hover:border-[#1265F4] transition-all cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               {t('dash.totalPatients')}
             </span>
-            <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-[#1265F4] dark:text-blue-400 flex items-center justify-center">
               <Users className="w-3.5 h-3.5" />
             </div>
           </div>
@@ -135,7 +126,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {totalPatients}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1">
-            <span className="text-emerald-600 dark:text-emerald-400 font-bold font-mono">+{newPatientsThisMonth}</span>
+            <span className="text-[#10B981] dark:text-[#10B981] font-bold font-mono">+{newPatientsThisMonth}</span>
             <span>ce mois</span>
           </div>
         </div>
@@ -143,13 +134,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Metric 2: Today's Appointments */}
         <div
           onClick={() => onNavigate('appointments')}
-          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-blue-400 dark:hover:border-blue-600 transition-all cursor-pointer group"
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-[#087FCB] dark:hover:border-[#087FCB] transition-all cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               {t('dash.todayAppointments')}
             </span>
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-[#087FCB] dark:text-sky-400 flex items-center justify-center">
               <CalendarDays className="w-3.5 h-3.5" />
             </div>
           </div>
@@ -164,17 +155,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Metric 3: Waiting Queue */}
         <div
           onClick={() => onNavigate('waiting_room')}
-          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-amber-400 dark:hover:border-amber-600 transition-all cursor-pointer group"
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-[#08B89B] dark:hover:border-[#08B89B] transition-all cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               {t('dash.waitingPatients')}
             </span>
-            <div className="w-7 h-7 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-[#08B89B] dark:text-teal-400 flex items-center justify-center">
               <UserCheck className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-black font-mono text-amber-600 dark:text-amber-400 mt-2">
+          <div className="text-2xl font-black font-mono text-[#08B89B] dark:text-teal-400 mt-2">
             {waitingQueueActive.length}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
@@ -185,13 +176,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Metric 4: Completed Consultations */}
         <div
           onClick={() => onNavigate('consultations')}
-          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-blue-400 dark:hover:border-blue-600 transition-all cursor-pointer group"
+          className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:border-[#10B981] dark:hover:border-[#10B981] transition-all cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               {t('dash.completedConsultations')}
             </span>
-            <div className="w-7 h-7 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-[#10B981] dark:text-emerald-400 flex items-center justify-center">
               <Stethoscope className="w-3.5 h-3.5" />
             </div>
           </div>
@@ -206,10 +197,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Metric 5: Today's Revenue */}
         <div
           onClick={() => onNavigate('billing')}
-          className="col-span-2 md:col-span-2 lg:col-span-2 bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-3.5 rounded-xl shadow-xs hover:shadow-md transition-shadow cursor-pointer"
+          className="col-span-2 md:col-span-2 lg:col-span-2 bg-gradient-to-br from-[#1265F4] via-[#087FCB] to-[#10B981] text-white p-3.5 rounded-xl shadow-xs hover:shadow-md transition-shadow cursor-pointer"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-emerald-100 uppercase tracking-wider">
+            <span className="text-[11px] font-bold text-blue-100 uppercase tracking-wider">
               {t('dash.todayRevenue')}
             </span>
             <div className="w-7 h-7 rounded-lg bg-white/20 text-white flex items-center justify-center">
@@ -219,7 +210,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="text-2xl font-black font-mono text-white mt-2 tracking-tight">
             {formatDZD(todayRevenue)}
           </div>
-          <div className="text-[11px] text-emerald-100 mt-1 flex items-center gap-1">
+          <div className="text-[11px] text-blue-100 mt-1 flex items-center gap-1">
             <TrendingUp className="w-3 h-3 text-emerald-200" />
             <span>Recettes journalières enregistrées</span>
           </div>
@@ -229,78 +220,114 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Quick Action Ribbon */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs">
         <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-2">
-          <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <Plus className="w-3.5 h-3.5 text-[#1265F4] dark:text-[#08B89B]" />
           <span>{t('dash.quickActions')}</span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           <button
-            onClick={onOpenNewPatient}
-            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+            type="button"
+            data-quick-action="patient"
+            aria-label="Nouveau patient"
+            onClick={() => {
+              console.log('[DashboardView] Quick Action clicked: patient');
+              onQuickAction('patient');
+            }}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-[#1265F4] focus:outline-none focus:ring-2 focus:ring-[#1265F4] focus:ring-offset-2 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-lg bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+            <div className="w-9 h-9 rounded-lg bg-blue-100/80 dark:bg-blue-900/60 text-[#1265F4] dark:text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
               <UserPlus className="w-5 h-5" />
             </div>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-blue-600 dark:group-hover:text-blue-400">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#1265F4] dark:group-hover:text-blue-400">
               Nouveau patient
             </span>
           </button>
 
           <button
-            onClick={() => onOpenNewConsultation()}
-            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+            type="button"
+            data-quick-action="consultation"
+            aria-label="Nouvelle consultation"
+            onClick={() => {
+              console.log('[DashboardView] Quick Action clicked: consultation');
+              onQuickAction('consultation');
+            }}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-[#08B89B] focus:outline-none focus:ring-2 focus:ring-[#08B89B] focus:ring-offset-2 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-900/60 text-teal-600 dark:text-teal-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+            <div className="w-9 h-9 rounded-lg bg-teal-100/80 dark:bg-teal-900/60 text-[#08B89B] dark:text-teal-400 flex items-center justify-center group-hover:scale-110 transition-transform">
               <Stethoscope className="w-5 h-5" />
             </div>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-teal-600 dark:group-hover:text-teal-400">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#08B89B] dark:group-hover:text-teal-400">
               Nouvelle consultation
             </span>
           </button>
 
           <button
-            onClick={onOpenNewAppointment}
-            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+            type="button"
+            data-quick-action="appointment"
+            aria-label="Nouveau RDV"
+            onClick={() => {
+              console.log('[DashboardView] Quick Action clicked: appointment');
+              onQuickAction('appointment');
+            }}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-[#087FCB] focus:outline-none focus:ring-2 focus:ring-[#087FCB] focus:ring-offset-2 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+            <div className="w-9 h-9 rounded-lg bg-sky-100/80 dark:bg-sky-900/60 text-[#087FCB] dark:text-sky-400 flex items-center justify-center group-hover:scale-110 transition-transform">
               <CalendarDays className="w-5 h-5" />
             </div>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#087FCB] dark:group-hover:text-sky-400">
               Nouveau RDV
             </span>
           </button>
 
           <button
-            onClick={onOpenNewPrescription}
-            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+            type="button"
+            data-quick-action="prescription"
+            aria-label="Nouvelle ordonnance"
+            onClick={() => {
+              console.log('[DashboardView] Quick Action clicked: prescription');
+              onQuickAction('prescription');
+            }}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-[#10B981] focus:outline-none focus:ring-2 focus:ring-[#10B981] focus:ring-offset-2 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-lg bg-purple-100 dark:bg-purple-900/60 text-purple-600 dark:text-purple-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+            <div className="w-9 h-9 rounded-lg bg-emerald-100/80 dark:bg-emerald-900/60 text-[#10B981] dark:text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
               <FileSignature className="w-5 h-5" />
             </div>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-purple-600 dark:group-hover:text-purple-400">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#10B981] dark:group-hover:text-emerald-400">
               Nouvelle ordonnance
             </span>
           </button>
 
           <button
-            onClick={onOpenNewDocument}
-            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+            type="button"
+            data-quick-action="document"
+            aria-label="Document / Certificat"
+            onClick={() => {
+              console.log('[DashboardView] Quick Action clicked: document');
+              onQuickAction('document');
+            }}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-[#08B89B] focus:outline-none focus:ring-2 focus:ring-[#08B89B] focus:ring-offset-2 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-900/60 text-amber-600 dark:text-amber-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+            <div className="w-9 h-9 rounded-lg bg-teal-100/80 dark:bg-teal-900/60 text-[#08B89B] dark:text-teal-400 flex items-center justify-center group-hover:scale-110 transition-transform">
               <FileText className="w-5 h-5" />
             </div>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-amber-600 dark:group-hover:text-amber-400">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#08B89B] dark:group-hover:text-teal-400">
               Document / Certificat
             </span>
           </button>
 
           <button
-            onClick={onOpenNewPayment}
-            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-blue-300 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
+            type="button"
+            data-quick-action="payment"
+            aria-label="Encaisser paiement"
+            onClick={() => {
+              console.log('[DashboardView] Quick Action clicked: payment');
+              onQuickAction('payment');
+            }}
+            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 border border-slate-200/80 dark:border-slate-700 hover:border-[#10B981] focus:outline-none focus:ring-2 focus:ring-[#10B981] focus:ring-offset-2 rounded-xl flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+            <div className="w-9 h-9 rounded-lg bg-emerald-100/80 dark:bg-emerald-900/60 text-[#10B981] dark:text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
               <CreditCard className="w-5 h-5" />
             </div>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#10B981] dark:group-hover:text-emerald-400">
               Encaisser paiement
             </span>
           </button>
@@ -333,7 +360,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <CalendarDays className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2" />
                 <p>{t('dash.noAppointmentsToday')}</p>
                 <button
-                  onClick={onOpenNewAppointment}
+                  onClick={() => onQuickAction('appointment')}
                   className="mt-3 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" /> Prendre un rendez-vous
@@ -370,7 +397,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </span>
                       {appt.status !== 'COMPLETED' && (
                         <button
-                          onClick={() => onOpenNewConsultation(appt.patientId)}
+                          type="button"
+                          onClick={() => onQuickAction('consultation', appt.patientId)}
                           title="Démarrer consultation"
                           className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer"
                         >
@@ -454,7 +482,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {badge.label}
                       </span>
                       <button
-                        onClick={() => onOpenNewConsultation(entry.patientId)}
+                        type="button"
+                        onClick={() => onQuickAction('consultation', entry.patientId)}
                         className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer shadow-xs"
                       >
                         <Stethoscope className="w-3 h-3" />

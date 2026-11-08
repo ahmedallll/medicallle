@@ -12,8 +12,11 @@ import {
   User,
   ArrowRight,
   Flame,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { WaitingQueueEntry } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import {
@@ -40,6 +43,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
   );
   const [isTvOpen, setIsTvOpen] = useState(false);
   const [isWalkInOpen, setIsWalkInOpen] = useState(false);
+  const [entryToArchive, setEntryToArchive] = useState<WaitingQueueEntry | null>(null);
   const [selectedWalkInPatient, setSelectedWalkInPatient] = useState('');
   const [walkInPriority, setWalkInPriority] = useState<'NORMAL' | 'URGENT' | 'ELDERLY' | 'CHILD'>('NORMAL');
   const [walkInNotes, setWalkInNotes] = useState('');
@@ -452,6 +456,15 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
                           <button
                             type="button"
+                            onClick={() => setEntryToArchive(entry)}
+                            title="Archiver ce ticket"
+                            className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors ml-1"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => handleRemove(entry.id)}
                             title="Retirer"
                             className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors ml-1"
@@ -571,6 +584,22 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
           refreshQueue();
         }}
       />
+
+      {entryToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(entryToArchive)}
+          onClose={() => setEntryToArchive(null)}
+          module="waiting_queue"
+          itemName={`Ticket #${entryToArchive.ticketNumber} (${entryToArchive.patientName})`}
+          itemReference={`Ticket #${entryToArchive.ticketNumber}`}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('waiting_queue', entryToArchive.id, reason);
+            if (res.success) {
+              refreshQueue();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -8,8 +8,11 @@ import {
   Trash2,
   Filter,
   CheckCircle2,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { Medication } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { MedicationModal } from './MedicationModal';
@@ -24,6 +27,7 @@ export const MedicationsView: React.FC = () => {
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedMed, setSelectedMed] = useState<Medication | null>(null);
+  const [medToArchive, setMedToArchive] = useState<Medication | null>(null);
 
   const refreshList = () => {
     setMedications(StorageRepository.getMedications());
@@ -197,6 +201,14 @@ export const MedicationsView: React.FC = () => {
                         </button>
                         <button
                           type="button"
+                          title="Archiver"
+                          onClick={() => setMedToArchive(med)}
+                          className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                        >
+                          <Archive className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleDelete(med.id)}
                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                         >
@@ -221,6 +233,22 @@ export const MedicationsView: React.FC = () => {
         medicationToEdit={selectedMed}
         onSaved={refreshList}
       />
+
+      {medToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(medToArchive)}
+          onClose={() => setMedToArchive(null)}
+          module="medications"
+          itemName={medToArchive.commercialName || medToArchive.brandName || 'Médicament'}
+          itemReference={medToArchive.dci || medToArchive.genericName}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('medications', medToArchive.id, reason);
+            if (res.success) {
+              refreshList();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

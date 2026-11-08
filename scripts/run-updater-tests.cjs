@@ -31,10 +31,10 @@ try {
 
   const updateConfig = require(configPath);
   assert(typeof updateConfig === 'object' && updateConfig !== null, 'update-config exports an object');
-  assert(updateConfig.enabled === true, 'Standard application has updater enabled (enabled: true)');
+  assert(updateConfig.enabled === false, 'MediFlow DZ updater is disabled (enabled: false)');
   assert(updateConfig.provider === 'github', 'Update provider is "github"');
-  assert(updateConfig.owner === 'ahmedallll', 'GitHub owner is "ahmedallll"');
-  assert(updateConfig.repo === 'TechDesk-dz', 'GitHub repository is "TechDesk-dz"');
+  assert(updateConfig.owner === 'mediflow-dz', 'GitHub owner is "mediflow-dz"');
+  assert(updateConfig.repo === 'mediflow-dz', 'GitHub repository is "mediflow-dz"');
   assert(updateConfig.checkIntervalMs === 6 * 60 * 60 * 1000, 'Periodic check interval is 6 hours (21600000 ms)');
   assert(updateConfig.initialCheckDelayMs === 10 * 1000, 'Initial check delay is 10 seconds (10000 ms)');
 
@@ -55,22 +55,17 @@ try {
   assert(pkg.dependencies && pkg.dependencies['electron-updater'], 'electron-updater is installed as a production dependency');
   assert(!pkg.devDependencies || !pkg.devDependencies['electron-updater'], 'electron-updater is NOT in devDependencies');
 
-  assert(pkg.build && pkg.build.appId === 'dz.techdesk.app', 'build.appId is preserved as "dz.techdesk.app"');
-  assert(pkg.build && pkg.build.productName === 'TechDesk DZ', 'build.productName is preserved as "TechDesk DZ"');
+  assert(pkg.build && pkg.build.appId === 'dz.mediflow.app', 'build.appId is preserved as "dz.mediflow.app"');
+  assert(pkg.build && pkg.build.productName === 'MediFlow DZ', 'build.productName is preserved as "MediFlow DZ"');
 
-  assert(Array.isArray(pkg.build.publish), 'build.publish is an array');
-  const ghPublish = pkg.build.publish[0];
-  assert(ghPublish && ghPublish.provider === 'github', 'Publish provider is "github"');
-  assert(ghPublish && ghPublish.owner === 'ahmedallll', 'Publish owner is "ahmedallll"');
-  assert(ghPublish && ghPublish.repo === 'TechDesk-dz', 'Publish repository is "TechDesk-dz"');
-  assert(ghPublish && ghPublish.releaseType === 'draft', 'Publish releaseType is "draft" for safety');
+  assert(!pkg.build.publish || !pkg.build.publish.length, 'build.publish is not pointing to old TechDesk-dz repo');
 
-  assert(pkg.build.win && pkg.build.win.artifactName === 'TechDesk-DZ-Setup.exe', 'build.win.artifactName is "TechDesk-DZ-Setup.exe"');
-  assert(pkg.build.nsis && pkg.build.nsis.artifactName === 'TechDesk-DZ-Setup.exe', 'build.nsis.artifactName is "TechDesk-DZ-Setup.exe"');
+  assert(pkg.build.win && pkg.build.win.artifactName === 'MediFlow-DZ-Setup.exe', 'build.win.artifactName is "MediFlow-DZ-Setup.exe"');
+  assert(pkg.build.nsis && pkg.build.nsis.artifactName === 'MediFlow-DZ-Setup.exe', 'build.nsis.artifactName is "MediFlow-DZ-Setup.exe"');
 
   assert(
-    pkg.scripts && pkg.scripts['electron:release'] === 'npm run build && electron-builder --win --publish always',
-    'electron:release script configured with --publish always'
+    pkg.scripts && pkg.scripts['electron:release'] === 'npm run build && electron-builder --win --publish never',
+    'electron:release script configured with --publish never'
   );
   assert(
     pkg.scripts && pkg.scripts['electron:dist'] === 'npm run build && electron-builder --win',
@@ -243,7 +238,7 @@ try {
   console.log('\nTest 6: Verifying SQLite data paths & licensing preservation...');
   const dbFile = fs.readFileSync(path.join(__dirname, '../electron/database.cjs'), 'utf8');
   assert(dbFile.includes('userData'), 'database.cjs preserves Electron userData path');
-  assert(dbFile.includes('techdesk-dz-prod.sqlite'), 'database.cjs preserves standard production database file name');
+  assert(dbFile.includes('mediflow-dz-prod.sqlite'), 'database.cjs preserves standard production database file name');
 
   const licFile = fs.readFileSync(path.join(__dirname, '../src/services/licenseService.ts'), 'utf8');
   assert(licFile.includes('verifyLicense'), 'licenseService preserves verifyLicense logic');

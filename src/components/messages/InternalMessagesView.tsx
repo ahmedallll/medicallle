@@ -8,8 +8,11 @@ import {
   CheckCircle,
   Bell,
   Trash2,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { InternalMessage } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
@@ -26,6 +29,7 @@ export const InternalMessagesView: React.FC = () => {
   const [senderRole, setSenderRole] = useState<'DOCTOR' | 'SECRETARY'>('SECRETARY');
   const [content, setContent] = useState('');
   const [urgency, setUrgency] = useState<'LOW' | 'NORMAL' | 'URGENT'>('NORMAL');
+  const [msgToArchive, setMsgToArchive] = useState<InternalMessage | null>(null);
 
   const refreshList = () => {
     setMessages(
@@ -220,13 +224,24 @@ export const InternalMessagesView: React.FC = () => {
                       {msg.isRead ? 'Marquer non lu' : 'Considérer comme lu'}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(msg.id)}
-                      className="text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMsgToArchive(msg)}
+                        title="Archiver ce message"
+                        className="text-slate-400 hover:text-amber-600 transition-colors"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(msg.id)}
+                        className="text-slate-400 hover:text-rose-600 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))
@@ -234,6 +249,22 @@ export const InternalMessagesView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {msgToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(msgToArchive)}
+          onClose={() => setMsgToArchive(null)}
+          module="messages"
+          itemName={`Message de ${msgToArchive.senderName || msgToArchive.fromUser || 'Utilisateur'}`}
+          itemReference={msgToArchive.content.slice(0, 30)}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('messages', msgToArchive.id, reason);
+            if (res.success) {
+              refreshList();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

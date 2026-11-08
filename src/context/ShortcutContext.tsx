@@ -9,6 +9,7 @@ interface ShortcutContextType {
   activeContext: ActiveContext;
   setContext: (context: ActiveContext) => void;
   removeContext: (context: ActiveContext) => void;
+  pushModalContext: () => () => void;
   registerShortcut: (shortcut: ShortcutDefinition) => () => void;
   registerManyShortcuts: (shortcuts: ShortcutDefinition[]) => () => void;
   allShortcuts: ShortcutDefinition[];
@@ -52,6 +53,10 @@ export const ShortcutProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     shortcutRegistry.removeContext(context);
   }, []);
 
+  const pushModalContext = useCallback(() => {
+    return shortcutRegistry.pushModalContext();
+  }, []);
+
   const registerShortcut = useCallback((shortcut: ShortcutDefinition) => {
     return shortcutRegistry.register(shortcut);
   }, []);
@@ -65,13 +70,14 @@ export const ShortcutProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeContext,
       setContext,
       removeContext,
+      pushModalContext,
       registerShortcut,
       registerManyShortcuts,
       allShortcuts,
       isHelpModalOpen,
       setIsHelpModalOpen,
     }),
-    [activeContext, allShortcuts, isHelpModalOpen, setContext, removeContext, registerShortcut, registerManyShortcuts]
+    [activeContext, allShortcuts, isHelpModalOpen, setContext, removeContext, pushModalContext, registerShortcut, registerManyShortcuts]
   );
 
   return <ShortcutContext.Provider value={value}>{children}</ShortcutContext.Provider>;

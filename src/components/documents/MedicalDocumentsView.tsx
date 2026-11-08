@@ -8,8 +8,11 @@ import {
   Trash2,
   Eye,
   Filter,
+  Archive,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { ArchiveService } from '../../services/archiveService';
+import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { MedicalDocument, MedicalDocumentType } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDate, getDocumentTypeLabel } from '../../utils/formatters';
@@ -28,6 +31,7 @@ export const MedicalDocumentsView: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedDoc, setSelectedDoc] = useState<MedicalDocument | null>(null);
+  const [docToArchive, setDocToArchive] = useState<MedicalDocument | null>(null);
 
   const refreshList = () => {
     setDocuments(
@@ -187,6 +191,14 @@ export const MedicalDocumentsView: React.FC = () => {
                           </button>
                           <button
                             type="button"
+                            title="Archiver"
+                            onClick={() => setDocToArchive(doc)}
+                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                          >
+                            <Archive className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
                             title="Supprimer"
                             onClick={() => handleDelete(doc.id)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
@@ -213,6 +225,22 @@ export const MedicalDocumentsView: React.FC = () => {
         documentToEdit={selectedDoc}
         onSaved={refreshList}
       />
+
+      {docToArchive && (
+        <ArchiveConfirmModal
+          isOpen={Boolean(docToArchive)}
+          onClose={() => setDocToArchive(null)}
+          module="medical_documents"
+          itemName={docToArchive.title || docToArchive.type}
+          itemReference={docToArchive.reference}
+          onConfirm={async (reason) => {
+            const res = await ArchiveService.archiveRecord('medical_documents', docToArchive.id, reason);
+            if (res.success) {
+              refreshList();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

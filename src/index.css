@@ -7,13 +7,62 @@
 }
 
 :root {
-  --color-primary: #2563EB;
-  --color-primary-dark: #1D4ED8;
-  --color-navy: #172B4D;
-  --color-teal: #0D9488;
-  --color-emerald: #059669;
+  --brand-blue: #1265F4;
+  --brand-blue-dark: #087FCB;
+  --brand-teal: #08B89B;
+  --brand-green: #10B981;
+  --brand-gradient: linear-gradient(120deg, #1265F4 0%, #087FCB 45%, #10B981 100%);
+  --brand-gradient-soft: linear-gradient(120deg, rgba(18, 101, 244, 0.08) 0%, rgba(8, 127, 203, 0.08) 45%, rgba(16, 185, 129, 0.08) 100%);
+  --brand-gradient-hover: linear-gradient(120deg, #0F56D9 0%, #076EA2 45%, #0D9668 100%);
+
+  --color-primary: #1265F4;
+  --color-primary-dark: #087FCB;
+  --color-navy: #0F172A;
+  --color-teal: #08B89B;
+  --color-emerald: #10B981;
   --color-amber: #D97706;
   --color-rose: #E11D48;
+}
+
+/* Centralized helper utility classes for MediFlow Brand Identity */
+.bg-brand-gradient {
+  background: linear-gradient(120deg, #1265F4 0%, #087FCB 45%, #10B981 100%);
+}
+
+.bg-brand-gradient-hover:hover {
+  background: linear-gradient(120deg, #0F56D9 0%, #076EA2 45%, #0D9668 100%);
+}
+
+.bg-brand-gradient-soft {
+  background: linear-gradient(120deg, rgba(18, 101, 244, 0.08) 0%, rgba(8, 127, 203, 0.08) 45%, rgba(16, 185, 129, 0.08) 100%);
+}
+
+.dark .bg-brand-gradient-soft {
+  background: linear-gradient(120deg, rgba(18, 101, 244, 0.18) 0%, rgba(8, 127, 203, 0.18) 45%, rgba(16, 185, 129, 0.18) 100%);
+}
+
+.text-brand-gradient {
+  background: linear-gradient(120deg, #1265F4 0%, #087FCB 45%, #10B981 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.btn-brand-primary {
+  background: linear-gradient(120deg, #1265F4 0%, #087FCB 45%, #10B981 100%);
+  color: #ffffff !important;
+  font-weight: 700;
+  transition: all 0.2s ease-in-out;
+  box-shadow: 0 2px 4px rgba(18, 101, 244, 0.18);
+}
+
+.btn-brand-primary:hover {
+  background: linear-gradient(120deg, #0F56D9 0%, #076EA2 45%, #0D9668 100%);
+  box-shadow: 0 4px 8px rgba(18, 101, 244, 0.28);
+  transform: translateY(-1px);
+}
+
+.btn-brand-primary:active {
+  transform: translateY(0);
 }
 
 @layer base {
@@ -38,16 +87,16 @@
 .medical-canvas-bg {
   background-color: #F8FAFC;
   background-image: 
-    radial-gradient(at 0% 0%, rgba(37, 99, 235, 0.04) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.04) 0px, transparent 50%);
+    radial-gradient(at 0% 0%, rgba(18, 101, 244, 0.05) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(8, 184, 155, 0.05) 0px, transparent 50%);
   background-attachment: fixed;
 }
 
 .dark .medical-canvas-bg {
   background-color: #090D16;
   background-image: 
-    radial-gradient(at 0% 0%, rgba(37, 99, 235, 0.08) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.06) 0px, transparent 50%);
+    radial-gradient(at 0% 0%, rgba(18, 101, 244, 0.08) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.06) 0px, transparent 50%);
   background-attachment: fixed;
 }
 
@@ -57,7 +106,7 @@
 }
 
 .med-card-hover {
-  @apply bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl shadow-xs hover:shadow-md hover:border-blue-300 dark:hover:border-blue-700 transition-all;
+  @apply bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl shadow-xs hover:shadow-md hover:border-[#1265F4] dark:hover:border-[#087FCB] transition-all;
 }
 
 /* Sidebar Gradient & Surfaces */
