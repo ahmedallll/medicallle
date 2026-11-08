@@ -18,6 +18,10 @@ let dbInstance = null;
 let currentDbPath = null;
 let rawRecoveryPayload = null;
 
+function getDbInstance() {
+  return dbInstance;
+}
+
 /** Minimal shape guard for MediFlow DatabaseSchema */
 function hasMinimumDatabaseShape(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -512,6 +516,81 @@ function runMigrations(db) {
       console.log('[Migration V8] Advanced medical feature tables created successfully.');
     } catch (err) {
       console.error('Migration V8 failed:', err);
+    }
+  }
+
+  // Migration V9: Secure Password Recovery, Emergency Codes & Security Audit Log
+  if (!appliedVersions.has(9)) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS admin_recovery_codes (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          code_hash TEXT NOT NULL,
+          salt TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          is_consumed INTEGER NOT NULL DEFAULT 0,
+          consumed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_arc_user ON admin_recovery_codes(user_id);
+        CREATE INDEX IF NOT EXISTS idx_arc_status ON admin_recovery_codes(is_consumed);
+
+        CREATE TABLE IF NOT EXISTS email_recovery_tokens (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          token_hash TEXT NOT NULL,
+          salt TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          is_consumed INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ert_email ON email_recovery_tokens(email);
+        CREATE INDEX IF NOT EXISTS idx_ert_user ON email_recovery_tokens(user_id);
+
+        CREATE TABLE IF NOT EXISTS auth_audit_log (
+          id TEXT PRIMARY KEY,
+          event_type TEXT NOT NULL,
+          user_id TEXT,
+          target_user_id TEXT,
+          details TEXT,
+          ip_or_source TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_aal_created ON auth_audit_log(created_at);
+        CREATE INDEX IF NOT EXISTS idx_aal_user ON auth_audit_log(user_id);
+      `);
+
+      // Add must_change_password and email columns to users/user_credentials if missing
+      try {
+        const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+        if (!userCols.includes('must_change_password')) {
+          db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;');
+        }
+        if (!userCols.includes('email')) {
+          db.exec('ALTER TABLE users ADD COLUMN email TEXT;');
+        }
+      } catch (colErr) {
+        console.warn('[Migration V9] Users column update warning:', colErr.message);
+      }
+
+      try {
+        const credCols = db.prepare('PRAGMA table_info(user_credentials)').all().map((c) => c.name);
+        if (!credCols.includes('must_change_password')) {
+          db.exec('ALTER TABLE user_credentials ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;');
+        }
+      } catch (colErr) {
+        console.warn('[Migration V9] User credentials column update warning:', colErr.message);
+      }
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (9, datetime('now'));
+      `);
+      console.log('[Migration V9] Password recovery, emergency codes & audit log migration applied successfully.');
+    } catch (err) {
+      console.error('Migration V9 failed:', err);
     }
   }
 }

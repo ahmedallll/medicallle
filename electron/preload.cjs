@@ -36,6 +36,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   changeUserPassword: (token, payload) => ipcRenderer.invoke('auth:change-password', { token, ...payload }),
   deleteUserAccount: (token, userId) => ipcRenderer.invoke('auth:delete-user', { token, userId }),
   toggleUserActiveStatus: (token, userId, isActive) => ipcRenderer.invoke('auth:toggle-user-active', { token, userId, isActive }),
+  // Password Recovery & Audit
+  adminResetEmployeePassword: (token, employeeUserId, adminPassword) =>
+    ipcRenderer.invoke('auth:admin-reset-password', { token, employeeUserId, adminPassword }),
+  completeForcedPasswordChange: (payload) =>
+    ipcRenderer.invoke('auth:complete-forced-password-change', payload),
+  emergencyRecoverAdmin: (payload) =>
+    ipcRenderer.invoke('auth:emergency-recover-admin', payload),
+  generateFirstRecoveryCode: (token, adminPassword) =>
+    ipcRenderer.invoke('auth:generate-first-recovery-code', { token, adminPassword }),
+  getRecoveryCodeStatus: (token) =>
+    ipcRenderer.invoke('auth:get-recovery-code-status', token),
+  isEmailConfigured: () =>
+    ipcRenderer.invoke('auth:is-email-configured'),
+  requestEmailRecovery: (email) =>
+    ipcRenderer.invoke('auth:request-email-recovery', email),
+  verifyEmailRecovery: (payload) =>
+    ipcRenderer.invoke('auth:verify-email-recovery', payload),
+  getSecurityAuditLogs: (token, limit) =>
+    ipcRenderer.invoke('auth:get-audit-logs', { token, limit }),
   // Encrypted backup methods
   exportEncryptedBackup: (password) => ipcRenderer.invoke('db:export-backup-encrypted', password),
   restoreEncryptedBackup: (jsonString, password) => ipcRenderer.invoke('db:restore-backup-encrypted', { jsonString, password }),

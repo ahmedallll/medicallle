@@ -25,6 +25,7 @@ import {
   Image as ImageIcon,
   Keyboard,
   Library,
+  ShieldAlert,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -37,6 +38,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { formatDZD } from '../../utils/formatters';
 import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
 import { MedicalLibraryCard } from './MedicalLibraryCard';
+import { SecuritySettingsCard } from './SecuritySettingsCard';
 
 export const SettingsView: React.FC = () => {
   const { t, language, setLanguage } = useTranslation();
@@ -49,7 +51,7 @@ export const SettingsView: React.FC = () => {
     StorageRepository.getMedicalActs()
   );
 
-  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'library' | 'catalogue' | 'printing' | 'shortcuts' | 'backup' | 'system'>('clinic');
+  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'library' | 'catalogue' | 'printing' | 'shortcuts' | 'backup' | 'system' | 'security'>('clinic');
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -468,6 +470,19 @@ export const SettingsView: React.FC = () => {
         >
           <Globe className="w-4 h-4" />
           Langue & Système
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('security')}
+          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'security'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <ShieldAlert className="w-4 h-4" />
+          Sécurité & Récupération
         </button>
       </div>
 
@@ -1128,6 +1143,9 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Tab: Security & Offline Recovery */}
+      {activeTab === 'security' && <SecuritySettingsCard />}
     </div>
   );
 };

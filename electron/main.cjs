@@ -519,6 +519,43 @@ function registerIpcHandlers() {
     return auth.toggleUserActiveStatus(token, userId, isActive);
   });
 
+  // Password Recovery & Audit IPC Handlers
+  ipcMain.handle('auth:admin-reset-password', async (_event, { token, employeeUserId, adminPassword }) => {
+    return auth.adminResetEmployeePassword(token, { employeeUserId, adminPassword });
+  });
+
+  ipcMain.handle('auth:complete-forced-password-change', async (_event, payload) => {
+    return auth.completeForcedPasswordChange(payload);
+  });
+
+  ipcMain.handle('auth:emergency-recover-admin', async (_event, payload) => {
+    return auth.emergencyRecoverAdminAccount(payload);
+  });
+
+  ipcMain.handle('auth:generate-first-recovery-code', async (_event, { token, adminPassword }) => {
+    return auth.adminGenerateFirstRecoveryCode(token, adminPassword);
+  });
+
+  ipcMain.handle('auth:get-recovery-code-status', async (_event, token) => {
+    return auth.adminGetRecoveryCodeStatus(token);
+  });
+
+  ipcMain.handle('auth:is-email-configured', async () => {
+    return auth.isEmailRecoveryConfigured();
+  });
+
+  ipcMain.handle('auth:request-email-recovery', async (_event, email) => {
+    return auth.requestEmailPasswordRecovery(email);
+  });
+
+  ipcMain.handle('auth:verify-email-recovery', async (_event, payload) => {
+    return auth.verifyEmailRecoveryCodeAndReset(payload);
+  });
+
+  ipcMain.handle('auth:get-audit-logs', async (_event, { token, limit }) => {
+    return auth.getSecurityAuditLogs(token, limit);
+  });
+
   // Encrypted Backup IPC Handlers
   ipcMain.handle('db:export-backup-encrypted', async (_event, password) => {
     return backup.exportEncryptedBackup(mainWindow, password);

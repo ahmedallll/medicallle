@@ -395,6 +395,7 @@ export interface UserAccount {
   email?: string;
   avatar?: string;
   isActive: boolean;
+  mustChangePassword?: boolean;
   lastLoginAt?: string;
   createdAt: string;
   archived?: boolean;

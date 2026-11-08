@@ -106,6 +106,29 @@ export interface ElectronAPI {
   activateLicense?: (payload: { licenseKey: string }) => Promise<LicenseVerifyResult>;
   verifyLicense?: () => Promise<LicenseVerifyResult>;
 
+  // Authentication & Password Recovery methods
+  checkSetupStatus?: () => Promise<{ isInitialized: boolean; isSetupComplete: boolean; userCount: number; credCount?: number }>;
+  setupInitialCabinet?: (payload: any) => Promise<{ success: boolean; sessionToken?: string; user?: any; emergencyRecoveryCode?: string; error?: string }>;
+  login?: (username: string, password: string) => Promise<{ success: boolean; token?: string; temporaryToken?: string; mustChangePassword?: boolean; session?: any; user?: any; error?: string; message?: string }>;
+  validateSession?: (token: string) => Promise<{ valid: boolean; session?: any; expired?: boolean }>;
+  logout?: (token: string) => Promise<{ success: boolean }>;
+  lockSession?: (token: string) => Promise<{ success: boolean; error?: string }>;
+  unlockSession?: (token: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  createUserAccount?: (token: string, user: any, password: string) => Promise<{ success: boolean; user?: any; error?: string }>;
+  changeUserPassword?: (token: string, payload: any) => Promise<{ success: boolean; error?: string }>;
+  deleteUserAccount?: (token: string, userId: string) => Promise<{ success: boolean; error?: string }>;
+  toggleUserActiveStatus?: (token: string, userId: string, isActive: boolean) => Promise<{ success: boolean; error?: string }>;
+
+  adminResetEmployeePassword?: (token: string, employeeUserId: string, adminPassword: string) => Promise<{ success: boolean; temporaryPassword?: string; employeeUsername?: string; message?: string; error?: string }>;
+  completeForcedPasswordChange?: (payload: { temporaryToken: string; currentTemporaryPassword?: string; newPassword: string }) => Promise<{ success: boolean; token?: string; session?: any; message?: string; error?: string }>;
+  emergencyRecoverAdmin?: (payload: { recoveryCode: string; newPassword: string; confirmIntent: boolean }) => Promise<{ success: boolean; newRecoveryCode?: string; message?: string; error?: string }>;
+  generateFirstRecoveryCode?: (token: string, adminPassword: string) => Promise<{ success: boolean; recoveryCode?: string; message?: string; error?: string }>;
+  getRecoveryCodeStatus?: (token: string) => Promise<{ success: boolean; hasActiveCode?: boolean; createdAt?: string | null; error?: string }>;
+  isEmailConfigured?: () => Promise<{ configured: boolean }>;
+  requestEmailRecovery?: (email: string) => Promise<{ success: boolean; isConfigured?: boolean; message?: string; error?: string }>;
+  verifyEmailRecovery?: (payload: { email: string; code: string; newPassword: string }) => Promise<{ success: boolean; message?: string; error?: string }>;
+  getSecurityAuditLogs?: (token: string, limit?: number) => Promise<{ success: boolean; logs?: any[]; error?: string }>;
+
   // Auto-updater methods
   checkForUpdates?: () => Promise<{
     success: boolean;

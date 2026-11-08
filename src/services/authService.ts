@@ -46,10 +46,84 @@ export interface AuthOperationResult<T = void> {
   user?: UserAccount;
   error?: string;
   token?: string;
+  temporaryToken?: string;
+  mustChangePassword?: boolean;
+  emergencyRecoveryCode?: string;
+  recoveryCode?: string;
+  newRecoveryCode?: string;
+  temporaryPassword?: string;
+  employeeUsername?: string;
+  message?: string;
+  logs?: any[];
+  isConfigured?: boolean;
+  hasActiveCode?: boolean;
+  createdAt?: string | null;
 }
 
 const WEB_AUTH_STORAGE_KEY = 'mediflow_web_auth_session_v1';
 const WEB_USERS_CREDENTIALS_KEY = 'mediflow_web_users_credentials_v1';
+const WEB_ADMIN_RECOVERY_CODES_KEY = 'mediflow_web_admin_recovery_codes_v1';
+const WEB_EMAIL_RECOVERY_TOKENS_KEY = 'mediflow_web_email_recovery_tokens_v1';
+const WEB_AUTH_AUDIT_LOG_KEY = 'mediflow_web_auth_audit_log_v1';
+
+function generateBrowserEmergencyCode(): string {
+  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const arr = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(arr);
+  } else {
+    for (let i = 0; i < 16; i++) arr[i] = Math.floor(Math.random() * 256);
+  }
+  let s = '';
+  for (let i = 0; i < 16; i++) {
+    s += chars[arr[i] % chars.length];
+  }
+  return `MFDZ-${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}`;
+}
+
+function generateBrowserTemporaryPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%&*';
+  const all = upper + lower + digits + symbols;
+  const arr = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(arr);
+  } else {
+    for (let i = 0; i < 12; i++) arr[i] = Math.floor(Math.random() * 256);
+  }
+  const pwd = [
+    upper[arr[0] % upper.length],
+    lower[arr[1] % lower.length],
+    digits[arr[2] % digits.length],
+    symbols[arr[3] % symbols.length],
+  ];
+  for (let i = 4; i < 12; i++) {
+    pwd.push(all[arr[i] % all.length]);
+  }
+  for (let i = pwd.length - 1; i > 0; i--) {
+    const j = arr[i] % (i + 1);
+    [pwd[i], pwd[j]] = [pwd[j], pwd[i]];
+  }
+  return pwd.join('');
+}
+
+function logBrowserAuditEvent(eventType: string, userId?: string, targetUserId?: string, details?: string) {
+  try {
+    const existing = JSON.parse(localStorage.getItem(WEB_AUTH_AUDIT_LOG_KEY) || '[]');
+    existing.unshift({
+      id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      event_type: eventType,
+      user_id: userId || null,
+      target_user_id: targetUserId || null,
+      details: details || null,
+      ip_or_source: 'web_browser',
+      created_at: new Date().toISOString(),
+    });
+    localStorage.setItem(WEB_AUTH_AUDIT_LOG_KEY, JSON.stringify(existing.slice(0, 200)));
+  } catch {}
+}
 
 export class AuthService {
   public static get isElectron(): boolean {
@@ -123,12 +197,24 @@ export class AuthService {
         lastActivityAt: now,
       };
 
-      sessionStorage.setItem(WEB_AUTH_STORAGE_KEY, JSON.stringify(session));
+      // Generate browser emergency recovery code
+      const emergencyRecoveryCode = generateBrowserEmergencyCode();
+      const recoveryCodes = [
+        {
+          id: `arc-${Date.now()}`,
+          code: emergencyRecoveryCode,
+          isConsumed: false,
+          createdAt: now,
+        },
+      ];
+      localStorage.setItem(WEB_ADMIN_RECOVERY_CODES_KEY, JSON.stringify(recoveryCodes));
+      logBrowserAuditEvent('RECOVERY_CODE_GENERATED', adminUser.id, adminUser.id, 'Code d\'urgence généré à l\'installation');
 
       return {
         success: true,
         session,
         user: adminUser,
+        emergencyRecoveryCode,
       };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Erreur d\'initialisation web.' };
@@ -154,8 +240,10 @@ export class AuthService {
         return { success: false, error: 'Nom d\'utilisateur ou mot de passe incorrect.' };
       }
 
+      const mustChange = Boolean(match.mustChangePassword);
+      const token = mustChange ? `sess_temp_${Date.now()}` : `sess_web_${Date.now()}`;
       const session: UserSession = {
-        token: `sess_web_${Date.now()}`,
+        token,
         userId: match.userId,
         username: match.username,
         displayName: match.displayName || match.username,
@@ -164,8 +252,23 @@ export class AuthService {
         lastActivityAt: new Date().toISOString(),
       };
 
-      sessionStorage.setItem(WEB_AUTH_STORAGE_KEY, JSON.stringify(session));
-      return { success: true, session };
+      if (!mustChange) {
+        sessionStorage.setItem(WEB_AUTH_STORAGE_KEY, JSON.stringify(session));
+      }
+
+      if (mustChange) {
+        return {
+          success: true,
+          mustChangePassword: true,
+          temporaryToken: token,
+          token,
+          session,
+          user: match,
+          message: 'Mot de passe temporaire : changement obligatoire.',
+        };
+      }
+
+      return { success: true, token, session, user: match };
     } catch {
       return { success: false, error: 'Erreur lors de la connexion web.' };
     }
@@ -281,5 +384,288 @@ export class AuthService {
       return (window as any).electronAPI.toggleUserActiveStatus(token, userId, isActive);
     }
     return { success: true };
+  }
+
+  /**
+   * Reset employee password with temporary password (Admin only)
+   */
+  public static async adminResetEmployeePassword(
+    token: string,
+    employeeUserId: string,
+    adminPassword: string
+  ): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.adminResetEmployeePassword(token, employeeUserId, adminPassword);
+    }
+
+    try {
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      const creds: any[] = credsStr ? JSON.parse(credsStr) : [];
+      const adminCred = creds.find((c) => c.role === 'ADMIN');
+      if (adminCred && adminCred.password !== adminPassword) {
+        logBrowserAuditEvent('ADMIN_RESET_FAILED_AUTH', undefined, employeeUserId, 'Mot de passe administrateur incorrect');
+        return { success: false, error: 'Mot de passe administrateur incorrect.' };
+      }
+
+      const empIndex = creds.findIndex((c) => c.userId === employeeUserId);
+      if (empIndex === -1) {
+        return { success: false, error: 'Employé introuvable.' };
+      }
+
+      const tempPassword = generateBrowserTemporaryPassword();
+      creds[empIndex].password = tempPassword;
+      creds[empIndex].mustChangePassword = true;
+      localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(creds));
+
+      logBrowserAuditEvent('ADMIN_RESET_PASSWORD', adminCred?.userId, employeeUserId, 'Mot de passe temporaire généré');
+
+      return {
+        success: true,
+        temporaryPassword: tempPassword,
+        employeeUsername: creds[empIndex].username,
+        message: 'Mot de passe temporaire généré avec succès.',
+      };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Complete forced password change upon first login with temporary password
+   */
+  public static async completeForcedPasswordChange(payload: {
+    temporaryToken: string;
+    currentTemporaryPassword?: string;
+    newPassword: string;
+  }): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.completeForcedPasswordChange(payload);
+    }
+
+    try {
+      if (payload.newPassword.length < 10) {
+        return { success: false, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' };
+      }
+
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      const creds: any[] = credsStr ? JSON.parse(credsStr) : [];
+      const userIdx = creds.findIndex((c) => c.mustChangePassword);
+      if (userIdx === -1) {
+        return { success: false, error: 'Session temporaire introuvable ou expirée.' };
+      }
+
+      if (creds[userIdx].password === payload.newPassword) {
+        return { success: false, error: 'Le nouveau mot de passe ne peut pas être identique au mot de passe temporaire.' };
+      }
+
+      creds[userIdx].password = payload.newPassword;
+      creds[userIdx].mustChangePassword = false;
+      localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(creds));
+
+      const newToken = `sess_web_${Date.now()}`;
+      const session: UserSession = {
+        token: newToken,
+        userId: creds[userIdx].userId,
+        username: creds[userIdx].username,
+        displayName: creds[userIdx].displayName || creds[userIdx].username,
+        role: creds[userIdx].role || 'SECRETARY',
+        isLocked: false,
+        lastActivityAt: new Date().toISOString(),
+      };
+
+      sessionStorage.setItem(WEB_AUTH_STORAGE_KEY, JSON.stringify(session));
+      logBrowserAuditEvent('PASSWORD_CHANGED', creds[userIdx].userId, creds[userIdx].userId, 'Mot de passe mis à jour');
+
+      return {
+        success: true,
+        token: newToken,
+        session,
+        message: 'Votre mot de passe a été modifié avec succès.',
+      };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Emergency recovery for administrator using offline emergency recovery code
+   */
+  public static async emergencyRecoverAdmin(payload: {
+    recoveryCode: string;
+    newPassword: string;
+    confirmIntent: boolean;
+  }): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.emergencyRecoverAdmin(payload);
+    }
+
+    try {
+      if (!payload.confirmIntent) {
+        return { success: false, error: 'Confirmation requise avant d\'utiliser le code de secours.' };
+      }
+      if (!payload.recoveryCode?.trim()) {
+        return { success: false, error: 'Code de récupération requis.' };
+      }
+      if (payload.newPassword.length < 10) {
+        return { success: false, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' };
+      }
+
+      const codeClean = payload.recoveryCode.trim().toUpperCase();
+      const codes: any[] = JSON.parse(localStorage.getItem(WEB_ADMIN_RECOVERY_CODES_KEY) || '[]');
+      const matchIdx = codes.findIndex((c) => !c.isConsumed && c.code === codeClean);
+
+      if (matchIdx === -1) {
+        logBrowserAuditEvent('EMERGENCY_RECOVERY_ATTEMPT_FAILED', undefined, undefined, 'Code invalide ou déjà consommé');
+        return { success: false, error: 'Code de récupération invalide.' };
+      }
+
+      // Consume matched code
+      codes[matchIdx].isConsumed = true;
+      codes[matchIdx].consumedAt = new Date().toISOString();
+
+      // Generate new code
+      const nextCode = generateBrowserEmergencyCode();
+      codes.push({
+        id: `arc-${Date.now()}`,
+        code: nextCode,
+        isConsumed: false,
+        createdAt: new Date().toISOString(),
+      });
+      localStorage.setItem(WEB_ADMIN_RECOVERY_CODES_KEY, JSON.stringify(codes));
+
+      // Update admin password
+      const creds: any[] = JSON.parse(localStorage.getItem(WEB_USERS_CREDENTIALS_KEY) || '[]');
+      const adminIdx = creds.findIndex((c) => c.role === 'ADMIN' || c.username === 'admin');
+      if (adminIdx !== -1) {
+        creds[adminIdx].password = payload.newPassword;
+        creds[adminIdx].mustChangePassword = false;
+        localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(creds));
+      }
+
+      sessionStorage.removeItem(WEB_AUTH_STORAGE_KEY);
+
+      logBrowserAuditEvent('EMERGENCY_RECOVERY_SUCCESS', undefined, undefined, 'Récupération d\'urgence réussie');
+      logBrowserAuditEvent('PASSWORD_CHANGED', undefined, undefined, 'Mot de passe administrateur changé');
+      logBrowserAuditEvent('RECOVERY_CODE_REGENERATED', undefined, undefined, 'Nouveau code d\'urgence régénéré');
+
+      return {
+        success: true,
+        newRecoveryCode: nextCode,
+        message: 'Votre mot de passe a été modifié avec succès.',
+      };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Generate emergency recovery code from Settings for admin
+   */
+  public static async generateFirstRecoveryCode(token: string, adminPassword: string): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.generateFirstRecoveryCode(token, adminPassword);
+    }
+
+    try {
+      const creds: any[] = JSON.parse(localStorage.getItem(WEB_USERS_CREDENTIALS_KEY) || '[]');
+      const adminCred = creds.find((c) => c.role === 'ADMIN');
+      if (adminCred && adminCred.password !== adminPassword) {
+        return { success: false, error: 'Mot de passe administrateur incorrect.' };
+      }
+
+      const code = generateBrowserEmergencyCode();
+      const codes: any[] = JSON.parse(localStorage.getItem(WEB_ADMIN_RECOVERY_CODES_KEY) || '[]');
+      codes.forEach((c) => { c.isConsumed = true; });
+      codes.push({
+        id: `arc-${Date.now()}`,
+        code,
+        isConsumed: false,
+        createdAt: new Date().toISOString(),
+      });
+      localStorage.setItem(WEB_ADMIN_RECOVERY_CODES_KEY, JSON.stringify(codes));
+
+      logBrowserAuditEvent('RECOVERY_CODE_REGENERATED', adminCred?.userId, adminCred?.userId, 'Code d\'urgence généré depuis les paramètres');
+
+      return {
+        success: true,
+        recoveryCode: code,
+        message: 'Nouveau code d\'urgence généré avec succès.',
+      };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Check status of emergency recovery code
+   */
+  public static async getRecoveryCodeStatus(token: string): Promise<{ success: boolean; hasActiveCode?: boolean; createdAt?: string | null; error?: string }> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.getRecoveryCodeStatus(token);
+    }
+
+    try {
+      const codes: any[] = JSON.parse(localStorage.getItem(WEB_ADMIN_RECOVERY_CODES_KEY) || '[]');
+      const active = codes.find((c) => !c.isConsumed);
+      return {
+        success: true,
+        hasActiveCode: Boolean(active),
+        createdAt: active?.createdAt || null,
+      };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Check if email service is configured
+   */
+  public static async isEmailConfigured(): Promise<{ configured: boolean }> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.isEmailConfigured();
+    }
+    return { configured: false };
+  }
+
+  /**
+   * Request email recovery code
+   */
+  public static async requestEmailRecovery(email: string): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.requestEmailRecovery(email);
+    }
+    return {
+      success: false,
+      isConfigured: false,
+      error: 'Récupération par email indisponible.',
+    };
+  }
+
+  /**
+   * Verify email recovery code and reset password
+   */
+  public static async verifyEmailRecovery(payload: { email: string; code: string; newPassword: string }): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.verifyEmailRecovery(payload);
+    }
+    return {
+      success: false,
+      error: 'Récupération par email indisponible.',
+    };
+  }
+
+  /**
+   * Get Security Audit Logs
+   */
+  public static async getSecurityAuditLogs(token: string, limit: number = 50): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.getSecurityAuditLogs(token, limit);
+    }
+    try {
+      const logs = JSON.parse(localStorage.getItem(WEB_AUTH_AUDIT_LOG_KEY) || '[]');
+      return { success: true, logs: logs.slice(0, limit) };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
   }
 }

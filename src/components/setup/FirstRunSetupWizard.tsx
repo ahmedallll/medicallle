@@ -30,6 +30,10 @@ import {
   Upload,
   Trash2,
   FileText,
+  Copy,
+  Printer,
+  Download,
+  Check,
 } from 'lucide-react';
 
 interface FirstRunSetupWizardProps {
@@ -53,9 +57,12 @@ const ALGERIAN_WILAYAS = [
 
 export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardProps) {
   const { t } = useTranslation();
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [emergencyRecoveryCode, setEmergencyRecoveryCode] = useState<string | null>(null);
+  const [isAcknowledged, setIsAcknowledged] = useState(false);
+  const [isCopied, setIsCopied] = useState(false);
 
   // Step 1: Cabinet Information
   const [clinicName, setClinicName] = useState('');
@@ -189,7 +196,12 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
       });
 
       if (res.success) {
-        onSetupCompleted();
+        if (res.emergencyRecoveryCode) {
+          setEmergencyRecoveryCode(res.emergencyRecoveryCode);
+          setStep(5);
+        } else {
+          onSetupCompleted();
+        }
       } else {
         setError(res.error || 'Échec de la configuration initiale.');
       }
@@ -198,6 +210,58 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleCopyRecoveryCode = () => {
+    if (!emergencyRecoveryCode) return;
+    navigator.clipboard.writeText(emergencyRecoveryCode);
+    setIsCopied(true);
+    setTimeout(() => setIsCopied(false), 3000);
+  };
+
+  const handleDownloadRecoveryCode = () => {
+    if (!emergencyRecoveryCode) return;
+    const content = `=========================================\nMEDIFLOW DZ — CODE DE SECOURS ADMINISTRATEUR\n=========================================\nCabinet: ${clinicName}\nMédecin: ${doctorName}\nAdministrateur: @${username} (${adminFullName})\nDate: ${new Date().toLocaleString('fr-DZ')}\n\nCode de récupération unique:\n${emergencyRecoveryCode}\n\nIMPORTANT: Ce code est à usage unique et strictement confidentiel.\nEn cas d'oubli de mot de passe, ce code permettra de réinitialiser\nl'accès administrateur sans connexion internet.\nConservez ce document sous pli scellé ou dans un coffre-fort.\n=========================================`;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mediflow-code-secours-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handlePrintRecoveryCode = () => {
+    if (!emergencyRecoveryCode) return;
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>Fiche de Secours — MediFlow DZ</title>
+          <style>
+            body { font-family: monospace; padding: 40px; text-align: center; }
+            .box { border: 2px dashed #000; padding: 30px; margin: 30px auto; max-width: 500px; }
+            .code { font-size: 24px; font-weight: bold; letter-spacing: 2px; margin: 20px 0; }
+          </style>
+        </head>
+        <body>
+          <h2>MediFlow DZ — Code de Secours Administrateur</h2>
+          <p>Cabinet: ${clinicName} — Dr. ${doctorName}</p>
+          <div class="box">
+            <p>Code de récupération d'urgence (Usage unique) :</p>
+            <div class="code">${emergencyRecoveryCode}</div>
+            <p>Compte : @${username}</p>
+            <p>Généré le ${new Date().toLocaleString('fr-DZ')}</p>
+          </div>
+          <p>Document strictement confidentiel. Conservez-le sous pli fermé.</p>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.print();
   };
 
   return (
@@ -718,72 +782,156 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
             </div>
           )}
 
-          {/* Navigation Buttons */}
-          <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
-            {step > 1 ? (
-              <button
-                type="button"
-                onClick={handlePreviousStep}
-                disabled={isSubmitting}
-                className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Retour</span>
-              </button>
-            ) : <div />}
+          {/* STEP 5: EMERGENCY RECOVERY CODE ACKNOWLEDGEMENT */}
+          {step === 5 && (
+            <div className="space-y-6 animate-fade-in text-center max-w-xl mx-auto py-2">
+              <div className="inline-flex items-center justify-center p-3.5 bg-amber-50 dark:bg-amber-950/80 rounded-2xl text-amber-600">
+                <ShieldCheck className="w-10 h-10" />
+              </div>
 
-            {step === 2 && (
-              <div className="flex items-center gap-3">
+              <div className="space-y-1">
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                  Code de secours administrateur (Usage unique)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Votre cabinet a été initialisé avec succès. Conservez ce code d'urgence pour la récupération hors-ligne.
+                </p>
+              </div>
+
+              <div className="p-5 bg-amber-50 dark:bg-amber-950/60 border-2 border-amber-300 dark:border-amber-800 rounded-2xl space-y-3">
+                <div className="text-2xl font-mono font-bold text-amber-900 dark:text-amber-100 tracking-wider select-all">
+                  {emergencyRecoveryCode}
+                </div>
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  Ce code est votre <strong>SEUL</strong> moyen de récupérer l'accès administrateur en cas d'oubli de mot de passe sans connexion internet. Il ne sera plus jamais affiché.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    handleRemoveLogo();
-                    setStep(3);
-                  }}
-                  className="px-4 py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                  onClick={handleCopyRecoveryCode}
+                  className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 flex items-center gap-2 transition-colors cursor-pointer"
                 >
-                  {t('logo.ignoreForNow', 'Ignorer pour le moment')}
+                  {isCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  <span>{isCopied ? 'Copié !' : 'Copier le code'}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadRecoveryCode}
+                  className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Télécharger (.txt)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePrintRecoveryCode}
+                  className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimer la fiche</span>
+                </button>
+              </div>
+
+              {/* Mandatory acknowledgement */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 text-left">
+                <label className="flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isAcknowledged}
+                    onChange={(e) => setIsAcknowledged(e.target.checked)}
+                    className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    <strong>Attestation obligatoire :</strong> J'atteste avoir noté, téléchargé ou imprimé ce code de secours unique et je m'engage à le conserver dans un lieu sécurisé et confidentiel.
+                  </span>
+                </label>
+              </div>
+
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => onSetupCompleted()}
+                  disabled={!isAcknowledged}
+                  className="w-full py-3 text-xs font-bold text-white btn-brand-primary rounded-xl disabled:opacity-40 transition-all cursor-pointer shadow-lg shadow-blue-500/20"
+                >
+                  Terminer la configuration et ouvrir MediFlow DZ
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Navigation Buttons for steps 1-4 */}
+          {step < 5 && (
+            <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
+              {step > 1 ? (
+                <button
+                  type="button"
+                  onClick={handlePreviousStep}
+                  disabled={isSubmitting}
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Retour</span>
+                </button>
+              ) : <div />}
+
+              {step === 2 && (
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleRemoveLogo();
+                      setStep(3);
+                    }}
+                    className="px-4 py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    {t('logo.ignoreForNow', 'Ignorer pour le moment')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextStep}
+                    className="px-6 py-2.5 text-xs font-bold text-white btn-brand-primary rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
+                  >
+                    <span>{t('logo.continue', 'Continuer')}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {step !== 2 && step < 4 && (
                 <button
                   type="button"
                   onClick={handleNextStep}
                   className="px-6 py-2.5 text-xs font-bold text-white btn-brand-primary rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
                 >
-                  <span>{t('logo.continue', 'Continuer')}</span>
+                  <span>Étape suivante</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
-              </div>
-            )}
+              )}
 
-            {step !== 2 && step < 4 && (
-              <button
-                type="button"
-                onClick={handleNextStep}
-                className="px-6 py-2.5 text-xs font-bold text-white btn-brand-primary rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
-              >
-                <span>Étape suivante</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
-
-            {step === 4 && (
-              <button
-                type="button"
-                onClick={handleFinalSubmit}
-                disabled={isSubmitting}
-                className="px-8 py-2.5 text-xs font-bold text-white btn-brand-primary disabled:opacity-50 rounded-xl flex items-center gap-2 transition-all shadow-md shadow-emerald-500/20 cursor-pointer"
-              >
-                {isSubmitting ? (
-                  <span>Initialisation en cours...</span>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Confirmer et initialiser le cabinet</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
+              {step === 4 && (
+                <button
+                  type="button"
+                  onClick={handleFinalSubmit}
+                  disabled={isSubmitting}
+                  className="px-8 py-2.5 text-xs font-bold text-white btn-brand-primary disabled:opacity-50 rounded-xl flex items-center gap-2 transition-all shadow-md shadow-emerald-500/20 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <span>Initialisation en cours...</span>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Confirmer et initialiser le cabinet</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </main>
 
