@@ -12,6 +12,7 @@ import { MediFlowLogo } from '../common/MediFlowLogo';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { AuthService } from '../../services/authService';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
+import { StorageRepository } from '../../services/storage';
 import {
   Building2,
   UserCheck,
@@ -196,6 +197,10 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
       });
 
       if (res.success) {
+        await StorageRepository.init();
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: StorageRepository.getSettings() }));
+        }
         if (res.emergencyRecoveryCode) {
           setEmergencyRecoveryCode(res.emergencyRecoveryCode);
           setStep(5);

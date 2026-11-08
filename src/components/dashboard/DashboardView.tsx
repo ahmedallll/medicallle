@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   Stethoscope,
@@ -38,6 +38,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSelectPatient,
 }) => {
   const { t, language } = useTranslation();
+  const [clinicSettings, setClinicSettings] = useState(() => StorageRepository.getSettings());
+
+  useEffect(() => {
+    const handleSettingsChange = () => {
+      setClinicSettings(StorageRepository.getSettings());
+    };
+    window.addEventListener('mediflow_settings_changed', handleSettingsChange);
+    window.addEventListener('mediflow_data_imported', handleSettingsChange);
+    return () => {
+      window.removeEventListener('mediflow_settings_changed', handleSettingsChange);
+      window.removeEventListener('mediflow_data_imported', handleSettingsChange);
+    };
+  }, []);
+
   const db = StorageRepository.getDatabase();
 
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -77,10 +91,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="bg-gradient-to-r from-[#1265F4] via-[#087FCB] to-[#10B981] text-white p-5 rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl md:text-2xl font-bold tracking-tight">
-            {db.settings.clinicName || 'Cabinet non configuré'}
+            {clinicSettings.clinicName || 'Cabinet Médical'}
           </h1>
           <p className="text-xs md:text-sm text-blue-100 mt-1">
-            {db.settings.doctorName || 'Médecin non configuré'} • {db.settings.specialty || 'Spécialité non configurée'} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+            {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : 'Médecin non configuré'} • {clinicSettings.specialty || 'Spécialité non configurée'} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
 

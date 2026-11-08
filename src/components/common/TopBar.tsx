@@ -5,13 +5,11 @@ import {
   Stethoscope,
   CalendarPlus,
   Tv,
-  Globe,
   Sun,
   Moon,
   Bot,
   Sparkles,
   Building2,
-  Command,
   Keyboard,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
@@ -21,6 +19,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useLicense } from '../../context/LicenseContext';
 import { LicenseCountdownBadge } from './LicenseCountdownBadge';
 import { calculateAge } from '../../utils/formatters';
+import { LanguageFlag } from './FlagIcons';
 
 interface TopBarProps {
   activeModule?: string;
@@ -51,15 +50,26 @@ export const TopBar: React.FC<TopBarProps> = ({
   const { theme, toggleTheme } = useTheme();
   const { licenseData } = useLicense();
   const [currentLogo, setCurrentLogo] = useState<string | undefined>(() => CabinetLogoService.getCurrentLogo());
+  const [clinicSettings, setClinicSettings] = useState(() => StorageRepository.getSettings());
   const db = StorageRepository.getDatabase();
-  const settings = db.settings;
 
   useEffect(() => {
+    const handleSettingsChange = () => {
+      setClinicSettings(StorageRepository.getSettings());
+      setCurrentLogo(CabinetLogoService.getCurrentLogo());
+    };
     const handleLogoChange = (e: any) => {
       setCurrentLogo(e.detail?.logoUrl || CabinetLogoService.getCurrentLogo());
+      setClinicSettings(StorageRepository.getSettings());
     };
+    window.addEventListener('mediflow_settings_changed', handleSettingsChange);
+    window.addEventListener('mediflow_data_imported', handleSettingsChange);
     window.addEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
-    return () => window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+    return () => {
+      window.removeEventListener('mediflow_settings_changed', handleSettingsChange);
+      window.removeEventListener('mediflow_data_imported', handleSettingsChange);
+      window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+    };
   }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -143,17 +153,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             </kbd>
           </div>
 
-          {onOpenCommandPalette && (
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold border border-slate-200/80 dark:border-slate-700 cursor-pointer transition-colors shrink-0"
-              title="Palette de commandes (Ctrl + K)"
-            >
-              <Command className="w-3.5 h-3.5 text-blue-600 dark:text-cyan-400" />
-              <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500">Ctrl+K</span>
-            </button>
-          )}
 
           {/* Results Dropdown */}
           {showDropdown && (
@@ -255,11 +254,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* Language Switcher */}
           <button
             onClick={() => setLanguage(language === 'fr' ? 'ar' : 'fr')}
-            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
-            title="Changer de langue / تغيير اللغة"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+            title={language === 'fr' ? 'Passer en Arabe (العربية)' : 'Passer en Français (FR)'}
+            aria-label={language === 'fr' ? 'Passer en Arabe' : 'Passer en Français'}
           >
-            <Globe className="w-3.5 h-3.5" />
-            <span>{language === 'fr' ? 'العربية' : 'FR'}</span>
+            <LanguageFlag lang={language === 'fr' ? 'ar' : 'fr'} className="w-5 h-3.5" />
           </button>
 
           {/* Theme Switcher */}
@@ -296,15 +295,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
             ) : (
               <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1265F4] to-[#10B981] text-white font-bold flex items-center justify-center text-xs shadow-xs shrink-0">
-                {settings.doctorName ? settings.doctorName.replace('Dr.', '').trim().slice(0, 2).toUpperCase() : 'MD'}
+                {clinicSettings.doctorName ? clinicSettings.doctorName.replace(/^Dr\.?\s*/i, '').trim().slice(0, 2).toUpperCase() : 'MD'}
               </div>
             )}
             <div className="text-start">
               <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight flex items-center gap-1.5">
-                <span>{settings.clinicName || settings.doctorName || 'Cabinet Médical'}</span>
+                <span>{clinicSettings.clinicName || clinicSettings.doctorName || 'Cabinet Médical'}</span>
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 capitalize">
-                {settings.doctorName ? `Dr. ${settings.doctorName.replace(/^Dr\.?\s*/i, '')}` : todayFormatted}
+                {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : todayFormatted}
               </div>
             </div>
           </div>

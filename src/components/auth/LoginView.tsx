@@ -9,6 +9,7 @@ import React, { useState, useEffect } from 'react';
 import { MediFlowLogo } from '../common/MediFlowLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { LanguageFlag } from '../common/FlagIcons';
 import { AuthService } from '../../services/authService';
 import {
   Lock,
@@ -79,9 +80,11 @@ export function LoginView() {
         <button
           type="button"
           onClick={() => setLanguage(language === 'fr' ? 'ar' : 'fr')}
-          className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 transition-colors"
+          className="p-1.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 transition-colors flex items-center justify-center cursor-pointer"
+          title={language === 'fr' ? 'Passer en Arabe (العربية)' : 'Passer en Français (FR)'}
+          aria-label={language === 'fr' ? 'Passer en Arabe' : 'Passer en Français'}
         >
-          {language === 'fr' ? 'العربية' : 'Français'}
+          <LanguageFlag lang={language === 'fr' ? 'ar' : 'fr'} className="w-5 h-3.5" />
         </button>
       </header>
 

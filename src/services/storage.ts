@@ -401,12 +401,18 @@ export class StorageRepository {
         };
       }
       this.cachedDb = this.cloneDatabase(candidateDb);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && candidateDb.settings) {
+        window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: candidateDb.settings }));
+      }
       return { success: true };
     }
 
     const saveResult = this.saveDatabaseInternal(candidateDb);
     if (saveResult.success) {
       this.cachedDb = this.cloneDatabase(candidateDb);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && candidateDb.settings) {
+        window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: candidateDb.settings }));
+      }
     }
     return saveResult;
   }
@@ -543,7 +549,11 @@ export class StorageRepository {
     return this.withWriteLock(async () => {
       const db = this.cloneDatabase(this.getDatabase());
       db.settings = settings;
-      return this.saveDatabase(db);
+      const res = await this.saveDatabase(db);
+      if (res.success && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: settings }));
+      }
+      return res;
     });
   }
 

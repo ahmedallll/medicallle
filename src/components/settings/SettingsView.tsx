@@ -34,6 +34,7 @@ import { MedicineCatalogueService, CatalogueStats } from '../../services/medicin
 import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { ClinicSettings, MedicalAct } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { FranceFlag, AlgeriaFlag } from '../common/FlagIcons';
 import { useTheme } from '../../context/ThemeContext';
 import { formatDZD } from '../../utils/formatters';
 import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
@@ -129,12 +130,16 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handleSaveSettings = () => {
+  const handleSaveSettings = async () => {
     try {
-      StorageRepository.saveSettings(settings);
-      setSaveSuccess(true);
-      setErrorMessage(null);
-      setTimeout(() => setSaveSuccess(false), 3000);
+      const res = await StorageRepository.saveSettings(settings);
+      if (res.success) {
+        setSaveSuccess(true);
+        setErrorMessage(null);
+        setTimeout(() => setSaveSuccess(false), 3000);
+      } else {
+        setErrorMessage(res.error || 'Erreur lors de la sauvegarde des paramètres');
+      }
     } catch (e: any) {
       setErrorMessage(e?.message || 'Erreur lors de la sauvegarde des paramètres');
     }
@@ -1106,24 +1111,26 @@ export const SettingsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setLanguage('fr')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 ${
+                  className={`px-4 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 cursor-pointer ${
                     language === 'fr'
                       ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-500 text-blue-700 dark:text-blue-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  Français (FR)
+                  <FranceFlag className="w-4 h-3" />
+                  <span>Français (FR)</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLanguage('ar')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 ${
+                  className={`px-4 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 cursor-pointer ${
                     language === 'ar'
                       ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-500 text-blue-700 dark:text-blue-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  العربية (RTL)
+                  <AlgeriaFlag className="w-4 h-3" />
+                  <span>العربية (RTL)</span>
                 </button>
               </div>
             </div>

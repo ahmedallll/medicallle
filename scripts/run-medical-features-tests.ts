@@ -28,7 +28,7 @@ async function runTests() {
   console.log('--- RUNNING ADVANCED MEDICAL FEATURES UNIT TESTS ---');
 
   // Initialize database
-  StorageRepository.getDatabase();
+  await StorageRepository.init();
 
   // 1. Structured Patient History Tests
   console.log('\n--- Test 1: Structured Patient Medical History ---');

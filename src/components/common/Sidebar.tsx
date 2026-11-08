@@ -42,6 +42,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { t, dir } = useTranslation();
 
   // Read live counters for waiting room and today's appointments
+  const [clinicSettings, setClinicSettings] = React.useState(() => StorageRepository.getSettings());
+  const [currentLogo, setCurrentLogo] = React.useState<string | undefined>(() => CabinetLogoService.getCurrentLogo());
+
+  React.useEffect(() => {
+    const handleSettingsChange = () => {
+      setClinicSettings(StorageRepository.getSettings());
+      setCurrentLogo(CabinetLogoService.getCurrentLogo());
+    };
+    window.addEventListener('mediflow_settings_changed', handleSettingsChange);
+    window.addEventListener('mediflow_data_imported', handleSettingsChange);
+    window.addEventListener('mediflow_cabinet_logo_changed', handleSettingsChange);
+    return () => {
+      window.removeEventListener('mediflow_settings_changed', handleSettingsChange);
+      window.removeEventListener('mediflow_data_imported', handleSettingsChange);
+      window.removeEventListener('mediflow_cabinet_logo_changed', handleSettingsChange);
+    };
+  }, []);
+
   const db = StorageRepository.getDatabase();
   const todayStr = new Date().toISOString().slice(0, 10);
   const waitingCount = db.waitingQueue.filter((q) => q.status === 'WAITING' || q.status === 'CALLED').length;
@@ -114,18 +132,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  const [currentLogo, setCurrentLogo] = React.useState<string | undefined>(() =>
-    CabinetLogoService.getCurrentLogo()
-  );
-
-  React.useEffect(() => {
-    const handleLogoChange = (e: any) => {
-      setCurrentLogo(e.detail?.logoUrl || CabinetLogoService.getCurrentLogo());
-    };
-    window.addEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
-    return () => window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
-  }, []);
-
   return (
     <aside
       dir={dir}
@@ -163,10 +169,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate leading-tight">
-                {db.settings.clinicName || 'Cabinet Médical'}
+                {clinicSettings.clinicName || 'Cabinet Médical'}
               </p>
               <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-                {db.settings.doctorName ? `Dr. ${db.settings.doctorName.replace(/^Dr\.?\s*/i, '')}` : 'Médecin'}
+                {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : 'Médecin'}
               </p>
             </div>
           </div>

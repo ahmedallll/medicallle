@@ -6,10 +6,10 @@ import {
   KeyRound,
   Loader2,
   AlertCircle,
-  Globe,
   Check,
 } from 'lucide-react';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { LanguageFlag } from './FlagIcons';
 import { MediFlowLogo } from './MediFlowLogo';
 
 export interface StartupSplashScreenProps {
@@ -135,11 +135,11 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
         <button
           type="button"
           onClick={() => setLanguage(language === 'fr' ? 'ar' : 'fr')}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer text-xs font-semibold shadow-sm"
-          title={language === 'fr' ? 'Passer en Arabe' : 'Changer en Français'}
+          className="p-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer shadow-sm flex items-center justify-center"
+          title={language === 'fr' ? 'Passer en Arabe (العربية)' : 'Passer en Français (FR)'}
+          aria-label={language === 'fr' ? 'Passer en Arabe' : 'Passer en Français'}
         >
-          <Globe className="w-4 h-4 text-blue-600" />
-          <span>{language === 'fr' ? 'العربية' : 'Français'}</span>
+          <LanguageFlag lang={language === 'fr' ? 'ar' : 'fr'} className="w-5 h-3.5" />
         </button>
       </div>
 
