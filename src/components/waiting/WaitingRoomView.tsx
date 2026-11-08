@@ -216,7 +216,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
           <div className="flex items-center justify-between mb-2">
             <span className="text-2xs font-bold uppercase tracking-wider text-blue-600 flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
-              En Consultation Actuelle
+              {t('wait.inConsultationNow', 'En Consultation Actuelle')}
             </span>
             {inConsultEntry && (
               <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300">
@@ -244,14 +244,14 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                     className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Terminer
+                    {t('wait.finishBtn', 'Terminer')}
                   </button>
                 </div>
               );
             })()
           ) : (
             <div className="text-xs text-slate-400 py-3 italic">
-              Cabinet libre pour le moment.
+              {t('wait.roomFreeNow', 'Cabinet libre pour le moment.')}
             </div>
           )}
         </div>
@@ -261,7 +261,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
           <div className="flex items-center justify-between mb-2">
             <span className="text-2xs font-bold uppercase tracking-wider text-amber-600 flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
-              Dernier Ticket Appelé au Micro
+              {t('wait.lastCalledTicket', 'Dernier Ticket Appelé au Micro')}
             </span>
             {calledEntry && (
               <span className="font-mono font-black text-sm px-2.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200">
@@ -288,7 +288,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCallEntry(calledEntry.id)}
-                      title="Rappeler"
+                      title={t('wait.recallBtn', 'Rappeler')}
                       className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"
                     >
                       <Volume2 className="w-4 h-4" />
@@ -299,7 +299,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                       className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors"
                     >
                       <Stethoscope className="w-3.5 h-3.5" />
-                      Faire entrer
+                      {t('dash.callIn', 'Faire entrer')}
                     </button>
                   </div>
                 </div>
@@ -307,7 +307,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
             })()
           ) : (
             <div className="text-xs text-slate-400 py-3 italic">
-              Aucun patient actuellement en cours d'appel.
+              {t('wait.noCalledPatientNow', "Aucun patient actuellement en cours d'appel.")}
             </div>
           )}
         </div>
@@ -317,29 +317,29 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            Patients dans la salle d'attente ({activeQueue.length})
+            {t('wait.ticketQueueTitle', "Patients dans la salle d'attente")} ({activeQueue.length})
           </h2>
           <span className="text-2xs text-slate-500">
-            Ordre chronologique avec priorité clinique
+            {t('wait.chronologicalOrder', 'Ordre chronologique avec priorité clinique')}
           </span>
         </div>
 
         {activeQueue.length === 0 ? (
           <div className="p-12 text-center text-slate-400 text-xs">
-            La salle d'attente est actuellement vide.
+            {t('wait.emptyQueue', "La salle d'attente est actuellement vide.")}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">Ticket</th>
-                  <th className="py-3 px-4">Patient</th>
-                  <th className="py-3 px-4">Heure d'arrivée</th>
-                  <th className="py-3 px-4">Temps d'attente</th>
-                  <th className="py-3 px-4">Priorité</th>
-                  <th className="py-3 px-4">Statut</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">{t('wait.ticket', 'Ticket')}</th>
+                  <th className="py-3 px-4">{t('patients.colPatient', 'Patient')}</th>
+                  <th className="py-3 px-4">{t('wait.arrivalTime', "Heure d'arrivée")}</th>
+                  <th className="py-3 px-4">{t('wait.waitingDuration', "Temps d'attente")}</th>
+                  <th className="py-3 px-4">{t('wait.priority', 'Priorité')}</th>
+                  <th className="py-3 px-4">{t('common.status', 'Statut')}</th>
+                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -371,7 +371,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                               {patient.lastName.toUpperCase()} {patient.firstName}
                             </span>
                             <span className="text-2xs text-slate-500 ml-2">
-                              ({calculateAge(patient.birthDate)} ans)
+                              ({calculateAge(patient.birthDate)} {t('common.yearsOld', 'ans')})
                             </span>
                             {entry.notes && (
                               <p className="text-2xs text-slate-500 italic mt-0.5">
@@ -380,7 +380,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-400 italic">Patient inconnu</span>
+                          <span className="text-slate-400 italic">{t('common.unknown', 'Patient inconnu')}</span>
                         )}
                       </td>
 
@@ -395,18 +395,18 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                       <td className="py-3 px-4">
                         {entry.priority === 'URGENT' ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-bold text-2xs">
-                            <Flame className="w-3 h-3" /> Urgence
+                            <Flame className="w-3 h-3" /> {t('wait.priorityUrgent', 'Urgence')}
                           </span>
                         ) : entry.priority === 'CHILD' ? (
                           <span className="px-2 py-0.5 rounded bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-semibold text-2xs">
-                            Enfant
+                            {t('wait.priorityChild', 'Enfant')}
                           </span>
                         ) : entry.priority === 'ELDERLY' ? (
                           <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 font-semibold text-2xs">
-                            Personne âgée
+                            {t('wait.priorityElderly', 'Personne âgée')}
                           </span>
                         ) : (
-                          <span className="text-2xs text-slate-500">Normal</span>
+                          <span className="text-2xs text-slate-500">{t('wait.priorityNormal', 'Normal')}</span>
                         )}
                       </td>
 
@@ -422,11 +422,11 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleCallEntry(entry.id)}
-                              title="Appeler au micro"
+                              title={t('wait.callBtn', 'Appeler au micro')}
                               className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-2xs font-semibold flex items-center gap-1 transition-colors"
                             >
                               <Volume2 className="w-3 h-3" />
-                              Appeler
+                              {t('wait.callBtnShort', 'Appeler')}
                             </button>
                           )}
 
@@ -434,11 +434,11 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleStartConsultation(entry)}
-                              title="Faire entrer en consultation"
+                              title={t('dash.callIn', 'Faire entrer')}
                               className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-2xs font-semibold flex items-center gap-1 transition-colors"
                             >
                               <Stethoscope className="w-3 h-3" />
-                              Consulter
+                              {t('dash.consult', 'Consulter')}
                             </button>
                           )}
 
@@ -446,18 +446,18 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleComplete(entry.id)}
-                              title="Terminer la consultation"
+                              title={t('wait.finishBtn', 'Terminer')}
                               className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-2xs font-semibold flex items-center gap-1 transition-colors"
                             >
                               <CheckCircle2 className="w-3 h-3" />
-                              Terminer
+                              {t('wait.finishBtn', 'Terminer')}
                             </button>
                           )}
 
                           <button
                             type="button"
                             onClick={() => setEntryToArchive(entry)}
-                            title="Archiver ce ticket"
+                            title={t('wait.archiveTicket', 'Archiver ce ticket')}
                             className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors ml-1"
                           >
                             <Archive className="w-3.5 h-3.5" />
@@ -466,7 +466,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRemove(entry.id)}
-                            title="Retirer"
+                            title={t('common.delete', 'Retirer')}
                             className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors ml-1"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -489,7 +489,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
                 <Plus className="w-4 h-4 text-blue-600" />
-                Arrivée spontanée / Walk-In
+                {t('wait.walkInTitle', 'Arrivée spontanée / Walk-In')}
               </h3>
               <button
                 type="button"
@@ -502,17 +502,17 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Sélectionner le patient *
+                {t('wait.selectPatientLabel', 'Sélectionner le patient *')}
               </label>
               <select
                 value={selectedWalkInPatient}
                 onChange={(e) => setSelectedWalkInPatient(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               >
-                <option value="">-- Choisir un dossier existant --</option>
+                <option value="">{t('wait.selectPatientPlaceholder', '-- Choisir un dossier existant --')}</option>
                 {patients.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} ans) - {p.phone}
+                    {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} {t('common.yearsOld', 'ans')}) - {p.phone}
                   </option>
                 ))}
               </select>
@@ -520,27 +520,27 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Degré de priorité
+                {t('wait.priorityDegree', 'Degré de priorité')}
               </label>
               <select
                 value={walkInPriority}
                 onChange={(e) => setWalkInPriority(e.target.value as any)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               >
-                <option value="NORMAL">Normal (Ticket standard)</option>
-                <option value="URGENT">Urgence médicale (Prioritaire)</option>
-                <option value="CHILD">Nourrisson / Enfant en bas âge</option>
-                <option value="ELDERLY">Personne âgée / À mobilité réduite</option>
+                <option value="NORMAL">{t('wait.priorityNormalOption', 'Normal (Ticket standard)')}</option>
+                <option value="URGENT">{t('wait.priorityUrgentOption', 'Urgence médicale (Prioritaire)')}</option>
+                <option value="CHILD">{t('wait.priorityChildOption', 'Nourrisson / Enfant en bas âge')}</option>
+                <option value="ELDERLY">{t('wait.priorityElderlyOption', 'Personne âgée / À mobilité réduite')}</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Motif rapide / Symptôme
+                {t('wait.reasonNotesLabel', 'Motif rapide / Symptôme')}
               </label>
               <input
                 type="text"
-                placeholder="ex: Forte fièvre, douleur aiguë, lecture de radio"
+                placeholder={t('wait.reasonNotesPlaceholder', 'ex: Forte fièvre, douleur aiguë, lecture de radio')}
                 value={walkInNotes}
                 onChange={(e) => setWalkInNotes(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
@@ -553,14 +553,14 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                 onClick={() => setIsWalkInOpen(false)}
                 className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold"
               >
-                Annuler
+                {t('wait.cancelBtn', 'Annuler')}
               </button>
               <button
                 type="button"
                 onClick={handleAddWalkIn}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold"
               >
-                Générer le ticket
+                {t('wait.generateTicketBtn', 'Générer le ticket')}
               </button>
             </div>
           </div>

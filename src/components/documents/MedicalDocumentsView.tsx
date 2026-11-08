@@ -96,7 +96,7 @@ export const MedicalDocumentsView: React.FC = () => {
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
           <input
             type="text"
-            placeholder="Rechercher par patient, référence DOC, titre..."
+            placeholder={t('documents.searchPlaceholder', 'Rechercher par patient, référence DOC, titre...')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
@@ -108,15 +108,15 @@ export const MedicalDocumentsView: React.FC = () => {
           onChange={(e) => setTypeFilter(e.target.value)}
           className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200"
         >
-          <option value="">Tous les types de documents</option>
-          <option value="CERTIFICATE_GOOD_HEALTH">Certificat de bonne santé</option>
-          <option value="CERTIFICATE_FITNESS">Aptitude au sport</option>
-          <option value="WORK_STOPPAGE">Arrêt de travail</option>
-          <option value="PRESENCE_CERTIFICATE">Certificat de présence</option>
-          <option value="REFERRAL_LETTER">Lettre d'orientation</option>
-          <option value="LAB_REQUEST">Demande de bilan biologique</option>
-          <option value="IMAGING_REQUEST">Demande d'imagerie</option>
-          <option value="CUSTOM">Texte libre</option>
+          <option value="">{t('documents.filterAllTypes', 'Tous les types de documents')}</option>
+          <option value="CERTIFICATE_GOOD_HEALTH">{t('documents.typeGoodHealth', 'Certificat de bonne santé')}</option>
+          <option value="CERTIFICATE_FITNESS">{t('documents.typeFitness', 'Aptitude au sport')}</option>
+          <option value="WORK_STOPPAGE">{t('documents.typeWorkStoppage', 'Arrêt de travail')}</option>
+          <option value="PRESENCE_CERTIFICATE">{t('documents.typePresence', 'Certificat de présence')}</option>
+          <option value="REFERRAL_LETTER">{t('documents.typeReferral', 'Lettre d\'orientation')}</option>
+          <option value="LAB_REQUEST">{t('documents.typeLab', 'Demande de bilan biologique')}</option>
+          <option value="IMAGING_REQUEST">{t('documents.typeImaging', 'Demande d\'imagerie')}</option>
+          <option value="CUSTOM">{t('documents.typeCustom', 'Texte libre')}</option>
         </select>
       </div>
 
@@ -124,19 +124,19 @@ export const MedicalDocumentsView: React.FC = () => {
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         {filteredDocs.length === 0 ? (
           <div className="p-12 text-center text-slate-400 text-xs">
-            Aucun document médical trouvé.
+            {t('documents.emptyList', 'Aucun document médical trouvé.')}
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">Réf.</th>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Patient</th>
-                  <th className="py-3 px-4">Type de document</th>
-                  <th className="py-3 px-4">Intitulé</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4 text-start">{t('documents.colRef', 'Réf.')}</th>
+                  <th className="py-3 px-4 text-start">{t('common.date', 'Date')}</th>
+                  <th className="py-3 px-4 text-start">{t('documents.colPatient', 'Patient')}</th>
+                  <th className="py-3 px-4 text-start">{t('documents.colType', 'Type de document')}</th>
+                  <th className="py-3 px-4 text-start">{t('documents.colTitle', 'Intitulé')}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -160,7 +160,7 @@ export const MedicalDocumentsView: React.FC = () => {
                             {patient.lastName.toUpperCase()} {patient.firstName}
                           </span>
                         ) : (
-                          <span className="text-slate-400 italic">Inconnu</span>
+                          <span className="text-slate-400 italic">{t('common.unknown', 'Inconnu')}</span>
                         )}
                       </td>
                       <td className="py-3 px-4">
@@ -171,37 +171,37 @@ export const MedicalDocumentsView: React.FC = () => {
                       <td className="py-3 px-4 text-slate-800 dark:text-slate-200 font-medium">
                         {doc.title}
                         {doc.daysOfRest && (
-                          <span className="ml-2 text-2xs font-bold text-amber-600">
-                            ({doc.daysOfRest} jours)
+                          <span className="ms-2 text-2xs font-bold text-amber-600">
+                            ({doc.daysOfRest} {t('license.daysUnit', 'j')})
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            title="Aperçu & Impression A4"
+                            title={t('documents.printTip', 'Aperçu & Impression A4')}
                             onClick={() => {
                               setSelectedDoc(doc);
                               setIsModalOpen(true);
                             }}
-                            className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                            className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                           >
                             <Printer className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
-                            title="Archiver"
+                            title={t('common.archive', 'Archiver')}
                             onClick={() => setDocToArchive(doc)}
-                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
                           >
                             <Archive className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
-                            title="Supprimer"
+                            title={t('common.delete', 'Supprimer')}
                             onClick={() => handleDelete(doc.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

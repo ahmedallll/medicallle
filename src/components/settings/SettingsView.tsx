@@ -381,7 +381,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <Stethoscope className="w-4 h-4" />
-          Identité du Cabinet
+          {t('settings.tabClinic', 'Identité du Cabinet')}
         </button>
 
         <button
@@ -394,7 +394,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <DollarSign className="w-4 h-4" />
-          Actes Médicaux & Tarifs ({medicalActs.length})
+          {t('settings.tabActs', 'Actes Médicaux & Tarifs')} ({medicalActs.length})
         </button>
 
         <button
@@ -407,7 +407,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <Library className="w-4 h-4" />
-          Bibliothèque Médicale
+          {t('settings.tabLibrary', 'Bibliothèque Médicale')}
         </button>
 
         <button
@@ -420,7 +420,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <BookOpen className="w-4 h-4" />
-          Catalogue des Médicaments
+          {t('settings.tabCatalogue', 'Catalogue des Médicaments')}
         </button>
 
         <button
@@ -433,7 +433,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <Printer className="w-4 h-4" />
-          En-têtes & Impressions A4/A5
+          {t('settings.tabPrinting', 'En-têtes & Impressions A4/A5')}
         </button>
 
         <button
@@ -446,7 +446,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <Keyboard className="w-4 h-4" />
-          Raccourcis Clavier
+          {t('settings.tabShortcuts', 'Raccourcis Clavier')}
         </button>
 
         <button
@@ -459,7 +459,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <Database className="w-4 h-4" />
-          Sauvegarde & Données
+          {t('settings.tabBackup', 'Sauvegarde & Données')}
         </button>
 
         <button
@@ -472,7 +472,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <Globe className="w-4 h-4" />
-          Langue & Système
+          {t('settings.tabSystem', 'Langue & Système')}
         </button>
 
         <button
@@ -485,7 +485,7 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <ShieldAlert className="w-4 h-4" />
-          Sécurité & Récupération
+          {t('settings.tabSecurity', 'Sécurité & Récupération')}
         </button>
       </div>
 
@@ -493,13 +493,13 @@ export const SettingsView: React.FC = () => {
       {activeTab === 'clinic' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            Coordonnées du Médecin et du Cabinet
+            {t('settings.clinicDoctorHeader', 'COORDONNÉES DU MÉDECIN ET DU CABINET')}
           </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Nom du Cabinet Médical *
+                {t('settings.clinicNameLabel', '* Nom du Cabinet Médical')}
               </label>
               <input
                 type="text"
@@ -511,7 +511,7 @@ export const SettingsView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Nom et Prénom du Médecin *
+                {t('settings.doctorNameLabel', '* Nom et Prénom du Médecin')}
               </label>
               <input
                 type="text"
@@ -523,7 +523,7 @@ export const SettingsView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Spécialité Médicale
+                {t('settings.specialtyLabel', 'Spécialité Médicale')}
               </label>
               <input
                 type="text"
@@ -535,7 +535,7 @@ export const SettingsView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                N° d'Ordre des Médecins / Agrément
+                {t('settings.orderNumberLabel', "N° d'Ordre des Médecins / Agrément")}
               </label>
               <input
                 type="text"
@@ -547,7 +547,7 @@ export const SettingsView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Numéro de Téléphone Cabinet *
+                {t('settings.phoneLabel', '* Numéro de Téléphone Cabinet')}
               </label>
               <input
                 type="text"
@@ -559,7 +559,7 @@ export const SettingsView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Email de contact
+                {t('settings.emailLabel', 'Email de contact')}
               </label>
               <input
                 type="email"
@@ -571,7 +571,7 @@ export const SettingsView: React.FC = () => {
 
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Adresse complète du cabinet
+                {t('settings.addressLabel', 'Adresse complète du cabinet')}
               </label>
               <input
                 type="text"
@@ -627,7 +627,7 @@ export const SettingsView: React.FC = () => {
                     ) : (
                       <div className="flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
                         <Building2 className="w-8 h-8 mb-1" />
-                        <span className="text-[10px] font-medium text-center">Aucun logo</span>
+                        <span className="text-[10px] font-medium text-center">{t('settings.noLogo', 'Aucun logo')}</span>
                       </div>
                     )}
                   </div>
@@ -706,7 +706,7 @@ export const SettingsView: React.FC = () => {
                   </div>
 
                   <div className="text-center py-1 text-2xs uppercase tracking-widest font-bold text-slate-700 dark:text-slate-300 border-b border-dashed border-slate-200 dark:border-slate-800">
-                    Ordonnance Médicale
+                    {t('settings.rxHeaderTitle', 'Ordonnance Médicale')}
                   </div>
                   <div className="h-4 bg-slate-50 dark:bg-slate-800 rounded w-full opacity-60"></div>
                 </div>
@@ -721,14 +721,14 @@ export const SettingsView: React.FC = () => {
         <div className="space-y-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-3">
-              Ajouter un nouvel acte au barème
+              {t('settings.addNewActTitle', 'Ajouter un nouvel acte au barème')}
             </h2>
             <form onSubmit={handleAddAct} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div className="sm:col-span-2">
                 <input
                   type="text"
                   required
-                  placeholder="Intitulé de l'acte (ex: Électrocardiogramme ECG)"
+                  placeholder={t('settings.actNamePlaceholder', "Intitulé de l'acte (ex: Électrocardiogramme ECG)")}
                   value={newActName}
                   onChange={(e) => setNewActName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
@@ -739,7 +739,7 @@ export const SettingsView: React.FC = () => {
                 <input
                   type="number"
                   required
-                  placeholder="Tarif en DZD"
+                  placeholder={t('settings.actPricePlaceholder', 'Tarif en DZD')}
                   value={newActPrice}
                   onChange={(e) => setNewActPrice(e.target.value === '' ? '' : Number(e.target.value))}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white"
@@ -752,7 +752,7 @@ export const SettingsView: React.FC = () => {
                   className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Plus className="w-4 h-4" />
-                  Ajouter au barème
+                  {t('settings.addActBtn', 'Ajouter au barème')}
                 </button>
               </div>
             </form>
@@ -762,10 +762,10 @@ export const SettingsView: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">Code</th>
-                  <th className="py-3 px-4">Désignation de l'acte</th>
-                  <th className="py-3 px-4 text-right">Tarif conventionnel (DA)</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">{t('settings.colActCode', 'Code')}</th>
+                  <th className="py-3 px-4">{t('settings.colActName', "Désignation de l'acte")}</th>
+                  <th className="py-3 px-4 text-right">{t('settings.colActPrice', 'Tarif conventionnel (DA)')}</th>
+                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -780,7 +780,7 @@ export const SettingsView: React.FC = () => {
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          title="Archiver cet acte"
+                          title={t('settings.archiveActTip', 'Archiver cet acte')}
                           onClick={() => setActToArchive(act)}
                           className="text-slate-400 hover:text-amber-600 p-1 rounded transition-colors"
                         >
@@ -987,13 +987,13 @@ export const SettingsView: React.FC = () => {
       {activeTab === 'printing' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            Personnalisation des En-têtes d'Ordonnance et Certificats
+            {t('settings.printCustomHeaderTitle', "Personnalisation des En-têtes d'Ordonnance et Certificats")}
           </h2>
 
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Titre d'en-tête (Ligne 1)
+                {t('settings.printHeaderTitleLabel', "Titre d'en-tête (Ligne 1)")}
               </label>
               <input
                 type="text"
@@ -1005,7 +1005,7 @@ export const SettingsView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Sous-titre d'en-tête (Spécialités, diplômes, consultations sur RDV)
+                {t('settings.printHeaderSubtitleLabel', "Sous-titre d'en-tête (Spécialités, diplômes, consultations sur RDV)")}
               </label>
               <input
                 type="text"
@@ -1017,7 +1017,7 @@ export const SettingsView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Mention de pied de page (ex: Ne pas renouveler sans avis médical)
+                {t('settings.printFooterNoteLabel', 'Mention de pied de page (ex: Ne pas renouveler sans avis médical)')}
               </label>
               <input
                 type="text"
@@ -1038,10 +1038,10 @@ export const SettingsView: React.FC = () => {
         <div className="space-y-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-              Sauvegarde et Restauration Complète
+              {t('settings.backupTitle', 'Sauvegarde et Restauration Complète')}
             </h2>
             <p className="text-xs text-slate-500">
-              Exportez régulièrement la base de données médicale sur clé USB ou disque externe sécurisé.
+              {t('settings.backupDesc', 'Exportez régulièrement la base de données médicale sur clé USB ou disque externe sécurisé.')}
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -1051,7 +1051,7 @@ export const SettingsView: React.FC = () => {
                 className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20"
               >
                 <Download className="w-4 h-4" />
-                Télécharger la sauvegarde JSON
+                {t('settings.exportBackup', 'Télécharger la sauvegarde JSON')}
               </button>
 
               <button
@@ -1060,7 +1060,7 @@ export const SettingsView: React.FC = () => {
                 className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors border border-slate-200 dark:border-slate-700"
               >
                 <Upload className="w-4 h-4" />
-                Restaurer depuis un fichier JSON
+                {t('settings.restoreBackup', 'Restaurer depuis un fichier JSON')}
               </button>
               <input
                 ref={fileInputRef}
@@ -1076,17 +1076,17 @@ export const SettingsView: React.FC = () => {
             <div className="bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/60 p-6 space-y-3">
               <h2 className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4" />
-                Zone de Réinitialisation Démo
+                {t('settings.resetDemoTitle', 'Zone de Réinitialisation Démo')}
               </h2>
               <p className="text-xs text-rose-600 dark:text-rose-400">
-                Réinitialise la base de données avec le jeu d'essai médical (mode démonstration web uniquement).
+                {t('settings.resetDemoDesc', "Réinitialise la base de données avec le jeu d'essai médical (mode démonstration web uniquement).")}
               </p>
               <button
                 type="button"
                 onClick={handleResetDemoData}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition-colors"
               >
-                Recharger les données de démonstration
+                {t('settings.resetDemo', 'Recharger les données de démonstration')}
               </button>
             </div>
           )}
@@ -1097,13 +1097,13 @@ export const SettingsView: React.FC = () => {
       {activeTab === 'system' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            Préférences Régionales & Interface
+            {t('settings.regionalPreferencesTitle', 'Préférences Régionales & Interface')}
           </h2>
 
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Langue de l'application
+                {t('settings.appLanguageLabel', "Langue de l'application")}
               </label>
               <div className="flex gap-3">
                 <button
@@ -1135,14 +1135,14 @@ export const SettingsView: React.FC = () => {
 
             <div className="pt-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Thème Visuel
+                {t('settings.themeLabel', 'Thème Visuel')}
               </label>
               <button
                 type="button"
                 onClick={toggleTheme}
                 className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
               >
-                Passer en mode {theme === 'dark' ? 'Clair' : 'Sombre'}
+                {t('settings.switchThemeBtn', 'Passer en mode')} {theme === 'dark' ? t('settings.themeLightName', 'Clair') : t('settings.themeDarkName', 'Sombre')}
               </button>
             </div>
           </div>

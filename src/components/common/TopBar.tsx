@@ -299,7 +299,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
             <div className="text-start">
               <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight flex items-center gap-1.5">
-                <span>{clinicSettings.clinicName || clinicSettings.doctorName || 'Cabinet Médical'}</span>
+                <span>{clinicSettings.clinicName || clinicSettings.doctorName || t('app.defaultClinicName', 'Cabinet Médical')}</span>
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 capitalize">
                 {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : todayFormatted}

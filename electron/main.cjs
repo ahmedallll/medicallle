@@ -203,12 +203,26 @@ function getDatabasePath() {
   return paths.activePath;
 }
 
+function getApplicationIconPath() {
+  const candidatePaths = [
+    path.join(__dirname, '../public/logoo.ico'),
+    path.join(app.getAppPath(), 'public/logoo.ico'),
+    path.join(process.resourcesPath, 'public/logoo.ico'),
+    path.join(process.resourcesPath, 'logoo.ico'),
+    path.join(process.cwd(), 'public/logoo.ico'),
+  ];
+
+  for (const candidatePath of candidatePaths) {
+    if (fs.existsSync(candidatePath)) {
+      return candidatePath;
+    }
+  }
+
+  return path.join(__dirname, '../public/logoo.ico');
+}
+
 function createWindow() {
-  const icoPath = path.join(__dirname, '../public/icon.ico');
-  const pngPath = path.join(__dirname, '../public/icon.png');
-  const iconPath = process.platform === 'win32' && fs.existsSync(icoPath)
-    ? icoPath
-    : (fs.existsSync(pngPath) ? pngPath : (fs.existsSync(icoPath) ? icoPath : undefined));
+  const iconPath = getApplicationIconPath();
 
   mainWindow = new BrowserWindow({
     width: 1366,

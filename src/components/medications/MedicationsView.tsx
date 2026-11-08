@@ -71,10 +71,10 @@ export const MedicationsView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Pill className="w-6 h-6 text-purple-600" />
-            {t('medications.title', 'Catalogue des Médicaments')}
+            {t('medications.title', t('meds.title', 'Catalogue des Médicaments'))}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {t('medications.subtitle', 'Base de données pharmaceutique, DCI, formes et posologies usuelles')}
+            {t('medications.subtitle', t('meds.subtitle', 'Base de données pharmaceutique, DCI, formes et posologies usuelles'))}
           </p>
         </div>
 
@@ -84,10 +84,10 @@ export const MedicationsView: React.FC = () => {
             setSelectedMed(null);
             setIsModalOpen(true);
           }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold shadow-sm shadow-purple-500/20 transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold shadow-sm shadow-purple-500/20 transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          {t('medications.new', 'Nouveau médicament')}
+          {t('medications.new', t('meds.addMedication', 'Nouveau médicament'))}
         </button>
       </div>
 
@@ -97,7 +97,7 @@ export const MedicationsView: React.FC = () => {
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
           <input
             type="text"
-            placeholder={t('medications.searchPlaceholder', 'Rechercher par nom de marque, DCI, molécule...')}
+            placeholder={t('medications.searchPlaceholder', t('meds.searchPlaceholder', 'Rechercher par nom de marque, DCI, molécule...'))}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
@@ -109,7 +109,7 @@ export const MedicationsView: React.FC = () => {
           onChange={(e) => setFormFilter(e.target.value)}
           className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200"
         >
-          <option value="">Toutes les formes</option>
+          <option value="">{t('meds.filterAllForms', t('meds.allForms', 'Toutes les formes'))}</option>
           {forms.map((f) => (
             <option key={f} value={f}>
               {f}
@@ -127,7 +127,7 @@ export const MedicationsView: React.FC = () => {
           }`}
         >
           <Star className={`w-3.5 h-3.5 ${onlyFavorites ? 'fill-amber-400 text-amber-500' : 'text-slate-400'}`} />
-          Favoris ({medications.filter((m) => m.isFavorite).length})
+          {t('meds.favorites', 'Favoris')} ({medications.filter((m) => m.isFavorite).length})
         </button>
       </div>
 
@@ -135,20 +135,20 @@ export const MedicationsView: React.FC = () => {
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         {filteredMeds.length === 0 ? (
           <div className="p-12 text-center text-slate-400 text-xs">
-            Aucun médicament trouvé dans le catalogue.
+            {t('meds.emptyList', 'Aucun médicament trouvé dans le catalogue.')}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-3 text-center w-10">Fav</th>
-                  <th className="py-3 px-4">Nom Commercial</th>
-                  <th className="py-3 px-4">DCI (Molécule)</th>
-                  <th className="py-3 px-4">Forme & Dosage</th>
-                  <th className="py-3 px-4">Posologie Standard</th>
-                  <th className="py-3 px-4">Indications</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-3 text-center w-10">{t('meds.colFav', 'Fav')}</th>
+                  <th className="py-3 px-4">{t('meds.brandName', 'Nom Commercial')}</th>
+                  <th className="py-3 px-4">{t('meds.genericName', 'DCI (Molécule)')}</th>
+                  <th className="py-3 px-4">{t('meds.colFormDosage', 'Forme & Dosage')}</th>
+                  <th className="py-3 px-4">{t('meds.colPosology', 'Posologie Standard')}</th>
+                  <th className="py-3 px-4">{t('meds.colIndications', 'Indications')}</th>
+                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">

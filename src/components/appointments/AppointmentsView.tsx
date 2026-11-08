@@ -150,10 +150,10 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <CalendarDays className="w-6 h-6 text-blue-600" />
-            {t('appointments.title', 'Planning & Rendez-vous')}
+            {t('appointments.title', t('appt.title', 'Planning & Rendez-vous'))}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {t('appointments.subtitle', 'Gestion des créneaux, prise de rendez-vous et flux d\'arrivée')}
+            {t('appointments.subtitle', t('appt.subtitle', 'Gestion des créneaux, prise de rendez-vous et flux d\'arrivée'))}
           </p>
         </div>
 
@@ -163,7 +163,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
             setSelectedAppt(null);
             setIsModalOpen(true);
           }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           {t('topbar.newAppointment', 'Nouveau RDV')}
@@ -176,7 +176,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
           <button
             type="button"
             onClick={handlePrevDay}
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -189,7 +189,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
           <button
             type="button"
             onClick={handleNextDay}
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -197,12 +197,12 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
           <button
             type="button"
             onClick={handleToday}
-            className="px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors"
+            className="px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors cursor-pointer"
           >
-            Aujourd'hui
+            {t('appt.today', "Aujourd'hui")}
           </button>
 
-          <span className="text-xs text-slate-500 font-medium ml-2">
+          <span className="text-xs text-slate-500 font-medium ms-2">
             ({formatDate(currentDate, language)})
           </span>
         </div>
@@ -212,24 +212,24 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('day')}
-              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+              className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                 viewMode === 'day'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              Jour ({todayCount})
+              {t('appt.viewDay', 'Jour')} ({todayCount})
             </button>
             <button
               type="button"
               onClick={() => setViewMode('all')}
-              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+              className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                 viewMode === 'all'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              Tous ({appointments.length})
+              {t('common.all', 'Tous')} ({appointments.length})
             </button>
           </div>
 
@@ -238,12 +238,12 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
             onChange={(e) => setStatusFilter(e.target.value)}
             className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200"
           >
-            <option value="ALL">Tous les statuts</option>
-            <option value="SCHEDULED">Planifiés</option>
-            <option value="CONFIRMED">Confirmés</option>
-            <option value="WAITING">En attente</option>
-            <option value="COMPLETED">Terminés</option>
-            <option value="CANCELLED">Annulés</option>
+            <option value="ALL">{t('common.all', 'Tous')} {t('common.status', 'les statuts')}</option>
+            <option value="SCHEDULED">{t('appt.statusScheduled', 'Planifiés')}</option>
+            <option value="CONFIRMED">{t('appt.statusConfirmed', 'Confirmés')}</option>
+            <option value="WAITING">{t('wait.statusWaiting', 'En attente')}</option>
+            <option value="COMPLETED">{t('appt.statusCompleted', 'Terminés')}</option>
+            <option value="CANCELLED">{t('appt.statusCancelled', 'Annulés')}</option>
           </select>
         </div>
       </div>
@@ -252,19 +252,19 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
       {viewMode === 'day' && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-            <span className="text-2xs text-slate-500 uppercase font-semibold">Total RDV ce jour</span>
+            <span className="text-2xs text-slate-500 uppercase font-semibold">{t('appointments.totalToday', t('appt.totalToday', 'Total RDV ce jour'))}</span>
             <p className="text-lg font-bold text-slate-900 dark:text-white">{todayCount}</p>
           </div>
           <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-            <span className="text-2xs text-amber-600 uppercase font-semibold">En attente au cabinet</span>
+            <span className="text-2xs text-amber-600 uppercase font-semibold">{t('appointments.inWaiting', t('appt.waitingInClinic', 'En attente au cabinet'))}</span>
             <p className="text-lg font-bold text-amber-600">{waitingCount}</p>
           </div>
           <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-            <span className="text-2xs text-emerald-600 uppercase font-semibold">Consultations achevées</span>
+            <span className="text-2xs text-emerald-600 uppercase font-semibold">{t('appointments.completed', t('appt.completedConsultations', 'Consultations achevées'))}</span>
             <p className="text-lg font-bold text-emerald-600">{completedCount}</p>
           </div>
           <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-            <span className="text-2xs text-blue-600 uppercase font-semibold">Restants à recevoir</span>
+            <span className="text-2xs text-blue-600 uppercase font-semibold">{t('appointments.remainingToReceive', t('appt.remainingToReceive', 'Restants à recevoir'))}</span>
             <p className="text-lg font-bold text-blue-600">
               {Math.max(0, todayCount - completedCount)}
             </p>
@@ -276,7 +276,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
       <div className="space-y-3">
         {filteredAppointments.length === 0 ? (
           <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-400 text-xs">
-            Aucun rendez-vous trouvé pour cette sélection.
+            {t('appt.noAppointmentsForDate', 'Aucun rendez-vous trouvé pour cette sélection.')}
           </div>
         ) : (
           filteredAppointments.map((appt) => {
@@ -305,11 +305,11 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-sm text-slate-900 dark:text-white">
-                        {patient ? `${patient.lastName.toUpperCase()} ${patient.firstName}` : 'Patient non trouvé'}
+                        {patient ? `${patient.lastName.toUpperCase()} ${patient.firstName}` : t('common.unknown', 'Patient non trouvé')}
                       </span>
                       {patient && (
                         <span className="text-xs text-slate-500">
-                          ({calculateAge(patient.birthDate)} ans) • {patient.phone}
+                          ({calculateAge(patient.birthDate)} {t('common.yearsOld', 'ans')}) • {patient.phone}
                         </span>
                       )}
                       <span
@@ -320,13 +320,13 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                     </div>
 
                     <p className="text-xs text-slate-700 dark:text-slate-300 mt-1">
-                      <span className="font-semibold text-slate-500">Motif: </span>
+                      <span className="font-semibold text-slate-500">{t('appt.reason', 'Motif')}: </span>
                       {appt.reason || 'Consultation de routine'}
                     </p>
 
                     {appt.notes && (
                       <p className="text-2xs text-slate-500 dark:text-slate-400 italic mt-0.5">
-                        Consigne: {appt.notes}
+                        {t('common.notes', 'Remarques')}: {appt.notes}
                       </p>
                     )}
 
@@ -346,7 +346,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                       className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
-                      Arrivé au cabinet
+                      {t('appt.markArrived', 'Arrivé au cabinet')}
                     </button>
                   )}
 
@@ -357,7 +357,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                       className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
                     >
                       <Stethoscope className="w-3.5 h-3.5" />
-                      Consulter
+                      {t('dash.consult', 'Consulter')}
                     </button>
                   )}
 

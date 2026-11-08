@@ -85,6 +85,16 @@ export const BillingView: React.FC = () => {
     return matchesSearch && matchesStatus;
   });
 
+  const getPaymentMethodDisplay = (method: string) => {
+    const norm = (method || '').toUpperCase();
+    if (norm.includes('ESP') || norm.includes('CASH')) return t('bill.methodCash', 'Espèces');
+    if (norm.includes('CIB')) return t('bill.methodCIB', 'Carte CIB');
+    if (norm.includes('EDAHABIA') || norm.includes('DAHABIA')) return t('bill.methodEdahabia', 'Carte EDAHABIA');
+    if (norm.includes('BARIDIMOB')) return t('bill.methodBaridiMob', 'BaridiMob');
+    if (norm.includes('VIREMENT') || norm.includes('TRANSFER')) return t('bill.methodTransfer', 'Virement bancaire');
+    return method || t('bill.methodOther', 'Autre');
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header */}
@@ -116,37 +126,37 @@ export const BillingView: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <span className="text-2xs font-bold uppercase tracking-wider text-slate-500">
-            Recettes encaissées aujourd'hui
+            {t('bill.todayTotal', "Recettes encaissées aujourd'hui")}
           </span>
           <div className="text-2xl font-black font-mono text-emerald-600 mt-1">
             {formatDZD(todayRevenue)}
           </div>
           <p className="text-2xs text-slate-400 mt-1">
-            Date du jour : {formatDate(todayStr, language)}
+            {t('common.date', 'Date')} : {formatDate(todayStr, language)}
           </p>
         </div>
 
         <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <span className="text-2xs font-bold uppercase tracking-wider text-slate-500">
-            Total du mois en cours
+            {t('bill.monthTotal', 'Total du mois en cours')}
           </span>
           <div className="text-2xl font-black font-mono text-blue-600 mt-1">
             {formatDZD(monthRevenue)}
           </div>
           <p className="text-2xs text-slate-400 mt-1">
-            Cumul des actes facturés ce mois-ci
+            {t('bill.monthTotalSub', 'Cumul des actes facturés ce mois-ci')}
           </p>
         </div>
 
         <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <span className="text-2xs font-bold uppercase tracking-wider text-rose-500">
-            Créances & Reste dû patients
+            {t('bill.unpaidTotal', 'Créances & Reste dû patients')}
           </span>
           <div className="text-2xl font-black font-mono text-rose-600 mt-1">
             {formatDZD(totalOutstandingDebt)}
           </div>
           <p className="text-2xs text-slate-400 mt-1">
-            Montants restants à recouvrer
+            {t('bill.unpaidSub', 'Montants restants à recouvrer')}
           </p>
         </div>
       </div>
@@ -157,7 +167,7 @@ export const BillingView: React.FC = () => {
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
           <input
             type="text"
-            placeholder="Rechercher par patient, référence FAC, mode de paiement..."
+            placeholder={t('bill.searchPlaceholder', 'Rechercher par patient, référence FAC, mode de paiement...')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
@@ -169,10 +179,10 @@ export const BillingView: React.FC = () => {
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200"
         >
-          <option value="ALL">Tous les règlements</option>
-          <option value="PAID">Réglés intégralement</option>
-          <option value="PARTIAL">Partiellement réglés</option>
-          <option value="PENDING">En attente / Impayés</option>
+          <option value="ALL">{t('common.all', 'Tous')} {t('bill.payments', 'les règlements')}</option>
+          <option value="PAID">{t('bill.statusPaid', 'Réglés intégralement')}</option>
+          <option value="PARTIAL">{t('bill.statusPartial', 'Partiellement réglés')}</option>
+          <option value="PENDING">{t('bill.statusUnpaid', 'En attente / Impayés')}</option>
         </select>
       </div>
 
@@ -180,23 +190,23 @@ export const BillingView: React.FC = () => {
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         {filteredRecords.length === 0 ? (
           <div className="p-12 text-center text-slate-400 text-xs">
-            Aucun enregistrement de caisse trouvé.
+            {t('bill.emptyList', 'Aucune opération de caisse enregistrée.')}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">Réf.</th>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Patient</th>
-                  <th className="py-3 px-4">Actes réalisés</th>
-                  <th className="py-3 px-4">Mode</th>
-                  <th className="py-3 px-4 text-right">Net à Payer</th>
-                  <th className="py-3 px-4 text-right">Encaissé</th>
-                  <th className="py-3 px-4 text-right">Reste dû</th>
-                  <th className="py-3 px-4 text-center">Statut</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">{t('patients.colRef', 'Réf.')}</th>
+                  <th className="py-3 px-4">{t('common.date', 'Date')}</th>
+                  <th className="py-3 px-4">{t('patients.colPatient', 'Patient')}</th>
+                  <th className="py-3 px-4">{t('bill.colActs', 'Actes réalisés')}</th>
+                  <th className="py-3 px-4">{t('bill.colMethod', 'Mode')}</th>
+                  <th className="py-3 px-4 text-right">{t('bill.colTotal', 'Net à Payer')}</th>
+                  <th className="py-3 px-4 text-right">{t('bill.colPaid', 'Encaissé')}</th>
+                  <th className="py-3 px-4 text-right">{t('bill.colBalance', 'Reste dû')}</th>
+                  <th className="py-3 px-4 text-center">{t('common.status', 'Statut')}</th>
+                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -223,7 +233,7 @@ export const BillingView: React.FC = () => {
                             {patient.lastName.toUpperCase()} {patient.firstName}
                           </span>
                         ) : (
-                          <span className="text-slate-400 italic">Inconnu</span>
+                          <span className="text-slate-400 italic">{t('common.unknown', 'Inconnu')}</span>
                         )}
                       </td>
 
@@ -233,7 +243,7 @@ export const BillingView: React.FC = () => {
 
                       <td className="py-3 px-4">
                         <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-2xs font-semibold text-slate-700 dark:text-slate-300">
-                          {record.paymentMethod}
+                          {getPaymentMethodDisplay(record.paymentMethod)}
                         </span>
                       </td>
 
@@ -251,7 +261,7 @@ export const BillingView: React.FC = () => {
                         </div>
                         {record.paymentTransactions && record.paymentTransactions.length > 0 && (
                           <div className="text-[10px] text-emerald-600 font-medium">
-                            {record.paymentTransactions.length} versement(s)
+                            {record.paymentTransactions.length} {t('bill.installments', 'versement(s)')}
                           </div>
                         )}
                       </td>
@@ -259,15 +269,15 @@ export const BillingView: React.FC = () => {
                       <td className="py-3 px-4 text-center">
                         {record.status === 'PAID' ? (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-2xs">
-                            Réglé
+                            {t('bill.badgePaid', 'Réglé')}
                           </span>
                         ) : record.status === 'PARTIAL' ? (
                           <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 font-bold text-2xs">
-                            Partiel
+                            {t('bill.badgePartial', 'Partiel')}
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-bold text-2xs">
-                            Impayé
+                            {t('bill.badgeUnpaid', 'Impayé')}
                           </span>
                         )}
                       </td>
@@ -277,7 +287,7 @@ export const BillingView: React.FC = () => {
                           {balanceDue > 0 && (
                             <button
                               type="button"
-                              title="Payer créance / Enregistrer un versement"
+                              title={t('bill.payDebtTip', 'Payer créance / Enregistrer un versement')}
                               onClick={() => setDebtPaymentRecord(record)}
                               className="p-1.5 text-rose-600 hover:text-white hover:bg-rose-600 rounded-lg transition-colors border border-rose-200 dark:border-rose-800"
                             >
@@ -286,7 +296,7 @@ export const BillingView: React.FC = () => {
                           )}
                           <button
                             type="button"
-                            title="Reçu de caisse"
+                            title={t('bill.receiptTip', 'Reçu de caisse')}
                             onClick={() => {
                               setSelectedRecord(record);
                               setIsModalOpen(true);
@@ -297,7 +307,7 @@ export const BillingView: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            title="Archiver"
+                            title={t('common.archive', 'Archiver')}
                             onClick={() => setRecordToArchive(record)}
                             className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
                           >
@@ -305,7 +315,7 @@ export const BillingView: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            title="Supprimer"
+                            title={t('common.delete', 'Supprimer')}
                             onClick={() => handleDelete(record.id)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                           >

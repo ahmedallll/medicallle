@@ -169,10 +169,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate leading-tight">
-                {clinicSettings.clinicName || 'Cabinet Médical'}
+                {clinicSettings.clinicName || t('app.defaultClinicName', 'Cabinet Médical')}
               </p>
               <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-                {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : 'Médecin'}
+                {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : t('users.roleDoctor', 'Médecin')}
               </p>
             </div>
           </div>

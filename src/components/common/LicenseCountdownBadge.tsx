@@ -126,10 +126,10 @@ export const LicenseCountdownBadge: React.FC<LicenseCountdownBadgeProps> = ({ li
   return (
     <div
       className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-900 cursor-pointer shadow-2xs"
-      title={`Essai TechDesk DZ — Reste ${formattedTime}`}
+      title={`${t('license.statusTrialShort', 'Essai')} MediFlow DZ — ${formattedTime}`}
     >
       <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0 animate-spin-slow" />
-      <span>Essai · {formattedTime}</span>
+      <span>{t('license.statusTrialShort', 'Essai')} · {formattedTime}</span>
     </div>
   );
 };

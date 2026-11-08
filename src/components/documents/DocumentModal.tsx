@@ -210,10 +210,10 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                {documentToEdit ? 'Modifier le document' : 'Rédiger un Document Médical'}
+                {documentToEdit ? t('documents.editTitle', 'Modifier le document') : t('documents.createTitle', 'Rédiger un Document Médical')}
               </h2>
               <p className="text-xs text-slate-500">
-                Certificats, arrêts de travail, courriers confrères & bilans
+                {t('documents.modalSubtitle', 'Certificats, arrêts de travail, courriers confrères & bilans')}
               </p>
             </div>
           </div>
@@ -225,7 +225,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <Eye className="w-4 h-4 text-slate-500" />
-              {showPreview ? 'Édition' : 'Aperçu A4'}
+              {showPreview ? t('documents.modeEdit', 'Édition') : t('documents.modePreview', 'Aperçu A4')}
             </button>
             <button
               type="button"
@@ -252,38 +252,38 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Modèle de document *
+                    {t('documents.docModelLabel', 'Modèle de document *')}
                   </label>
                   <select
                     value={type}
                     onChange={(e) => handleTypeChange(e.target.value as MedicalDocumentType)}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
                   >
-                    <option value="CERTIFICATE_GOOD_HEALTH">Certificat de bonne santé</option>
-                    <option value="CERTIFICATE_FITNESS">Aptitude physique / Sport</option>
-                    <option value="WORK_STOPPAGE">Arrêt de travail / Repos</option>
-                    <option value="PRESENCE_CERTIFICATE">Certificat de présence</option>
-                    <option value="REFERRAL_LETTER">Lettre d'orientation confrère</option>
-                    <option value="LAB_REQUEST">Demande de bilan biologique</option>
-                    <option value="IMAGING_REQUEST">Demande d'imagerie / Écho</option>
-                    <option value="COMPTE_RENDU">Compte-rendu médical</option>
-                    <option value="CUSTOM">Texte libre / Personnalisé</option>
+                    <option value="CERTIFICATE_GOOD_HEALTH">{t('documents.typeGoodHealth', 'Certificat de bonne santé')}</option>
+                    <option value="CERTIFICATE_FITNESS">{t('documents.typeFitness', 'Aptitude physique / Sport')}</option>
+                    <option value="WORK_STOPPAGE">{t('documents.typeWorkStoppage', 'Arrêt de travail / Repos')}</option>
+                    <option value="PRESENCE_CERTIFICATE">{t('documents.typePresence', 'Certificat de présence')}</option>
+                    <option value="REFERRAL_LETTER">{t('documents.typeReferral', 'Lettre d\'orientation confrère')}</option>
+                    <option value="LAB_REQUEST">{t('documents.typeLab', 'Demande de bilan biologique')}</option>
+                    <option value="IMAGING_REQUEST">{t('documents.typeImaging', 'Demande d\'imagerie / Écho')}</option>
+                    <option value="COMPTE_RENDU">{t('docs.typeCompteRendu', 'Compte-rendu médical')}</option>
+                    <option value="CUSTOM">{t('documents.typeCustom', 'Texte libre / Personnalisé')}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Patient concerné *
+                    {t('documents.concernedPatientLabel', 'Patient concerné *')}
                   </label>
                   <select
                     value={patientId}
                     onChange={(e) => handlePatientChange(e.target.value)}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
                   >
-                    <option value="">-- Sélectionner un patient --</option>
+                    <option value="">{t('documents.selectPatientOption', '-- Sélectionner un patient --')}</option>
                     {patients.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} ans)
+                        {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} {t('common.yearsOld', 'ans')})
                       </option>
                     ))}
                   </select>
@@ -291,7 +291,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Date du document
+                    {t('documents.docDateLabel', 'Date du document')}
                   </label>
                   <input
                     type="date"
@@ -305,7 +305,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               {type === 'WORK_STOPPAGE' && (
                 <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl flex items-center gap-4">
                   <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                    Durée de l'arrêt de travail :
+                    {t('documents.workStoppageDurationLabel', 'Durée de l\'arrêt de travail :')}
                   </span>
                   <div className="flex items-center gap-2">
                     {[1, 2, 3, 5, 7, 10, 15].map((d) => (
@@ -319,7 +319,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                             : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
                         }`}
                       >
-                        {d} j
+                        {d} {t('license.daysUnit', 'j')}
                       </button>
                     ))}
                   </div>
@@ -358,7 +358,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               <div className="flex items-center justify-between">
                 <div className="flex-1 mr-4">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Titre du document (imprimé en en-tête)
+                    {t('documents.docTitleLabel', 'Titre du document (imprimé en en-tête)')}
                   </label>
                   <input
                     type="text"
@@ -375,14 +375,14 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                     className="mt-4 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
-                    <span>Choisir un modèle de compte rendu</span>
+                    <span>{t('documents.chooseReportTemplateBtn', 'Choisir un modèle de compte rendu')}</span>
                   </button>
                 )}
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Corps du texte médical *
+                  {t('documents.bodyTextLabel', 'Corps du texte médical *')}
                 </label>
                 <textarea
                   rows={10}
@@ -401,7 +401,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 
                 {/* City and Date */}
                 <div className="text-right my-6 text-xs font-sans text-slate-700">
-                  Fait à Alger, le <span className="font-bold">{formatDate(date, language)}</span>
+                  {language === 'ar' ? 'حرر بـ الجزائر، في' : 'Fait à Alger, le'} <span className="font-bold">{formatDate(date, language)}</span>
                 </div>
 
                 {/* Document Title */}
@@ -420,17 +420,17 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                 <div className="mt-16 pt-8 flex justify-end text-xs font-sans">
                   <div className="text-center pr-8">
                     <p className="font-semibold text-slate-800 mb-16">
-                      Le Médecin Traitant
+                      {language === 'ar' ? 'الطبيب المعالج' : 'Le Médecin Traitant'}
                     </p>
                     <p className="text-2xs text-slate-500 font-mono">
-                      (Cachet et Signature)
+                      {language === 'ar' ? '(الختم والتوقيع)' : '(Cachet et Signature)'}
                     </p>
                   </div>
                 </div>
 
                 <div className="mt-12 pt-4 border-t border-slate-200 text-3xs font-sans text-slate-400 flex justify-between">
-                  <span>Réf: {documentToEdit?.reference || 'DOC-PREVIEW'}</span>
-                  <span>Document officiel délivré par MediFlow DZ</span>
+                  <span>{t('documents.colRef', 'Réf')}: {documentToEdit?.reference || 'DOC-PREVIEW'}</span>
+                  <span>{language === 'ar' ? 'وثيقة رسمية صادرة عن MediFlow DZ' : 'Document officiel délivré par MediFlow DZ'}</span>
                 </div>
               </div>
 
@@ -441,7 +441,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                   className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm"
                 >
                   <Printer className="w-4 h-4" />
-                  Imprimer le document (Format A4)
+                  {language === 'ar' ? 'طباعة الوثيقة (قياس A4)' : 'Imprimer le document (Format A4)'}
                 </button>
               </div>
             </div>

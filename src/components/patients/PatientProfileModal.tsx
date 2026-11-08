@@ -56,7 +56,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
   onNewPrescription,
   onNewDocument,
 }) => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const [activeTab, setActiveTab] = useState<
     'SUMMARY' | 'HISTORY' | 'VITALS' | 'IMAGING' | 'CONSULTATIONS' | 'PRESCRIPTIONS' | 'DOCS' | 'APPTS' | 'BILLING'
   >('SUMMARY');
@@ -81,7 +81,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
   const totalBalanceDue = billings.reduce((sum, b) => sum + (b.balanceDue || 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+    <div dir={dir} className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-5xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Profile Header */}
         <div className="p-6 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -108,9 +108,9 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
 
               <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 mt-1 flex-wrap">
                 <span>
-                  {patient.gender === 'M' ? 'Homme' : 'Femme'}, {calculateAge(patient.birthDate)} ans ({formatDate(patient.birthDate)})
+                  {patient.gender === 'M' ? t('patientProfile.male', 'Homme') : t('patientProfile.female', 'Femme')}, {calculateAge(patient.birthDate)} {t('patientProfile.yearsOld', 'ans')} ({formatDate(patient.birthDate)})
                 </span>
-                <span className="flex items-center gap-1 font-mono">
+                <span className="flex items-center gap-1 font-mono" dir="ltr">
                   <Phone className="w-3.5 h-3.5 text-slate-400" /> {patient.phone}
                 </span>
                 {patient.address && (
@@ -128,14 +128,14 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-transform active:scale-95 cursor-pointer"
             >
               <Stethoscope className="w-4 h-4" />
-              <span>Consulter</span>
+              <span>{t('patientProfile.consult', 'Consulter')}</span>
             </button>
             <button
               onClick={() => onEditPatient(patient)}
               className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Edit className="w-3.5 h-3.5" />
-              <span>Modifier</span>
+              <span>{t('common.edit', 'Modifier')}</span>
             </button>
             <button
               onClick={onClose}
@@ -157,7 +157,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <HeartPulse className="w-3.5 h-3.5" />
-            <span>Synthèse</span>
+            <span>{t('patientProfile.tabs.summary', 'Synthèse')}</span>
           </button>
           <button
             onClick={() => setActiveTab('HISTORY')}
@@ -168,7 +168,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <History className="w-3.5 h-3.5" />
-            <span>Historique médical</span>
+            <span>{t('patientProfile.tabs.medicalHistory', 'Historique médical')}</span>
           </button>
           <button
             onClick={() => setActiveTab('VITALS')}
@@ -179,7 +179,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <Activity className="w-3.5 h-3.5" />
-            <span>Constantes vitales</span>
+            <span>{t('patientProfile.tabs.vitals', 'Constantes vitales')}</span>
           </button>
           <button
             onClick={() => setActiveTab('IMAGING')}
@@ -190,7 +190,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <FileImage className="w-3.5 h-3.5" />
-            <span>Imagerie & Fichiers</span>
+            <span>{t('patientProfile.tabs.imaging', 'Imagerie & Fichiers')}</span>
           </button>
           <button
             onClick={() => setActiveTab('CONSULTATIONS')}
@@ -201,7 +201,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <Stethoscope className="w-3.5 h-3.5" />
-            <span>Consultations ({consultations.length})</span>
+            <span>{t('patientProfile.tabs.consultations', 'Consultations')} ({consultations.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('PRESCRIPTIONS')}
@@ -212,7 +212,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <FileSignature className="w-3.5 h-3.5" />
-            <span>Ordonnances ({prescriptions.length})</span>
+            <span>{t('patientProfile.tabs.prescriptions', 'Ordonnances')} ({prescriptions.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('DOCS')}
@@ -223,7 +223,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Documents ({documents.length})</span>
+            <span>{t('patientProfile.tabs.documents', 'Documents')} ({documents.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('APPTS')}
@@ -234,7 +234,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <Calendar className="w-3.5 h-3.5" />
-            <span>Rendez-vous ({appointments.length})</span>
+            <span>{t('patientProfile.tabs.appointments', 'Rendez-vous')} ({appointments.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('BILLING')}
@@ -245,7 +245,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <CreditCard className="w-3.5 h-3.5" />
-            <span>Caisse & Dettes ({billings.length})</span>
+            <span>{t('patientProfile.tabs.billing', 'Caisse & Dettes')} ({billings.length})</span>
           </button>
         </div>
 
@@ -269,7 +269,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                 <div className="p-4 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60">
                   <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-400 mb-2 text-sm">
                     <AlertTriangle className="w-4 h-4" />
-                    <span>Allergies connues & Intolérances</span>
+                    <span>{t('patientProfile.knownAllergies', 'Allergies connues & Intolérances')}</span>
                   </div>
                   {patient.allergies && patient.allergies.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
@@ -283,14 +283,14 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <p className="text-slate-500 italic">Aucune allergie signalée.</p>
+                    <p className="text-slate-500 italic">{t('patientProfile.noAllergies', 'Aucune allergie signalée.')}</p>
                   )}
                 </div>
 
                 <div className="p-4 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60">
                   <div className="flex items-center gap-2 font-bold text-indigo-700 dark:text-indigo-400 mb-2 text-sm">
                     <Activity className="w-4 h-4" />
-                    <span>Affections & Pathologies Chroniques</span>
+                    <span>{t('patientProfile.chronicConditions', 'Affections & Pathologies Chroniques')}</span>
                   </div>
                   {patient.chronicDiseases && patient.chronicDiseases.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
@@ -304,7 +304,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <p className="text-slate-500 italic">Aucune maladie chronique déclarée.</p>
+                    <p className="text-slate-500 italic">{t('patientProfile.noChronicConditions', 'Aucune maladie chronique déclarée.')}</p>
                   )}
                 </div>
               </div>
@@ -313,19 +313,19 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
                   <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
-                    Antécédents médicaux
+                    {t('history.cat.ANTECEDENT', 'Antécédents médicaux')}
                   </h3>
                   <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                    {patient.medicalHistory || 'Aucun antécédent médical noté.'}
+                    {patient.medicalHistory || t('patientProfile.noMedicalHistory', 'Aucun antécédent médical noté.')}
                   </p>
                 </div>
 
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
                   <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
-                    Antécédents chirurgicaux
+                    {t('history.cat.CHIRURGICAL', 'Antécédents chirurgicaux')}
                   </h3>
                   <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                    {patient.surgicalHistory || 'Aucun antécédent chirurgical noté.'}
+                    {patient.surgicalHistory || t('patientProfile.noSurgicalHistory', 'Aucun antécédent chirurgical noté.')}
                   </p>
                 </div>
               </div>
@@ -333,30 +333,30 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
               {/* Current Treatments */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
                 <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
-                  Traitements habituels en cours
+                  {t('patientProfile.currentTreatments', 'Traitements habituels en cours')}
                 </h3>
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed font-mono whitespace-pre-line">
-                  {patient.currentTreatments || 'Aucun traitement régulier en cours.'}
+                  {patient.currentTreatments || t('patientProfile.noCurrentTreatments', 'Aucun traitement régulier en cours.')}
                 </p>
               </div>
 
               {/* Administrative & Contact Information */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50">
                 <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-3">
-                  Informations de contact & Urgence
+                  {t('patientProfile.contactUrgency', 'Informations de contact & Urgence')}
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <span className="text-slate-400 block text-[10px]">Téléphone</span>
-                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{patient.phone}</span>
+                    <span className="text-slate-400 block text-[10px]">{t('patients.phone', 'Téléphone')}</span>
+                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200" dir="ltr">{patient.phone}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px]">Contact d'urgence</span>
+                    <span className="text-slate-400 block text-[10px]">{t('patients.emergencyContact', "Contact d'urgence")}</span>
                     <span className="font-bold text-slate-800 dark:text-slate-200">{patient.emergencyContact || '-'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px]">Téléphone d'urgence</span>
-                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{patient.emergencyPhone || '-'}</span>
+                    <span className="text-slate-400 block text-[10px]">{t('patients.emergencyPhone', "Téléphone d'urgence")}</span>
+                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200" dir="ltr">{patient.emergencyPhone || '-'}</span>
                   </div>
                 </div>
               </div>
@@ -367,18 +367,18 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-700 dark:text-slate-300">
-                  Historique des consultations ({consultations.length})
+                  {t('patientProfile.consultationsHistory', 'Historique des consultations')} ({consultations.length})
                 </span>
                 <button
                   onClick={() => onStartConsultation(patient.id)}
                   className="px-3 py-1.5 bg-blue-600 text-white rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Nouvelle consultation
+                  <Plus className="w-3.5 h-3.5" /> {t('patientProfile.newConsultation', 'Nouvelle consultation')}
                 </button>
               </div>
 
               {consultations.length === 0 ? (
-                <div className="p-8 text-center text-slate-400">Aucune consultation enregistrée pour ce patient.</div>
+                <div className="p-8 text-center text-slate-400">{t('patientProfile.noConsultations', 'Aucune consultation enregistrée pour ce patient.')}</div>
               ) : (
                 <div className="space-y-3">
                   {consultations.map((c) => (
@@ -399,24 +399,24 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                               : 'bg-amber-50 text-amber-700 border border-amber-200'
                           }`}
                         >
-                          {c.status === 'FINALIZED' ? 'Finalisée' : 'Brouillon'}
+                          {c.status === 'FINALIZED' ? t('consultations.statusFinalized', 'Finalisée') : t('consultations.statusDraft', 'Brouillon')}
                         </span>
                       </div>
 
                       <div className="font-bold text-slate-900 dark:text-white text-sm mb-1">
-                        Motif : {c.reason}
+                        {t('consultations.reason', 'Motif')} : {c.reason}
                       </div>
 
                       {c.diagnosis && (
                         <div className="p-2.5 rounded-lg bg-blue-50/50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/40 text-blue-900 dark:text-blue-200 mb-2">
-                          <span className="font-bold">Diagnostic : </span>
+                          <span className="font-bold">{t('consultations.diagnosis', 'Diagnostic')} : </span>
                           <span>{c.diagnosis}</span>
                         </div>
                       )}
 
                       {c.actionPlan && (
                         <div className="text-slate-600 dark:text-slate-300 mb-2">
-                          <span className="font-semibold text-slate-700 dark:text-slate-200">Conduite à tenir : </span>
+                          <span className="font-semibold text-slate-700 dark:text-slate-200">{t('consultations.actionPlan', 'Conduite à tenir')} : </span>
                           <span>{c.actionPlan}</span>
                         </div>
                       )}
@@ -424,15 +424,15 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                       {/* Vitals Summary Strip */}
                       <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
                         {c.vitals.systolicBp && c.vitals.diastolicBp && (
-                          <span className="font-mono">
-                            TA: {c.vitals.systolicBp}/{c.vitals.diastolicBp} mmHg
+                          <span className="font-mono" dir="ltr">
+                            {t('vitals.shortBp', 'TA')}: {c.vitals.systolicBp}/{c.vitals.diastolicBp} mmHg
                           </span>
                         )}
-                        {c.vitals.weight && <span className="font-mono">Poids: {c.vitals.weight} kg</span>}
-                        {c.vitals.bmi && <span className="font-mono">IMC: {c.vitals.bmi}</span>}
-                        {c.vitals.temperature && <span className="font-mono">T°: {c.vitals.temperature}°C</span>}
-                        {c.vitals.heartRate && <span className="font-mono">Pouls: {c.vitals.heartRate} bpm</span>}
-                        {c.vitals.bloodSugar && <span className="font-mono">Glycémie: {c.vitals.bloodSugar} g/L</span>}
+                        {c.vitals.weight && <span className="font-mono" dir="ltr">{t('vitals.shortWeight', 'Poids')}: {c.vitals.weight} kg</span>}
+                        {c.vitals.bmi && <span className="font-mono" dir="ltr">{t('vitals.shortBmi', 'IMC')}: {c.vitals.bmi}</span>}
+                        {c.vitals.temperature && <span className="font-mono" dir="ltr">{t('vitals.shortTemp', 'T°')}: {c.vitals.temperature}°C</span>}
+                        {c.vitals.heartRate && <span className="font-mono" dir="ltr">{t('vitals.shortPulse', 'Pouls')}: {c.vitals.heartRate} bpm</span>}
+                        {c.vitals.bloodSugar && <span className="font-mono" dir="ltr">{t('vitals.shortGlucose', 'Glycémie')}: {c.vitals.bloodSugar} g/L</span>}
                       </div>
                     </div>
                   ))}
@@ -445,18 +445,18 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-700 dark:text-slate-300">
-                  Ordonnances délivrées ({prescriptions.length})
+                  {t('patientProfile.deliveredPrescriptions', 'Ordonnances délivrées')} ({prescriptions.length})
                 </span>
                 <button
                   onClick={() => onNewPrescription(patient.id)}
                   className="px-3 py-1.5 bg-blue-600 text-white rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Nouvelle ordonnance
+                  <Plus className="w-3.5 h-3.5" /> {t('patientProfile.newPrescription', 'Nouvelle ordonnance')}
                 </button>
               </div>
 
               {prescriptions.length === 0 ? (
-                <div className="p-8 text-center text-slate-400">Aucune ordonnance émise pour ce patient.</div>
+                <div className="p-8 text-center text-slate-400">{t('patientProfile.noPrescriptions', 'Aucune ordonnance émise pour ce patient.')}</div>
               ) : (
                 <div className="space-y-3">
                   {prescriptions.map((rx) => (
@@ -502,18 +502,18 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-700 dark:text-slate-300">
-                  Documents & Certificats ({documents.length})
+                  {t('patientProfile.docsCertificates', 'Documents & Certificats')} ({documents.length})
                 </span>
                 <button
                   onClick={() => onNewDocument(patient.id)}
                   className="px-3 py-1.5 bg-blue-600 text-white rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Émettre document
+                  <Plus className="w-3.5 h-3.5" /> {t('patientProfile.issueDocument', 'Émettre document')}
                 </button>
               </div>
 
               {documents.length === 0 ? (
-                <div className="p-8 text-center text-slate-400">Aucun document médical émis.</div>
+                <div className="p-8 text-center text-slate-400">{t('patientProfile.noDocuments', 'Aucun document médical émis.')}</div>
               ) : (
                 <div className="space-y-3">
                   {documents.map((doc) => (
@@ -545,10 +545,10 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
           {activeTab === 'APPTS' && (
             <div className="space-y-4">
               <span className="font-bold text-slate-700 dark:text-slate-300 block">
-                Rendez-vous programmés & historiques ({appointments.length})
+                {t('patientProfile.appointmentsHistory', 'Rendez-vous programmés & historiques')} ({appointments.length})
               </span>
               {appointments.length === 0 ? (
-                <div className="p-8 text-center text-slate-400">Aucun rendez-vous enregistré.</div>
+                <div className="p-8 text-center text-slate-400">{t('patientProfile.noAppointments', 'Aucun rendez-vous enregistré.')}</div>
               ) : (
                 <div className="space-y-2">
                   {appointments.map((a) => {
@@ -559,7 +559,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                         className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between"
                       >
                         <div className="flex items-center gap-3">
-                          <div className="w-12 text-center py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono font-bold text-xs text-blue-600">
+                          <div className="w-12 text-center py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono font-bold text-xs text-blue-600" dir="ltr">
                             {a.startTime}
                           </div>
                           <div>
@@ -583,16 +583,16 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 <div className="grid grid-cols-3 gap-3 flex-1">
                   <div>
-                    <span className="text-slate-400 text-[10px] block">Total Facturé</span>
-                    <span className="text-sm font-bold font-mono text-slate-900 dark:text-white">{formatDZD(totalBilled)}</span>
+                    <span className="text-slate-400 text-[10px] block">{t('billing.totalBilled', 'Total Facturé')}</span>
+                    <span className="text-sm font-bold font-mono text-slate-900 dark:text-white" dir="ltr">{formatDZD(totalBilled)}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 text-[10px] block">Total Réglé</span>
-                    <span className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatDZD(totalPaid)}</span>
+                    <span className="text-slate-400 text-[10px] block">{t('billing.totalPaid', 'Total Réglé')}</span>
+                    <span className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400" dir="ltr">{formatDZD(totalPaid)}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 text-[10px] block">Reste à payer</span>
-                    <span className="text-sm font-bold font-mono text-rose-600 dark:text-rose-400">{formatDZD(totalBalanceDue)}</span>
+                    <span className="text-slate-400 text-[10px] block">{t('billing.balanceDue', 'Reste à payer')}</span>
+                    <span className="text-sm font-bold font-mono text-rose-600 dark:text-rose-400" dir="ltr">{formatDZD(totalBalanceDue)}</span>
                   </div>
                 </div>
 
@@ -606,13 +606,13 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                     className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer self-start sm:self-center shrink-0"
                   >
                     <Banknote className="w-4 h-4" />
-                    <span>Régler la créance</span>
+                    <span>{t('billing.payDebt', 'Régler la créance')}</span>
                   </button>
                 )}
               </div>
 
               {billings.length === 0 ? (
-                <div className="p-8 text-center text-slate-400">Aucun règlement enregistré.</div>
+                <div className="p-8 text-center text-slate-400">{t('billing.noRecords', 'Aucun règlement enregistré.')}</div>
               ) : (
                 <div className="space-y-3">
                   {billings.map((b) => (
@@ -633,10 +633,10 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                           </div>
                         </div>
                         <div className="text-end">
-                          <div className="font-mono font-bold text-slate-900 dark:text-white">{formatDZD(b.totalAmount)}</div>
-                          <div className="text-[10px] font-semibold text-emerald-600">Payé: {formatDZD(b.amountPaid)}</div>
+                          <div className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">{formatDZD(b.totalAmount)}</div>
+                          <div className="text-[10px] font-semibold text-emerald-600" dir="ltr">{t('billing.paid', 'Payé')}: {formatDZD(b.amountPaid)}</div>
                           {b.balanceDue > 0 && (
-                            <div className="text-[10px] font-bold text-rose-600">Dû: {formatDZD(b.balanceDue)}</div>
+                            <div className="text-[10px] font-bold text-rose-600" dir="ltr">{t('billing.due', 'Dû')}: {formatDZD(b.balanceDue)}</div>
                           )}
                         </div>
                       </div>
@@ -645,7 +645,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                       {b.paymentTransactions && b.paymentTransactions.length > 0 && (
                         <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
                           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                            Historique des versements ({b.paymentTransactions.length}) :
+                            {t('billing.paymentHistory', 'Historique des versements')} ({b.paymentTransactions.length}) :
                           </span>
                           <div className="space-y-1">
                             {b.paymentTransactions.map((tx) => (
@@ -653,10 +653,10 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                                 key={tx.id}
                                 className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 flex items-center justify-between text-[11px]"
                               >
-                                <span className="font-mono text-slate-600 dark:text-slate-400">
+                                <span className="font-mono text-slate-600 dark:text-slate-400" dir="ltr">
                                   {tx.receiptNumber} ({formatDate(tx.date.slice(0, 10))})
                                 </span>
-                                <span className="font-mono font-bold text-emerald-600">
+                                <span className="font-mono font-bold text-emerald-600" dir="ltr">
                                   +{formatDZD(tx.amount)} ({tx.paymentMethod})
                                 </span>
                               </div>
@@ -676,7 +676,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                             className="text-emerald-600 dark:text-emerald-400 hover:underline font-bold text-xs flex items-center gap-1 cursor-pointer"
                           >
                             <Banknote className="w-3.5 h-3.5" />
-                            <span>Payer le solde restant</span>
+                            <span>{t('billing.payBalance', 'Payer le solde restant')}</span>
                           </button>
                         </div>
                       )}

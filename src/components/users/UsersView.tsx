@@ -313,13 +313,13 @@ export const UsersView: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4">
             <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
               <UserPlus className="w-5 h-5 text-blue-600" />
-              <span>Créer un compte utilisateur</span>
+              <span>{t('users.createTitle', 'Créer un compte utilisateur')}</span>
             </h3>
 
             <form onSubmit={handleCreateUser} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Nom d'utilisateur (Identifiant) *
+                  {t('users.usernameLabel', "Nom d'utilisateur (Identifiant) *")}
                 </label>
                 <input
                   type="text"
@@ -333,7 +333,7 @@ export const UsersView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Nom complet / Affichage *
+                  {t('users.fullNameLabel', 'Nom complet / Affichage *')}
                 </label>
                 <input
                   type="text"
@@ -347,22 +347,22 @@ export const UsersView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Rôle & Droits d'accès
+                  {t('users.roleLabel', "Rôle & Droits d'accès")}
                 </label>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value as UserRole)}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 >
-                  <option value="SECRETARY">Secrétariat (Accueil, File d'attente, RDV, Facturation)</option>
-                  <option value="DOCTOR">Médecin (Dossier médical, Ordonnances, Examens, Stats)</option>
-                  <option value="ADMIN">Administrateur (Tous les droits du système)</option>
+                  <option value="SECRETARY">{t('users.roleSecretaryDesc', "Secrétariat (Accueil, File d'attente, RDV, Facturation)")}</option>
+                  <option value="DOCTOR">{t('users.roleDoctorDesc', 'Médecin (Dossier médical, Ordonnances, Examens, Stats)')}</option>
+                  <option value="ADMIN">{t('users.roleAdminDesc', 'Administrateur (Tous les droits du système)')}</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Mot de passe (minimum 10 caractères) *
+                  {t('users.passwordLabel', 'Mot de passe (minimum 10 caractères) *')}
                 </label>
                 <input
                   type="password"
@@ -376,7 +376,7 @@ export const UsersView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Confirmer le mot de passe *
+                  {t('users.confirmPasswordLabel', 'Confirmer le mot de passe *')}
                 </label>
                 <input
                   type="password"
@@ -394,14 +394,14 @@ export const UsersView: React.FC = () => {
                   onClick={() => setIsAddOpen(false)}
                   className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300"
                 >
-                  Annuler
+                  {t('common.cancel', 'Annuler')}
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Enregistrement...' : 'Enregistrer'}
+                  {isSubmitting ? t('common.loading', 'Enregistrement...') : t('common.save', 'Enregistrer')}
                 </button>
               </div>
             </form>
@@ -415,13 +415,13 @@ export const UsersView: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4">
             <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
               <KeyRound className="w-5 h-5 text-amber-600" />
-              <span>Modifier le mot de passe (@{changePasswordUser.username})</span>
+              <span>{t('users.editPasswordTitle', 'Modifier le mot de passe')} (@{changePasswordUser.username})</span>
             </h3>
 
             <form onSubmit={handleChangePasswordSubmit} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Nouveau mot de passe (minimum 10 caractères) *
+                  {t('users.newPasswordLabel', 'Nouveau mot de passe (minimum 10 caractères) *')}
                 </label>
                 <input
                   type="password"
@@ -436,7 +436,7 @@ export const UsersView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Confirmer le nouveau mot de passe *
+                  {t('users.confirmPasswordLabel', 'Confirmer le nouveau mot de passe *')}
                 </label>
                 <input
                   type="password"
@@ -454,14 +454,14 @@ export const UsersView: React.FC = () => {
                   onClick={() => setChangePasswordUser(null)}
                   className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300"
                 >
-                  Annuler
+                  {t('common.cancel', 'Annuler')}
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
                   className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Mise à jour...' : 'Mettre à jour'}
+                  {isSubmitting ? t('users.updating', 'Mise à jour...') : t('common.save', 'Mettre à jour')}
                 </button>
               </div>
             </form>
@@ -474,12 +474,12 @@ export const UsersView: React.FC = () => {
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
             <tr>
-              <th className="py-3 px-4">Utilisateur</th>
-              <th className="py-3 px-4">Identifiant</th>
-              <th className="py-3 px-4">Rôle</th>
-              <th className="py-3 px-4">Statut</th>
-              <th className="py-3 px-4">Dernière connexion</th>
-              <th className="py-3 px-4 text-right">Actions</th>
+              <th className="py-3 px-4">{t('users.colUser', 'Utilisateur')}</th>
+              <th className="py-3 px-4">{t('users.colUsername', 'Identifiant')}</th>
+              <th className="py-3 px-4">{t('users.colRole', 'Rôle')}</th>
+              <th className="py-3 px-4">{t('users.colStatus', 'Statut')}</th>
+              <th className="py-3 px-4">{t('users.colLastLogin', 'Dernière connexion')}</th>
+              <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -499,7 +499,7 @@ export const UsersView: React.FC = () => {
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
                       : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
                   }`}>
-                    {user.role === 'DOCTOR' ? 'Médecin' : user.role === 'ADMIN' ? 'Administrateur' : 'Secrétariat'}
+                    {user.role === 'DOCTOR' ? t('users.roleDoctor', 'Médecin') : user.role === 'ADMIN' ? t('users.roleAdmin', 'Administrateur') : t('users.roleSecretary', 'Secrétariat')}
                   </span>
                 </td>
                 <td className="py-3 px-4">
@@ -512,7 +512,7 @@ export const UsersView: React.FC = () => {
                         : 'bg-slate-200 dark:bg-slate-700 text-slate-500'
                     }`}
                   >
-                    {user.isActive ? 'Actif' : 'Désactivé'}
+                    {user.isActive ? t('users.statusActive', 'Actif') : t('users.statusInactive', 'Désactivé')}
                   </button>
                 </td>
                 <td className="py-3 px-4 text-slate-500">
@@ -522,7 +522,7 @@ export const UsersView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleOpenResetEmployee(user)}
-                    title="Réinitialiser le mot de passe"
+                    title={t('users.tipResetPassword', 'Réinitialiser le mot de passe')}
                     className="p-1 text-slate-400 hover:text-blue-600 transition-colors"
                   >
                     <RotateCcw className="w-4 h-4" />
@@ -530,7 +530,7 @@ export const UsersView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setChangePasswordUser(user)}
-                    title="Changer le mot de passe"
+                    title={t('users.tipChangePassword', 'Changer le mot de passe')}
                     className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
                   >
                     <KeyRound className="w-4 h-4" />
@@ -538,7 +538,7 @@ export const UsersView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setUserToArchive(user)}
-                    title="Archiver l'utilisateur"
+                    title={t('users.tipArchiveUser', "Archiver l'utilisateur")}
                     className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
                   >
                     <Archive className="w-4 h-4" />
@@ -546,7 +546,7 @@ export const UsersView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleDelete(user)}
-                    title="Supprimer l'utilisateur"
+                    title={t('users.tipDeleteUser', "Supprimer l'utilisateur")}
                     className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -568,7 +568,7 @@ export const UsersView: React.FC = () => {
               </div>
               <div>
                 <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                  Réinitialiser le mot de passe
+                  {t('users.adminResetTitle', 'Réinitialiser le mot de passe')}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {resetEmployeeUser.displayName || resetEmployeeUser.fullName} (@{resetEmployeeUser.username})
@@ -588,22 +588,22 @@ export const UsersView: React.FC = () => {
                 <div className="p-3.5 bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-xl text-xs text-blue-900 dark:text-blue-200 space-y-1">
                   <p className="font-semibold flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                    Procédure sécurisée hors-ligne
+                    {t('users.adminResetBadge', 'Procédure sécurisée hors-ligne')}
                   </p>
                   <p className="text-blue-800/90 dark:text-blue-300/90">
-                    Cette action va générer un mot de passe temporaire unique pour l'employé, révoquer l'ensemble de ses sessions actives, et imposer la création d'un nouveau mot de passe personnel dès sa prochaine connexion.
+                    {t('users.adminResetDesc', "Cette action va générer un mot de passe temporaire unique pour l'employé, révoquer l'ensemble de ses sessions actives, et imposer la création d'un nouveau mot de passe personnel dès sa prochaine connexion.")}
                   </p>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Confirmation administrateur : saisissez votre mot de passe *
+                    {t('users.adminConfirmLabel', 'Confirmation administrateur : saisissez votre mot de passe *')}
                   </label>
                   <div className="relative">
                     <input
                       type={showAdminPassword ? 'text' : 'password'}
                       required
-                      placeholder="Votre mot de passe administrateur"
+                      placeholder={t('users.adminPasswordPlaceholder', 'Votre mot de passe administrateur')}
                       value={adminPasswordForReset}
                       onChange={(e) => setAdminPasswordForReset(e.target.value)}
                       className="w-full px-3 py-2.5 pr-10 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
@@ -626,7 +626,7 @@ export const UsersView: React.FC = () => {
                     disabled={isResetting}
                     className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                   >
-                    Annuler
+                    {t('common.cancel', 'Annuler')}
                   </button>
                   <button
                     type="submit"
@@ -634,11 +634,11 @@ export const UsersView: React.FC = () => {
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
                   >
                     {isResetting ? (
-                      'Génération en cours...'
+                      t('users.generating', 'Génération en cours...')
                     ) : (
                       <>
                         <KeyRound className="w-3.5 h-3.5" />
-                        Générer le mot de passe temporaire
+                        {t('users.generateTempBtn', 'Générer le mot de passe temporaire')}
                       </>
                     )}
                   </button>
@@ -649,7 +649,7 @@ export const UsersView: React.FC = () => {
                 <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2.5">
                   <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
                   <div>
-                    <p className="font-bold">Mot de passe temporaire généré</p>
+                    <p className="font-bold">{t('users.tempGeneratedTitle', 'Mot de passe temporaire généré')}</p>
                     <p className="mt-0.5 text-2xs opacity-90">
                       Ce mot de passe temporaire a été configuré pour <strong>@{resetEmployeeUser.username}</strong>.
                     </p>
@@ -658,7 +658,7 @@ export const UsersView: React.FC = () => {
 
                 <div>
                   <label className="block text-2xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                    Mot de passe temporaire (Usage unique)
+                    {t('users.tempPasswordLabel', 'Mot de passe temporaire (Usage unique)')}
                   </label>
                   <div className="flex items-center gap-2">
                     <div className="flex-1 px-4 py-3 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 font-mono text-base font-bold tracking-wider text-slate-900 dark:text-white select-all">
@@ -672,12 +672,12 @@ export const UsersView: React.FC = () => {
                       {copiedTempPassword ? (
                         <>
                           <Check className="w-4 h-4 text-emerald-300" />
-                          Copié !
+                          {language === 'ar' ? 'تم النسخ!' : 'Copié !'}
                         </>
                       ) : (
                         <>
                           <Copy className="w-4 h-4" />
-                          Copier
+                          {language === 'ar' ? 'نسخ' : 'Copier'}
                         </>
                       )}
                     </button>
@@ -686,12 +686,12 @@ export const UsersView: React.FC = () => {
 
                 <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 rounded-xl text-xs text-amber-900 dark:text-amber-200 space-y-1">
                   <p className="font-bold text-2xs uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                    Important
+                    {t('users.importantNotice', 'Important')}
                   </p>
                   <ul className="list-disc list-inside space-y-1 text-2xs text-amber-800/90 dark:text-amber-200/90">
-                    <li>Ce mot de passe temporaire ne sera plus jamais réaffiché après la fermeture de cette fenêtre.</li>
-                    <li>Transmettez-le directement et de façon sécurisée à l'employé.</li>
-                    <li>Lors de sa connexion avec ce mot de passe, l'application lui imposera obligatoirement de définir son mot de passe permanent.</li>
+                    <li>{t('users.importantItem1', 'Ce mot de passe temporaire ne sera plus jamais réaffiché après la fermeture de cette fenêtre.')}</li>
+                    <li>{t('users.importantItem2', "Transmettez-le directement et de façon sécurisée à l'employé.")}</li>
+                    <li>{t('users.importantItem3', "Lors de sa connexion avec ce mot de passe, l'application lui imposera obligatoirement de définir son mot de passe permanent.")}</li>
                   </ul>
                 </div>
 
@@ -704,7 +704,7 @@ export const UsersView: React.FC = () => {
                     }}
                     className="px-5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-xl text-xs font-semibold"
                   >
-                    Fermer
+                    {t('common.close', 'Fermer')}
                   </button>
                 </div>
               </div>

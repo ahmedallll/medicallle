@@ -121,9 +121,9 @@ export const PrescriptionsView: React.FC = () => {
             <button
               type="button"
               onClick={() => setDateFilter('')}
-              className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+              className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
             >
-              Effacer
+              {t('common.clear', 'Effacer')}
             </button>
           )}
         </div>
@@ -137,15 +137,15 @@ export const PrescriptionsView: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">Réf.</th>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Patient</th>
-                  <th className="py-3 px-4">Diagnostic / Indication</th>
-                  <th className="py-3 px-4">Médicaments</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4 text-start">{t('prescriptions.colRef', 'Réf.')}</th>
+                  <th className="py-3 px-4 text-start">{t('common.date', 'Date')}</th>
+                  <th className="py-3 px-4 text-start">{t('prescriptions.colPatient', 'Patient')}</th>
+                  <th className="py-3 px-4 text-start">{t('prescriptions.colDiagnosis', 'Diagnostic / Indication')}</th>
+                  <th className="py-3 px-4 text-start">{t('prescriptions.colMedications', 'Médicaments')}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -170,7 +170,7 @@ export const PrescriptionsView: React.FC = () => {
                             </span>
                           </div>
                         ) : (
-                          <span className="text-slate-400 italic">Inconnu</span>
+                          <span className="text-slate-400 italic">{t('common.unknown', 'Inconnu')}</span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
@@ -193,32 +193,32 @@ export const PrescriptionsView: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            title="Aperçu & Impression A5"
+                            title={t('prescriptions.printTip', 'Aperçu & Impression A5')}
                             onClick={() => {
                               setSelectedPrescription(presc);
                               setIsModalOpen(true);
                             }}
-                            className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                            className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                           >
                             <Printer className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
-                            title="Archiver"
+                            title={t('common.archive', 'Archiver')}
                             onClick={() => setPrescriptionToArchive(presc)}
-                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
                           >
                             <Archive className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
-                            title="Supprimer"
+                            title={t('common.delete', 'Supprimer')}
                             onClick={() => handleDelete(presc.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

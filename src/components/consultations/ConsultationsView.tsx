@@ -62,7 +62,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
             <span>{t('consultations.title')}</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {consultations.length} consultation(s) enregistrée(s)
+            {consultations.length} {t('consultations.recordsCount', 'consultation(s) enregistrée(s)')}
           </p>
         </div>
 
@@ -83,7 +83,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher par patient, motif, diagnostic ou référence..."
+            placeholder={t('consultations.searchPlaceholder', 'Rechercher par patient, motif, diagnostic ou référence...')}
             className="w-full ps-9 pe-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
           />
         </div>
@@ -94,9 +94,9 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
             onChange={(e) => setStatusFilter(e.target.value as any)}
             className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
           >
-            <option value="ALL">Toutes les consultations</option>
-            <option value="FINALIZED">Finalisées & Signées</option>
-            <option value="DRAFT">Brouillons</option>
+            <option value="ALL">{t('consultations.filterAll', 'Toutes les consultations')}</option>
+            <option value="FINALIZED">{t('consultations.filterFinalized', 'Finalisées & Signées')}</option>
+            <option value="DRAFT">{t('consultations.filterDraft', 'Brouillons')}</option>
           </select>
         </div>
       </div>
@@ -111,7 +111,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
               onClick={() => onOpenNewConsultation()}
               className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
             >
-              <Plus className="w-4 h-4" /> Démarrer une consultation
+              <Plus className="w-4 h-4" /> {t('consultations.startConsultation', 'Démarrer une consultation')}
             </button>
           </div>
         ) : (
@@ -119,14 +119,14 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
             <table className="w-full text-start text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider text-[11px]">
-                  <th className="py-3 px-4 text-start">Réf.</th>
-                  <th className="py-3 px-4 text-start">Date & Heure</th>
-                  <th className="py-3 px-4 text-start">Patient</th>
-                  <th className="py-3 px-4 text-start">Motif & Diagnostic</th>
-                  <th className="py-3 px-4 text-start">Constantes</th>
-                  <th className="py-3 px-4 text-start">Honoraires</th>
-                  <th className="py-3 px-4 text-start">Statut</th>
-                  <th className="py-3 px-4 text-end">Actions</th>
+                  <th className="py-3 px-4 text-start">{t('consultations.colRef', 'Réf.')}</th>
+                  <th className="py-3 px-4 text-start">{t('consultations.colDateTime', 'Date & Heure')}</th>
+                  <th className="py-3 px-4 text-start">{t('consultations.colPatient', 'Patient')}</th>
+                  <th className="py-3 px-4 text-start">{t('consultations.colReasonDiag', 'Motif & Diagnostic')}</th>
+                  <th className="py-3 px-4 text-start">{t('consultations.colVitals', 'Constantes')}</th>
+                  <th className="py-3 px-4 text-start">{t('consultations.colFee', 'Honoraires')}</th>
+                  <th className="py-3 px-4 text-start">{t('common.status', 'Statut')}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -158,7 +158,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                       </div>
                       {c.diagnosis && (
                         <div className="text-[11px] text-blue-700 dark:text-blue-400 font-medium truncate mt-0.5">
-                          Diag: {c.diagnosis}
+                          {t('consultations.diagPrefix', 'Diag:')} {c.diagnosis}
                         </div>
                       )}
                     </td>
@@ -184,7 +184,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                             : 'bg-amber-50 text-amber-700 border-amber-200'
                         }`}
                       >
-                        {c.status === 'FINALIZED' ? 'Signée' : 'Brouillon'}
+                        {c.status === 'FINALIZED' ? t('consultations.signed', 'Signée') : t('consultations.statusDraft', 'Brouillon')}
                       </span>
                     </td>
 
@@ -192,15 +192,15 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           onClick={() => onNewPrescriptionForConsultation(c)}
-                          title="Rédiger une ordonnance liée"
+                          title={t('consultations.writePrescriptionTip', 'Rédiger une ordonnance liée')}
                           className="px-2.5 py-1 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-950/60 dark:text-purple-300 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
                         >
                           <FileSignature className="w-3.5 h-3.5" />
-                          <span className="hidden md:inline">Ordonnance</span>
+                          <span className="hidden md:inline">{t('consultations.prescriptionBtn', 'Ordonnance')}</span>
                         </button>
                         <button
                           onClick={() => setConsultationToArchive(c)}
-                          title="Archiver cette consultation"
+                          title={t('consultations.archiveTip', 'Archiver cette consultation')}
                           className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 cursor-pointer"
                         >
                           <Archive className="w-3.5 h-3.5" />
@@ -208,7 +208,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                         <button
                           onClick={() => onSelectPatient(c.patientId)}
                           className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-                          title="Voir le dossier patient"
+                          title={t('patients.viewDossier', 'Dossier')}
                         >
                           <User className="w-3.5 h-3.5" />
                         </button>

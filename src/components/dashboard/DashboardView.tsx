@@ -91,10 +91,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="bg-gradient-to-r from-[#1265F4] via-[#087FCB] to-[#10B981] text-white p-5 rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl md:text-2xl font-bold tracking-tight">
-            {clinicSettings.clinicName || 'Cabinet Médical'}
+            {clinicSettings.clinicName || t('app.defaultClinicName', 'Cabinet Médical')}
           </h1>
           <p className="text-xs md:text-sm text-blue-100 mt-1">
-            {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : 'Médecin non configuré'} • {clinicSettings.specialty || 'Spécialité non configurée'} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+            {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : t('app.doctorNotConfigured', 'Médecin non configuré')} • {clinicSettings.specialty || t('app.specialtyNotConfigured', 'Spécialité non configurée')} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
 
@@ -141,7 +141,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1">
             <span className="text-[#10B981] dark:text-[#10B981] font-bold font-mono">+{newPatientsThisMonth}</span>
-            <span>ce mois</span>
+            <span>{t('dash.thisMonth', 'ce mois')}</span>
           </div>
         </div>
 
@@ -162,7 +162,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {todayAppointments.length}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            {todayAppointments.filter((a) => a.status === 'CONFIRMED' || a.status === 'ARRIVED').length} confirmés
+            {todayAppointments.filter((a) => a.status === 'CONFIRMED' || a.status === 'ARRIVED').length} {t('dash.confirmed', 'confirmés')}
           </div>
         </div>
 
@@ -183,7 +183,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {waitingQueueActive.length}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            En salle d'attente
+            {t('dash.inWaitingRoom', "En salle d'attente")}
           </div>
         </div>
 
@@ -204,7 +204,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {completedConsultationsToday}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            Aujourd'hui
+            {t('dash.today', "Aujourd'hui")}
           </div>
         </div>
 
@@ -226,7 +226,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="text-[11px] text-blue-100 mt-1 flex items-center gap-1">
             <TrendingUp className="w-3 h-3 text-emerald-200" />
-            <span>Recettes journalières enregistrées</span>
+            <span>{t('dash.dailyRevenueRecorded', 'Recettes journalières enregistrées')}</span>
           </div>
         </div>
       </div>
@@ -241,7 +241,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             data-quick-action="patient"
-            aria-label="Nouveau patient"
+            aria-label={t('topbar.newPatient')}
             onClick={() => {
               console.log('[DashboardView] Quick Action clicked: patient');
               onQuickAction('patient');
@@ -252,14 +252,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <UserPlus className="w-5 h-5" />
             </div>
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#1265F4] dark:group-hover:text-blue-400">
-              Nouveau patient
+              {t('topbar.newPatient')}
             </span>
           </button>
 
           <button
             type="button"
             data-quick-action="consultation"
-            aria-label="Nouvelle consultation"
+            aria-label={t('topbar.newConsultation')}
             onClick={() => {
               console.log('[DashboardView] Quick Action clicked: consultation');
               onQuickAction('consultation');
@@ -270,14 +270,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Stethoscope className="w-5 h-5" />
             </div>
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#08B89B] dark:group-hover:text-teal-400">
-              Nouvelle consultation
+              {t('topbar.newConsultation')}
             </span>
           </button>
 
           <button
             type="button"
             data-quick-action="appointment"
-            aria-label="Nouveau RDV"
+            aria-label={t('topbar.newAppointment')}
             onClick={() => {
               console.log('[DashboardView] Quick Action clicked: appointment');
               onQuickAction('appointment');
@@ -288,14 +288,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <CalendarDays className="w-5 h-5" />
             </div>
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#087FCB] dark:group-hover:text-sky-400">
-              Nouveau RDV
+              {t('topbar.newAppointment')}
             </span>
           </button>
 
           <button
             type="button"
             data-quick-action="prescription"
-            aria-label="Nouvelle ordonnance"
+            aria-label={t('topbar.newPrescription')}
             onClick={() => {
               console.log('[DashboardView] Quick Action clicked: prescription');
               onQuickAction('prescription');
@@ -306,14 +306,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <FileSignature className="w-5 h-5" />
             </div>
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#10B981] dark:group-hover:text-emerald-400">
-              Nouvelle ordonnance
+              {t('topbar.newPrescription')}
             </span>
           </button>
 
           <button
             type="button"
             data-quick-action="document"
-            aria-label="Document / Certificat"
+            aria-label={t('topbar.newDocument')}
             onClick={() => {
               console.log('[DashboardView] Quick Action clicked: document');
               onQuickAction('document');
@@ -324,14 +324,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <FileText className="w-5 h-5" />
             </div>
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#08B89B] dark:group-hover:text-teal-400">
-              Document / Certificat
+              {t('topbar.newDocument')}
             </span>
           </button>
 
           <button
             type="button"
             data-quick-action="payment"
-            aria-label="Encaisser paiement"
+            aria-label={t('topbar.newPayment')}
             onClick={() => {
               console.log('[DashboardView] Quick Action clicked: payment');
               onQuickAction('payment');
@@ -342,7 +342,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <CreditCard className="w-5 h-5" />
             </div>
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-[#10B981] dark:group-hover:text-emerald-400">
-              Encaisser paiement
+              {t('topbar.newPayment')}
             </span>
           </button>
         </div>
@@ -377,7 +377,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onClick={() => onQuickAction('appointment')}
                   className="mt-3 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Prendre un rendez-vous
+                  <Plus className="w-3.5 h-3.5" /> {t('dash.takeAppointment', 'Prendre un rendez-vous')}
                 </button>
               </div>
             ) : (
@@ -413,11 +413,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onQuickAction('consultation', appt.patientId)}
-                          title="Démarrer consultation"
+                          title={t('dash.consult', 'Consulter')}
                           className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer"
                         >
                           <Stethoscope className="w-3 h-3" />
-                          <span className="hidden sm:inline">Consulter</span>
+                          <span className="hidden sm:inline">{t('dash.consult', 'Consulter')}</span>
                         </button>
                       )}
                     </div>
@@ -441,7 +441,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => onNavigate('waiting_room')}
               className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
             >
-              <span>Gérer la file</span>
+              <span>{t('dash.manageQueue', 'Gérer la file')}</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -455,7 +455,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onClick={() => onNavigate('waiting_room')}
                   className="mt-3 px-3 py-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Enregistrer une arrivée
+                  <Plus className="w-3.5 h-3.5" /> {t('dash.registerArrival', 'Enregistrer une arrivée')}
                 </button>
               </div>
             ) : (
@@ -483,9 +483,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             {formatWaitingDuration(entry.arrivalTime)}
                           </span>
                           {entry.isWalkIn ? (
-                            <span className="text-[10px] text-slate-400 font-medium">Sans RDV</span>
+                            <span className="text-[10px] text-slate-400 font-medium">{t('waiting.walkIn', 'Sans RDV')}</span>
                           ) : (
-                            <span className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">Avec RDV</span>
+                            <span className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">{t('waiting.withAppt', 'Avec RDV')}</span>
                           )}
                         </div>
                       </div>
@@ -501,7 +501,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer shadow-xs"
                       >
                         <Stethoscope className="w-3 h-3" />
-                        <span>Faire entrer</span>
+                        <span>{t('dash.callIn', 'Faire entrer')}</span>
                       </button>
                     </div>
                   </div>
@@ -568,7 +568,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {rx.patientName}
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                    {rx.items.length} médicament(s) prescrit(s)
+                    {rx.items.length} {t('dash.medsPrescribed', 'médicament(s) prescrit(s)')}
                   </p>
                 </div>
               ))}
