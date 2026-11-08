@@ -25,7 +25,7 @@ import { AuthService } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
 
 export const UsersView: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const { session } = useAuth();
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -69,17 +69,17 @@ export const UsersView: React.FC = () => {
     setSuccess(null);
 
     if (!username.trim() || !fullName.trim()) {
-      setError('Le nom d\'utilisateur et le nom complet sont requis.');
+      setError(t('users.errUserFullNameReq'));
       return;
     }
 
     if (!password || password.length < 10) {
-      setError('Le mot de passe doit contenir au moins 10 caractères.');
+      setError(t('users.errPass10Char'));
       return;
     }
 
     if (password !== confirmPassword) {
-      setError('Les mots de passe ne correspondent pas.');
+      setError(t('users.errPassMismatch'));
       return;
     }
 
@@ -98,7 +98,7 @@ export const UsersView: React.FC = () => {
         );
 
         if (!res.success) {
-          setError(res.error || 'Échec de création du compte.');
+          setError(res.error || (language === 'ar' ? 'فشل إنشاء الحساب.' : 'Échec de création du compte.'));
           setIsSubmitting(false);
           return;
         }
@@ -111,7 +111,11 @@ export const UsersView: React.FC = () => {
         });
       }
 
-      setSuccess(`Utilisateur "@${username.trim().toLowerCase()}" créé avec succès.`);
+      setSuccess(
+        language === 'ar'
+          ? `تم إنشاء المستخدم "@${username.trim().toLowerCase()}" بنجاح.`
+          : `Utilisateur "@${username.trim().toLowerCase()}" créé avec succès.`
+      );
       setUsername('');
       setFullName('');
       setPassword('');
@@ -120,7 +124,7 @@ export const UsersView: React.FC = () => {
       setIsAddOpen(false);
       refreshList();
     } catch (err: any) {
-      setError(err?.message || 'Erreur lors de la création du compte.');
+      setError(err?.message || (language === 'ar' ? 'حدث خطأ أثناء إنشاء الحساب.' : 'Erreur lors de la création du compte.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -133,7 +137,7 @@ export const UsersView: React.FC = () => {
     if (session && AuthService.isElectron) {
       const res = await AuthService.toggleUserActiveStatus(session.token, user.id, !user.isActive);
       if (!res.success) {
-        setError(res.error || 'Impossible de modifier le statut de l\'utilisateur.');
+        setError(res.error || (language === 'ar' ? 'تعذر تعديل حالة المستخدم.' : 'Impossible de modifier le statut de l\'utilisateur.'));
         return;
       }
     } else {
@@ -150,25 +154,25 @@ export const UsersView: React.FC = () => {
     setError(null);
     setSuccess(null);
 
-    if (!window.confirm(`Voulez-vous vraiment supprimer le compte "@${user.username}" ?`)) {
+    if (!window.confirm(language === 'ar' ? `هل تريد حذف الحساب "@${user.username}" نهائياً؟` : `Voulez-vous vraiment supprimer le compte "@${user.username}" ?`)) {
       return;
     }
 
     if (session && AuthService.isElectron) {
       const res = await AuthService.deleteUserAccount(session.token, user.id);
       if (!res.success) {
-        setError(res.error || 'Impossible de supprimer cet utilisateur.');
+        setError(res.error || (language === 'ar' ? 'تعذر حذف هذا المستخدم.' : 'Impossible de supprimer cet utilisateur.'));
         return;
       }
     } else {
       if (users.length <= 1) {
-        setError('Impossible de supprimer le seul utilisateur administrateur.');
+        setError(t('users.errSoleAdmin'));
         return;
       }
       StorageRepository.deleteUserAccount(user.id);
     }
 
-    setSuccess(`Compte "@${user.username}" supprimé.`);
+    setSuccess(language === 'ar' ? `تم حذف الحساب "@${user.username}".` : `Compte "@${user.username}" supprimé.`);
     refreshList();
   };
 
@@ -180,12 +184,12 @@ export const UsersView: React.FC = () => {
     if (!changePasswordUser) return;
 
     if (!newPassword || newPassword.length < 10) {
-      setError('Le mot de passe doit contenir au moins 10 caractères.');
+      setError(t('users.errPass10Char'));
       return;
     }
 
     if (newPassword !== confirmNewPassword) {
-      setError('Les mots de passe ne correspondent pas.');
+      setError(t('users.errPassMismatch'));
       return;
     }
 
@@ -195,18 +199,18 @@ export const UsersView: React.FC = () => {
       if (session && AuthService.isElectron) {
         const res = await AuthService.changeUserPassword(session.token, changePasswordUser.id, undefined, newPassword);
         if (!res.success) {
-          setError(res.error || 'Échec du changement de mot de passe.');
+          setError(res.error || (language === 'ar' ? 'فشل تغيير كلمة المرور.' : 'Échec du changement de mot de passe.'));
           setIsSubmitting(false);
           return;
         }
       }
 
-      setSuccess(`Mot de passe mis à jour pour "@${changePasswordUser.username}".`);
+      setSuccess(language === 'ar' ? `تم تحديث كلمة المرور لـ "@${changePasswordUser.username}".` : `Mot de passe mis à jour pour "@${changePasswordUser.username}".`);
       setChangePasswordUser(null);
       setNewPassword('');
       setConfirmNewPassword('');
     } catch (err: any) {
-      setError(err?.message || 'Erreur lors du changement de mot de passe.');
+      setError(err?.message || (language === 'ar' ? 'حدث خطأ أثناء تغيير كلمة المرور.' : 'Erreur lors du changement de mot de passe.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -225,7 +229,7 @@ export const UsersView: React.FC = () => {
     e.preventDefault();
     if (!resetEmployeeUser) return;
     if (!adminPasswordForReset) {
-      setResetModalError('Veuillez saisir votre mot de passe administrateur.');
+      setResetModalError(language === 'ar' ? 'يرجى إدخال كلمة مرور المشرف.' : 'Veuillez saisir votre mot de passe administrateur.');
       return;
     }
 
@@ -240,16 +244,16 @@ export const UsersView: React.FC = () => {
       );
 
       if (!res.success) {
-        setResetModalError(res.error || 'Mot de passe administrateur incorrect.');
+        setResetModalError(res.error || (language === 'ar' ? 'كلمة مرور المشرف غير صحيحة.' : 'Mot de passe administrateur incorrect.'));
         setIsResetting(false);
         return;
       }
 
       setGeneratedTempPassword(res.temporaryPassword || null);
-      setSuccess(`Réinitialisation effectuée pour "@${resetEmployeeUser.username}".`);
+      setSuccess(language === 'ar' ? `تمت إعادة التعيين لـ "@${resetEmployeeUser.username}".` : `Réinitialisation effectuée pour "@${resetEmployeeUser.username}".`);
       refreshList();
     } catch (err: any) {
-      setResetModalError(err?.message || 'Erreur lors de la réinitialisation.');
+      setResetModalError(err?.message || (language === 'ar' ? 'حدث خطأ أثناء إعادة التعيين.' : 'Erreur lors de la réinitialisation.'));
     } finally {
       setIsResetting(false);
     }

@@ -40,7 +40,7 @@ export const MedicalDocumentsView: React.FC = () => {
   };
 
   const handleDelete = (id: string) => {
-    if (window.confirm('Voulez-vous vraiment supprimer ce document médical ?')) {
+    if (window.confirm(t('documents.confirmDelete'))) {
       StorageRepository.deleteMedicalDocument(id);
       refreshList();
     }

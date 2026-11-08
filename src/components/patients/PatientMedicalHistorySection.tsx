@@ -7,24 +7,20 @@ import {
   History,
   Calendar,
   AlertTriangle,
-  User,
   ShieldAlert,
   Activity,
   FileText,
   X,
-  Check,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import {
   Patient,
   PatientMedicalHistoryEntry,
   PatientMedicalHistoryCategory,
-  HistoryModificationRecord,
 } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { PREDEFINED_HISTORY_TYPES } from '../../services/mockData';
 import { formatDate } from '../../utils/formatters';
+import { useTranslation } from '../../i18n/LanguageContext';
 
 interface PatientMedicalHistorySectionProps {
   patient: Patient;
@@ -35,6 +31,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   patient,
   onRefresh,
 }) => {
+  const { t, language, dir } = useTranslation();
   const [entries, setEntries] = useState<PatientMedicalHistoryEntry[]>(() =>
     StorageRepository.getPatientMedicalHistories(patient.id)
   );
@@ -97,7 +94,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
 
     const finalType = formType === '__CUSTOM__' ? customType.trim() : formType.trim();
     if (!finalType) {
-      setError('Veuillez préciser le type ou nom de l\'antécédent / pathologie.');
+      setError(t('history.typeLabel', "Veuillez préciser le type ou nom de l'antécédent / pathologie."));
       return;
     }
 
@@ -116,7 +113,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
         editReason.trim() || 'Mise à jour médicale'
       );
       if (!res.success) {
-        setError(res.error || 'Erreur lors de la mise à jour.');
+        setError(res.error || t('common.error', 'Erreur lors de la mise à jour.'));
         return;
       }
     } else {
@@ -131,7 +128,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
         createdBy: 'Dr. Praticien',
       });
       if (!res.success) {
-        setError(res.error || 'Erreur lors de l\'enregistrement.');
+        setError(res.error || t('common.error', "Erreur lors de l'enregistrement."));
         return;
       }
     }
@@ -141,7 +138,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm('Voulez-vous vraiment supprimer cet élément de l\'historique ?')) {
+    if (window.confirm(t('history.deleteConfirm', "Voulez-vous vraiment supprimer cet élément de l'historique ?"))) {
       await StorageRepository.deletePatientMedicalHistory(id);
       refreshEntries();
     }
@@ -149,22 +146,22 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
 
   const categoryLabels: Record<PatientMedicalHistoryCategory, { label: string; icon: any; color: string }> = {
     ANTECEDENT: {
-      label: 'Antécédents',
+      label: t('history.cat.ANTECEDENT', 'Antécédents'),
       icon: History,
       color: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800',
     },
     ALLERGIE: {
-      label: 'Allergies',
+      label: t('history.cat.ALLERGIE', 'Allergies'),
       icon: ShieldAlert,
       color: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800',
     },
     PATHOLOGIE: {
-      label: 'Pathologies actives',
+      label: t('referral.chronicDiseases', 'Pathologies chroniques'),
       icon: Activity,
       color: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
     },
     AUTRE: {
-      label: 'Autres informations',
+      label: t('common.notes', 'Autres informations'),
       icon: FileText,
       color: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
     },
@@ -176,66 +173,66 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   });
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Banner & Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-            <HeartPulse className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            <span>Historique médical structuré & chronologique</span>
+            <HeartPulse className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span>{t('history.title', 'Sécures Cliniques & Antécédents Médicaux')}</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Dossier chronologique exhaustif avec traçabilité complète des modifications
+            {t('history.subtitle', 'Historique exhaustif : antécédents, allergies, chirurgies, antécédents familiaux et habitudes')}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => openAddModal()}
-          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer self-start sm:self-auto"
+          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>Ajouter une entrée</span>
+          <span>{t('history.addEntry', 'Ajouter un antécédent')}</span>
         </button>
       </div>
 
-      {/* Legacy Patient Info Summary (Preserved & Visible) */}
+      {/* Legacy Patient Info Summary */}
       <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Synthèse du dossier patient (Champs de base)
+          {t('history.title', 'Synthèse du dossier patient')}
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div>
-            <span className="font-bold text-slate-700 dark:text-slate-300">Allergies déclarées : </span>
+            <span className="font-bold text-slate-700 dark:text-slate-300">{t('referral.allergies', 'Allergies')} : </span>
             <span className="text-slate-600 dark:text-slate-400">
               {patient.allergies && patient.allergies.length > 0
                 ? patient.allergies.join(', ')
-                : 'Aucune allergie connue'}
+                : t('common.all', 'Aucune')}
             </span>
           </div>
           <div>
-            <span className="font-bold text-slate-700 dark:text-slate-300">Maladies chroniques : </span>
+            <span className="font-bold text-slate-700 dark:text-slate-300">{t('referral.chronicDiseases', 'Maladies chroniques')} : </span>
             <span className="text-slate-600 dark:text-slate-400">
               {patient.chronicDiseases && patient.chronicDiseases.length > 0
                 ? patient.chronicDiseases.join(', ')
-                : 'Aucune pathologie chronique renseignée'}
+                : t('common.all', 'Aucune')}
             </span>
           </div>
           {patient.medicalHistory && (
             <div className="md:col-span-2">
-              <span className="font-bold text-slate-700 dark:text-slate-300">Antécédents médicaux : </span>
+              <span className="font-bold text-slate-700 dark:text-slate-300">{t('history.cat.ANTECEDENT', 'Antécédents médicaux')} : </span>
               <span className="text-slate-600 dark:text-slate-400">{patient.medicalHistory}</span>
             </div>
           )}
           {patient.surgicalHistory && (
             <div>
-              <span className="font-bold text-slate-700 dark:text-slate-300">Antécédents chirurgicaux : </span>
+              <span className="font-bold text-slate-700 dark:text-slate-300">{t('history.cat.CHIRURGICAL', 'Antécédents chirurgicaux')} : </span>
               <span className="text-slate-600 dark:text-slate-400">{patient.surgicalHistory}</span>
             </div>
           )}
           {patient.currentTreatments && (
             <div>
-              <span className="font-bold text-slate-700 dark:text-slate-300">Traitements habituels : </span>
+              <span className="font-bold text-slate-700 dark:text-slate-300">{t('referral.treatmentGiven', 'Traitements habituels')} : </span>
               <span className="text-slate-600 dark:text-slate-400">{patient.currentTreatments}</span>
             </div>
           )}
@@ -253,7 +250,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
           }`}
         >
-          Tous ({entries.length})
+          {t('history.filterAll', 'Tous')} ({entries.length})
         </button>
 
         {(['ANTECEDENT', 'ALLERGIE', 'PATHOLOGIE', 'AUTRE'] as PatientMedicalHistoryCategory[]).map((cat) => {
@@ -283,7 +280,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
       {/* Chronological Entries Timeline */}
       {filteredEntries.length === 0 ? (
         <div className="p-8 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-400 text-xs">
-          Aucune entrée enregistrée dans cette catégorie pour le moment.
+          {t('history.emptyTitle', 'Aucun antécédent renseigné dans cette catégorie')}
         </div>
       ) : (
         <div className="space-y-3">
@@ -307,9 +304,9 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                         {entry.type}
                       </h4>
                       {entry.eventDate && (
-                        <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                        <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1" dir="ltr">
                           <Calendar className="w-3.5 h-3.5" />
-                          Date d'apparition : {entry.eventDate}
+                          <span>{entry.eventDate}</span>
                         </span>
                       )}
                     </div>
@@ -323,13 +320,13 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                     {entry.category === 'ALLERGIE' && entry.reaction && (
                       <div className="text-xs text-rose-700 dark:text-rose-400 font-semibold flex items-center gap-1 bg-rose-50 dark:bg-rose-950/30 p-2 rounded-lg border border-rose-200 dark:border-rose-900/40">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Réaction observée : {entry.reaction}</span>
+                        <span>{t('history.reaction', 'Réaction')} : {entry.reaction}</span>
                       </div>
                     )}
 
                     <div className="flex items-center gap-3 text-[11px] text-slate-400 dark:text-slate-500 pt-1">
-                      <span>Ajouté le {formatDate(entry.createdAt.slice(0, 10))}</span>
-                      <span>Par {entry.createdBy || 'Praticien'}</span>
+                      <span dir="ltr">{formatDate(entry.createdAt.slice(0, 10))}</span>
+                      <span>• {entry.createdBy || 'Dr.'}</span>
                       {hasModifications && (
                         <button
                           type="button"
@@ -337,7 +334,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                           className="text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
                         >
                           <History className="w-3 h-3" />
-                          <span>Modifié ({entry.modifications!.length} fois)</span>
+                          <span>{t('history.modificationHistory', 'Modifications')} ({entry.modifications!.length})</span>
                         </button>
                       )}
                     </div>
@@ -348,7 +345,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                       <button
                         type="button"
                         onClick={() => setViewHistoryModalEntry(entry)}
-                        title="Voir l'historique des modifications"
+                        title={t('history.modificationHistory', 'Historique des modifications')}
                         className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                       >
                         <History className="w-4 h-4" />
@@ -357,7 +354,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                     <button
                       type="button"
                       onClick={() => openEditModal(entry)}
-                      title="Modifier cette entrée"
+                      title={t('common.edit', 'Modifier')}
                       className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition cursor-pointer"
                     >
                       <Edit2 className="w-4 h-4" />
@@ -365,7 +362,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                     <button
                       type="button"
                       onClick={() => handleDelete(entry.id)}
-                      title="Supprimer cette entrée"
+                      title={t('common.delete', 'Supprimer')}
                       className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -380,12 +377,15 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
 
       {/* Add / Edit Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div
+          dir={dir}
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden flex flex-col">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                <HeartPulse className="w-4 h-4 text-blue-600" />
-                <span>{entryToEdit ? 'Modifier l\'entrée médicale' : 'Ajouter un antécédent ou une pathologie'}</span>
+                <HeartPulse className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>{entryToEdit ? t('common.edit', 'Modifier l’antécédent') : t('history.addEntry', 'Ajouter un antécédent')}</span>
               </h3>
               <button
                 type="button"
@@ -406,7 +406,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               {/* Category selection */}
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Catégorie médicale *
+                  {t('history.typeLabel', 'Catégorie médicale')} *
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   {(['ANTECEDENT', 'ALLERGIE', 'PATHOLOGIE', 'AUTRE'] as PatientMedicalHistoryCategory[]).map((cat) => (
@@ -418,10 +418,10 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                         setFormType(PREDEFINED_HISTORY_TYPES[cat][0] || '');
                         setCustomType('');
                       }}
-                      className={`p-2 rounded-xl text-xs font-bold border transition text-left cursor-pointer ${
+                      className={`p-2 rounded-xl text-xs font-bold border transition text-start cursor-pointer ${
                         formCategory === cat
                           ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                       }`}
                     >
                       {categoryLabels[cat].label}
@@ -433,34 +433,34 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               {/* Type selection */}
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Type / Dénomination *
+                  {t('history.typeLabel', 'Type / Dénomination')} *
                 </label>
                 <select
                   value={formType}
                   onChange={(e) => setFormType(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold cursor-pointer"
                 >
-                  <option value="">-- Sélectionner un type prédéfini --</option>
-                  {(PREDEFINED_HISTORY_TYPES[formCategory] || []).map((t) => (
-                    <option key={t} value={t}>
-                      {t}
+                  <option value="">{t('history.predefinedSelect', '-- Sélectionner un type prédéfini --')}</option>
+                  {(PREDEFINED_HISTORY_TYPES[formCategory] || []).map((tVal) => (
+                    <option key={tVal} value={tVal}>
+                      {tVal}
                     </option>
                   ))}
-                  <option value="__CUSTOM__">Autre (Saisie libre personnalisée)...</option>
+                  <option value="__CUSTOM__">{t('history.customType', 'Autre (Saisie libre personnalisée)...')}</option>
                 </select>
               </div>
 
               {formType === '__CUSTOM__' && (
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Précisez le nom personnalisé *
+                    {t('history.customType', 'Précisez le nom personnalisé')} *
                   </label>
                   <input
                     type="text"
                     required
                     value={customType}
                     onChange={(e) => setCustomType(e.target.value)}
-                    placeholder="ex: Maladie cœliaque, Rupture LCA..."
+                    placeholder="ex: Maladie cœliaque..."
                     className="w-full px-3 py-2 border border-blue-400 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
@@ -470,13 +470,13 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               {formCategory === 'ALLERGIE' && (
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Réaction observée (Optionnel)
+                    {t('history.reaction', 'Réaction observée')} ({t('common.optional', 'Optionnel')})
                   </label>
                   <input
                     type="text"
                     value={formReaction}
                     onChange={(e) => setFormReaction(e.target.value)}
-                    placeholder="ex: Urticaire aiguë, œdème de Quincke, choc anaphylactique..."
+                    placeholder="ex: Urticaire, œdème..."
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
@@ -485,13 +485,13 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               {/* Event Date */}
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Date de l'événement / Diagnostic (Optionnel)
+                  {t('history.eventDate', 'Date de l’événement')} ({t('common.optional', 'Optionnel')})
                 </label>
                 <input
                   type="text"
                   value={formEventDate}
                   onChange={(e) => setFormEventDate(e.target.value)}
-                  placeholder="ex: 2018, Mai 2022 ou YYYY-MM-DD"
+                  placeholder="ex: 2018, Mai 2022..."
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -499,13 +499,13 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               {/* Description / Content */}
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Description / Précisions cliniques
+                  {t('history.description', 'Description / Précisions cliniques')}
                 </label>
                 <textarea
                   rows={3}
                   value={formContent}
                   onChange={(e) => setFormContent(e.target.value)}
-                  placeholder="Circonstances, gravité, traitement reçu, complications..."
+                  placeholder={t('history.description', 'Circonstances, gravité, traitement reçu...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -514,13 +514,13 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               {entryToEdit && (
                 <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-900/50">
                   <label className="block font-bold text-amber-900 dark:text-amber-200 mb-1">
-                    Motif de la modification (Audit)
+                    {t('history.editReason', 'Motif de la modification')}
                   </label>
                   <input
                     type="text"
                     value={editReason}
                     onChange={(e) => setEditReason(e.target.value)}
-                    placeholder="ex: Précision apportée par le patient, nouveau dosage..."
+                    placeholder={t('history.editReasonPlaceholder', 'Précisez la raison de la mise à jour (requis)...')}
                     className="w-full px-3 py-2 border border-amber-300 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                   />
                 </div>
@@ -532,13 +532,13 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                   onClick={() => setIsModalOpen(false)}
                   className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
                 >
-                  Annuler
+                  {t('common.cancel', 'Annuler')}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold cursor-pointer"
                 >
-                  {entryToEdit ? 'Enregistrer les modifications' : 'Ajouter à l\'historique'}
+                  {entryToEdit ? t('common.save', 'Enregistrer les modifications') : t('common.save', 'Ajouter à l’historique')}
                 </button>
               </div>
             </form>
@@ -548,12 +548,15 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
 
       {/* Audit Trail Modal */}
       {viewHistoryModalEntry && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div
+          dir={dir}
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden flex flex-col">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                <History className="w-4 h-4 text-blue-600" />
-                <span>Traçabilité & Historique des modifications</span>
+                <History className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>{t('history.modificationHistory', 'Historique des modifications')}</span>
               </h3>
               <button
                 type="button"
@@ -567,7 +570,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
             <div className="p-5 space-y-4 text-xs max-h-[70vh] overflow-y-auto">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
                 <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-                  Valeur actuelle
+                  {t('history.newValue', 'Valeur actuelle')}
                 </span>
                 <div className="font-extrabold text-slate-900 dark:text-white text-sm mt-1">
                   {viewHistoryModalEntry.type}
@@ -578,30 +581,30 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               </div>
 
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Historique des versions précédentes
+                {t('history.modificationHistory', 'Historique des versions précédentes')}
               </div>
 
               {(!viewHistoryModalEntry.modifications || viewHistoryModalEntry.modifications.length === 0) ? (
-                <div className="text-slate-400 italic">Aucune modification archivée pour cette entrée.</div>
+                <div className="text-slate-400 italic">{t('history.emptyTitle', 'Aucune modification archivée.')}</div>
               ) : (
-                <div className="space-y-3 relative before:absolute before:inset-0 before:left-3.5 before:w-0.5 before:bg-slate-200 dark:before:bg-slate-800">
+                <div className="space-y-3 relative before:absolute before:inset-0 before:start-3.5 before:w-0.5 before:bg-slate-200 dark:before:bg-slate-800">
                   {viewHistoryModalEntry.modifications.map((mod, idx) => (
-                    <div key={mod.id || idx} className="relative pl-8 space-y-1">
-                      <div className="absolute left-2 top-1.5 w-3 h-3 rounded-full bg-blue-600 border-2 border-white dark:border-slate-900" />
-                      <div className="text-slate-500 text-[11px] flex items-center gap-2">
-                        <span>{formatDate(mod.modifiedAt.slice(0, 10))} à {mod.modifiedAt.slice(11, 16)}</span>
-                        <span>• Par {mod.modifiedBy}</span>
+                    <div key={mod.id || idx} className="relative ps-8 space-y-1">
+                      <div className="absolute start-2 top-1.5 w-3 h-3 rounded-full bg-blue-600 border-2 border-white dark:border-slate-900" />
+                      <div className="text-slate-500 text-[11px] flex items-center gap-2" dir="ltr">
+                        <span>{formatDate(mod.modifiedAt.slice(0, 10))} {mod.modifiedAt.slice(11, 16)}</span>
+                        <span>• {mod.modifiedBy}</span>
                       </div>
                       {mod.note && (
                         <div className="text-amber-700 dark:text-amber-400 font-semibold italic text-[11px]">
-                          Motif : {mod.note}
+                          {t('history.editReason', 'Motif')} : {mod.note}
                         </div>
                       )}
                       <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                         <div className="font-bold">{mod.previousType || viewHistoryModalEntry.type}</div>
-                        <div className="mt-1">{mod.previousContent || '(Sans contenu)'}</div>
+                        <div className="mt-1">{mod.previousContent || ''}</div>
                         {mod.previousReaction && (
-                          <div className="text-rose-600 mt-1">Réaction : {mod.previousReaction}</div>
+                          <div className="text-rose-600 mt-1">{t('history.reaction', 'Réaction')} : {mod.previousReaction}</div>
                         )}
                       </div>
                     </div>
@@ -614,9 +617,9 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
               <button
                 type="button"
                 onClick={() => setViewHistoryModalEntry(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl font-bold cursor-pointer"
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl font-bold cursor-pointer text-slate-700 dark:text-slate-300"
               >
-                Fermer
+                {t('common.close', 'Fermer')}
               </button>
             </div>
           </div>

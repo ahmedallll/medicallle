@@ -242,10 +242,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           title={isCollapsed ? t('nav.expandSidebar', 'Déplier le menu') : t('nav.collapseSidebar', 'Réduire le volet')}
         >
           {isCollapsed ? (
-            <ChevronRight className="w-4 h-4" />
+            dir === 'rtl' ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />
           ) : (
             <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
-              <ChevronLeft className="w-4 h-4" />
+              {dir === 'rtl' ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
               <span>{t('nav.collapseSidebar', 'Réduire le volet')}</span>
             </div>
           )}

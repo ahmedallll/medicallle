@@ -25,8 +25,10 @@ import {
 } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { PREDEFINED_HISTORY_TYPES } from '../../services/mockData';
+import { useTranslation } from '../../i18n/LanguageContext';
 
 export const MedicalLibraryCard: React.FC = () => {
+  const { t, language, dir } = useTranslation();
   const [activeTab, setActiveTab] = useState<'TEMPLATES' | 'LABS' | 'HISTORY_TYPES'>('TEMPLATES');
 
   // Clinical Templates State
@@ -91,14 +93,14 @@ export const MedicalLibraryCard: React.FC = () => {
   };
 
   const handleArchiveTemplate = async (id: string) => {
-    if (window.confirm('Voulez-vous archiver ce modèle ?')) {
+    if (window.confirm(t('library.archiveConfirm'))) {
       await StorageRepository.archiveClinicalTemplate(id);
       refreshTemplates();
     }
   };
 
   const handleRestoreDefaults = async () => {
-    if (window.confirm('Réinitialiser les modèles cliniques aux valeurs par défaut fournies ?')) {
+    if (window.confirm(t('library.resetConfirm'))) {
       await StorageRepository.restoreDefaultClinicalTemplates();
       refreshTemplates();
     }
@@ -112,16 +114,16 @@ export const MedicalLibraryCard: React.FC = () => {
   });
 
   return (
-    <div className="p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-6">
+    <div dir={dir} className="p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-indigo-600" />
-            <span>Bibliothèque médicale & Modèles de pratique</span>
+            <span>{t('library.title')}</span>
           </h2>
           <p className="text-xs text-slate-500">
-            Personnalisez vos modèles d'examen, de diagnostic, bilans biologiques et types d'antécédents
+            {t('library.subtitle')}
           </p>
         </div>
 
@@ -134,7 +136,7 @@ export const MedicalLibraryCard: React.FC = () => {
                 className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Modèles par défaut</span>
+                <span>{t('library.resetDefaultTemplates')}</span>
               </button>
               <button
                 type="button"
@@ -142,7 +144,7 @@ export const MedicalLibraryCard: React.FC = () => {
                 className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Nouveau modèle</span>
+                <span>{t('templates.newTemplate')}</span>
               </button>
             </>
           )}
@@ -152,9 +154,9 @@ export const MedicalLibraryCard: React.FC = () => {
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2 text-xs">
         {[
-          { key: 'TEMPLATES', label: 'Modèles cliniques & Examens' },
-          { key: 'LABS', label: 'Catalogue des analyses & Bilans' },
-          { key: 'HISTORY_TYPES', label: 'Types d\'antécédents & Allergies' },
+          { key: 'TEMPLATES', label: t('library.tabTemplates') },
+          { key: 'LABS', label: t('library.tabLabs') },
+          { key: 'HISTORY_TYPES', label: t('library.tabHistory') },
         ].map((tab) => (
           <button
             key={tab.key}
@@ -176,22 +178,22 @@ export const MedicalLibraryCard: React.FC = () => {
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+              <Search className="w-3.5 h-3.5 absolute start-3 top-2.5 text-slate-400" />
               <input
                 type="text"
                 value={searchTemplate}
                 onChange={(e) => setSearchTemplate(e.target.value)}
-                placeholder="Filtrer les modèles..."
-                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
+                placeholder={t('templates.search')}
+                className="w-full ps-8 pe-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
               />
             </div>
 
             <div className="flex items-center gap-1 overflow-x-auto pb-1">
               {[
-                { key: 'ALL', label: 'Tous' },
-                { key: 'EXAMEN_CLINIQUE', label: 'Examen clinique' },
-                { key: 'DIAGNOSTIC', label: 'Diagnostic' },
-                { key: 'COMPTE_RENDU', label: 'Compte rendu' },
+                { key: 'ALL', label: t('templates.all') },
+                { key: 'EXAMEN_CLINIQUE', label: t('templates.exam') },
+                { key: 'DIAGNOSTIC', label: t('templates.diagnosis') },
+                { key: 'COMPTE_RENDU', label: t('templates.report') },
               ].map((c) => (
                 <button
                   key={c.key}
@@ -210,39 +212,39 @@ export const MedicalLibraryCard: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {filteredTemplates.map((t) => (
+            {filteredTemplates.map((tItem) => (
               <div
-                key={t.id}
+                key={tItem.id}
                 className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between space-y-3"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">
-                      {t.title}
+                      {tItem.title}
                     </h4>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 shrink-0">
-                      {t.category}
+                      {tItem.category}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 mt-2 line-clamp-4 whitespace-pre-wrap font-mono">
-                    {t.content}
+                    {tItem.content}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                   <button
                     type="button"
-                    onClick={() => handleOpenEditTemplate(t)}
+                    onClick={() => handleOpenEditTemplate(tItem)}
                     className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 cursor-pointer"
-                    title="Modifier"
+                    title={t('common.edit')}
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleArchiveTemplate(t.id)}
+                    onClick={() => handleArchiveTemplate(tItem.id)}
                     className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
-                    title="Archiver"
+                    title={t('common.delete')}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -259,7 +261,7 @@ export const MedicalLibraryCard: React.FC = () => {
           {/* Panels */}
           <div className="space-y-2">
             <h3 className="font-extrabold text-xs text-slate-900 dark:text-white">
-              Bilans biologiques prédéfinis ({labPanels.length})
+              {language === 'ar' ? 'الباقات والمجموعات المخبرية المعتمدة' : 'Bilans biologiques prédéfinis'} ({labPanels.length})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {labPanels.map((p) => (
@@ -269,8 +271,8 @@ export const MedicalLibraryCard: React.FC = () => {
                 >
                   <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
                     <span>{p.name}</span>
-                    <span className="text-[10px] text-blue-600 font-mono">
-                      {p.testIds.length} test(s)
+                    <span className="text-[10px] text-blue-600 font-mono" dir="ltr">
+                      {p.testIds.length} {language === 'ar' ? 'تحاليل' : 'test(s)'}
                     </span>
                   </div>
                   {p.description && (
@@ -284,33 +286,33 @@ export const MedicalLibraryCard: React.FC = () => {
           {/* Test Catalogue */}
           <div className="space-y-2">
             <h3 className="font-extrabold text-xs text-slate-900 dark:text-white">
-              Catalogue complet des analyses ({labItems.length})
+              {language === 'ar' ? 'الدليل الكامل للتحاليل المخبرية' : 'Catalogue complet des analyses'} ({labItems.length})
             </h3>
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 max-h-72 overflow-y-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-start text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold sticky top-0">
                   <tr>
-                    <th className="py-2 px-3">Code</th>
-                    <th className="py-2 px-3">Nom de l'analyse</th>
-                    <th className="py-2 px-3">Catégorie</th>
-                    <th className="py-2 px-3">Valeurs usuelles</th>
-                    <th className="py-2 px-3">À jeun</th>
+                    <th className="py-2 px-3 text-start">{t('common.code', 'Code')}</th>
+                    <th className="py-2 px-3 text-start">{language === 'ar' ? 'اسم التحليل' : "Nom de l'analyse"}</th>
+                    <th className="py-2 px-3 text-start">{language === 'ar' ? 'الفئة' : 'Catégorie'}</th>
+                    <th className="py-2 px-3 text-start">{language === 'ar' ? 'المعدلات المرجعية' : 'Valeurs usuelles'}</th>
+                    <th className="py-2 px-3 text-start">{language === 'ar' ? 'على الريق' : 'À jeun'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {labItems.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-2 px-3 font-mono font-bold text-slate-900 dark:text-white">
+                      <td className="py-2 px-3 font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
                         {item.code || '—'}
                       </td>
                       <td className="py-2 px-3 font-semibold">{item.name}</td>
                       <td className="py-2 px-3 text-slate-500">{item.category}</td>
-                      <td className="py-2 px-3 text-[11px] text-slate-500">{item.normalRange || '—'}</td>
+                      <td className="py-2 px-3 text-[11px] text-slate-500" dir="ltr">{item.normalRange || '—'}</td>
                       <td className="py-2 px-3">
                         {item.fastingRequired ? (
-                          <span className="text-amber-600 font-bold text-[10px]">Oui</span>
+                          <span className="text-amber-600 font-bold text-[10px]">{language === 'ar' ? 'نعم' : 'Oui'}</span>
                         ) : (
-                          <span className="text-slate-400 text-[10px]">Non</span>
+                          <span className="text-slate-400 text-[10px]">{language === 'ar' ? 'لا' : 'Non'}</span>
                         )}
                       </td>
                     </tr>
@@ -332,12 +334,12 @@ export const MedicalLibraryCard: React.FC = () => {
             >
               <h4 className="font-extrabold text-slate-900 dark:text-white uppercase tracking-wider text-[11px]">
                 {cat === 'ANTECEDENT'
-                  ? 'Antécédents médicaux / chirurgicaux'
+                  ? (language === 'ar' ? 'السوابق الطبية والجراحية' : 'Antécédents médicaux / chirurgicaux')
                   : cat === 'ALLERGIE'
-                  ? 'Allergies & intolérances'
+                  ? (language === 'ar' ? 'الحساسيات والتحسس الدوائي' : 'Allergies & intolérances')
                   : cat === 'PATHOLOGIE'
-                  ? 'Pathologies actives'
-                  : 'Autres informations'} ({list.length})
+                  ? (language === 'ar' ? 'الأمراض والحالات النشطة' : 'Pathologies actives')
+                  : (language === 'ar' ? 'معلومات أخرى' : 'Autres informations')} ({list.length})
               </h4>
               <div className="space-y-1 max-h-48 overflow-y-auto">
                 {list.map((item, idx) => (
@@ -356,53 +358,53 @@ export const MedicalLibraryCard: React.FC = () => {
 
       {/* Template Edit / Create Modal */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div dir={dir} className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg p-5 space-y-4 text-xs">
             <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
-              {templateToEdit ? 'Modifier le modèle clinique' : 'Nouveau modèle clinique'}
+              {templateToEdit ? t('templates.editTemplate') : t('templates.newTemplate')}
             </h3>
 
             <form onSubmit={handleSaveTemplate} className="space-y-3">
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Titre du modèle *
+                  {t('templates.templateTitle')} *
                 </label>
                 <input
                   type="text"
                   required
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
-                  placeholder="ex: Examen cardiologique standard"
+                  placeholder={language === 'ar' ? 'مثال: فحص سريري لأمراض القلب' : 'ex: Examen cardiologique standard'}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
                 />
               </div>
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Catégorie *
+                  {language === 'ar' ? 'الفئة *' : 'Catégorie *'}
                 </label>
                 <select
                   value={formCategory}
                   onChange={(e) => setFormCategory(e.target.value as any)}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 >
-                  <option value="EXAMEN_CLINIQUE">Examen clinique</option>
-                  <option value="DIAGNOSTIC">Diagnostic</option>
-                  <option value="CONSULTATION">Consultation complète</option>
-                  <option value="COMPTE_RENDU">Compte rendu</option>
+                  <option value="EXAMEN_CLINIQUE">{t('templates.exam')}</option>
+                  <option value="DIAGNOSTIC">{t('templates.diagnosis')}</option>
+                  <option value="CONSULTATION">{t('templates.consultation')}</option>
+                  <option value="COMPTE_RENDU">{t('templates.report')}</option>
                 </select>
               </div>
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Contenu texte du modèle *
+                  {t('templates.templateContent')} *
                 </label>
                 <textarea
                   rows={6}
                   required
                   value={formContent}
                   onChange={(e) => setFormContent(e.target.value)}
-                  placeholder="Rédigez le texte médical par défaut..."
+                  placeholder={language === 'ar' ? 'اكتب المحتوى الطبي النموذجي...' : 'Rédigez le texte médical par défaut...'}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-xs"
                 />
               </div>
@@ -413,13 +415,13 @@ export const MedicalLibraryCard: React.FC = () => {
                   onClick={() => setIsEditModalOpen(false)}
                   className="px-4 py-2 border border-slate-300 rounded-xl font-semibold cursor-pointer"
                 >
-                  Annuler
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer"
                 >
-                  Enregistrer
+                  {t('common.save')}
                 </button>
               </div>
             </form>

@@ -214,7 +214,7 @@ function MainContent() {
   });
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const { dir } = useTranslation();
+  const { t, dir } = useTranslation();
 
   useEffect(() => {
     try {
@@ -588,7 +588,7 @@ function MainContent() {
         category: 'navigation',
         action: () => {
           if (role === 'SECRETARY') {
-            alert('L\'accès direct aux ordonnances est réservé aux médecins praticiens.');
+            alert(t('app.doctorOnlyRx'));
             return;
           }
           setActiveModule('prescriptions');
@@ -658,7 +658,7 @@ function MainContent() {
         category: 'navigation',
         action: () => {
           if (role !== 'ADMIN') {
-            alert('La gestion des comptes utilisateurs nécessite les droits Administrateur.');
+            alert(t('app.adminOnlyUsers'));
             return;
           }
           setActiveModule('users');
@@ -682,7 +682,7 @@ function MainContent() {
             handleOpenNewAppointment();
           } else if (activeModule === 'prescriptions') {
             if (role === 'SECRETARY') {
-              alert('La création d\'ordonnance est réservée aux médecins praticiens.');
+              alert(t('app.doctorOnlyRxCreate'));
               return;
             }
             handleOpenNewPrescription();
@@ -729,7 +729,7 @@ function MainContent() {
         category: 'actions',
         action: () => {
           if (role === 'SECRETARY') {
-            alert('La rédaction d\'ordonnance nécessite le rôle Médecin.');
+            alert(t('app.doctorOnlyRxCreate'));
             return;
           }
           handleOpenNewPrescription();

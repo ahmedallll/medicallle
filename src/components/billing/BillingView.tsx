@@ -63,7 +63,7 @@ export const BillingView: React.FC = () => {
   }, 0);
 
   const handleDelete = (id: string) => {
-    if (window.confirm('Voulez-vous vraiment supprimer cet enregistrement de caisse ?')) {
+    if (window.confirm(t('billing.confirmDeleteRecord'))) {
       StorageRepository.deleteBillingRecord(id);
       refreshList();
     }

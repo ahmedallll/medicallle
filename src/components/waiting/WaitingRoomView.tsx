@@ -94,7 +94,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
   const handleCallNext = () => {
     const nextEntry = queue.find((q) => q.status === 'WAITING');
     if (!nextEntry) {
-      alert('Aucun patient en attente dans la file.');
+      alert(t('waiting.noPatientsWaiting'));
       return;
     }
 
@@ -132,7 +132,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
   // Remove entry
   const handleRemove = (id: string) => {
-    if (window.confirm('Retirer ce ticket de la file d\'attente ?')) {
+    if (window.confirm(t('waiting.confirmRemoveQueue'))) {
       StorageRepository.removeFromWaitingQueue(id);
       refreshQueue();
     }
@@ -141,7 +141,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
   // Add walk-in patient
   const handleAddWalkIn = () => {
     if (!selectedWalkInPatient) {
-      alert('Veuillez sélectionner un patient');
+      alert(t('waiting.selectPatientAlert'));
       return;
     }
 

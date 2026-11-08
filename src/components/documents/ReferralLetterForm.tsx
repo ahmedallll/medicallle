@@ -11,6 +11,7 @@ import {
 import { Patient, Consultation } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { calculateAge, formatDate } from '../../utils/formatters';
+import { useTranslation } from '../../i18n/LanguageContext';
 
 interface ReferralLetterFormProps {
   patient: Patient;
@@ -23,34 +24,53 @@ export const ReferralLetterForm: React.FC<ReferralLetterFormProps> = ({
   onGenerateContent,
   doctorName = 'Dr. Praticien',
 }) => {
+  const { t, language, dir } = useTranslation();
   const [letterType, setLetterType] = useState<'ORIGINAL' | 'COPY'>('ORIGINAL');
-  const [salutation, setSalutation] = useState('Cher Confrère,');
+  const [salutation, setSalutation] = useState(language === 'ar' ? 'زميلي العزيز،' : 'Cher Confrère,');
   const [recipientName, setRecipientName] = useState('');
-  const [recipientSpecialty, setRecipientSpecialty] = useState('Cardiologue');
+  const [recipientSpecialty, setRecipientSpecialty] = useState(
+    language === 'ar' ? 'أمراض القلب والشرايين' : 'Cardiologue'
+  );
   const [reason, setReason] = useState('');
   const [clinicalSummary, setClinicalSummary] = useState('');
   const [treatmentGiven, setTreatmentGiven] = useState('');
   const [requestedOpinion, setRequestedOpinion] = useState('');
 
-  const specialties = [
-    'Cardiologue',
-    'Gastro-entérologue',
-    'Pneumologue',
-    'Endocrinologue-Diabétologue',
-    'Néphrologue',
-    'Neurologue',
-    'Rhumatologue',
-    'Ophtalmologue',
-    'ORL (Oto-rhino-laryngologiste)',
-    'Chirurgien général',
-    'Chirurgien orthopédiste',
-    'Gynécologue-Obstétricien',
-    'Pédiatre',
-    'Dermatologue',
-    'Urologue',
-    'Médecin radiologue',
-    'Autre spécialiste',
+  const specialtiesList = [
+    { fr: 'Cardiologue', ar: 'أمراض القلب والشرايين' },
+    { fr: 'Gastro-entérologue', ar: 'أمراض الجهاز الهضمي' },
+    { fr: 'Pneumologue', ar: 'أمراض الرئة والجهاز التنفسي' },
+    { fr: 'Endocrinologue-Diabétologue', ar: 'الغدد الصماء والسكري' },
+    { fr: 'Néphrologue', ar: 'أمراض الكلى' },
+    { fr: 'Neurologue', ar: 'أمراض الأعصاب' },
+    { fr: 'Rhumatologue', ar: 'أمراض المفاصل والروماتيزم' },
+    { fr: 'Ophtalmologue', ar: 'طب وجراحة العيون' },
+    { fr: 'ORL (Oto-rhino-laryngologiste)', ar: 'الأنف والأذن والحنجرة' },
+    { fr: 'Chirurgien général', ar: 'جراحة عامة' },
+    { fr: 'Chirurgien orthopédiste', ar: 'جراحة العظام والمفاصل' },
+    { fr: 'Gynécologue-Obstétricien', ar: 'أمراض النساء والتوليد' },
+    { fr: 'Pédiatre', ar: 'طب الأطفال' },
+    { fr: 'Dermatologue', ar: 'أمراض الجلد' },
+    { fr: 'Urologue', ar: 'المسالك البولية' },
+    { fr: 'Médecin radiologue', ar: 'الأشعة والتصوير الطبي' },
+    { fr: 'Autre spécialiste', ar: 'أخصائي آخر' },
   ];
+
+  const salutationsList = language === 'ar'
+    ? [
+        'زميلي العزيز،',
+        'زميلتي العزيزة،',
+        'السيد الأستاذ،',
+        'السيدة الأستاذة،',
+        'أخي وزميلي العزيز،',
+      ]
+    : [
+        'Cher Confrère,',
+        'Chère Confrère,',
+        'Monsieur le Professeur,',
+        'Madame le Professeur,',
+        'Cher(e) Ami(e) et Confrère,',
+      ];
 
   const handlePrefillFromRecord = () => {
     const db = StorageRepository.getDatabase();
@@ -64,11 +84,11 @@ export const ReferralLetterForm: React.FC<ReferralLetterFormProps> = ({
     let summaryParts: string[] = [];
 
     if (patient.allergies && patient.allergies.length > 0) {
-      summaryParts.push(`Allergies : ${patient.allergies.join(', ')}`);
+      summaryParts.push(`${t('referral.allergies')} : ${patient.allergies.join(', ')}`);
     }
 
     if (patient.chronicDiseases && patient.chronicDiseases.length > 0) {
-      summaryParts.push(`Pathologies chroniques : ${patient.chronicDiseases.join(', ')}`);
+      summaryParts.push(`${t('referral.chronicDiseases')} : ${patient.chronicDiseases.join(', ')}`);
     }
 
     if (patient.currentTreatments) {
@@ -77,7 +97,7 @@ export const ReferralLetterForm: React.FC<ReferralLetterFormProps> = ({
 
     if (latest) {
       if (latest.reason) setReason(latest.reason);
-      let consultDetails = `Dernière consultation le ${formatDate(latest.date.slice(0, 10))} :`;
+      let consultDetails = `${t('referral.lastConsultationOn')} ${formatDate(latest.date.slice(0, 10), language)} :`;
       if (latest.vitals) {
         const v = latest.vitals;
         const vitList = [
@@ -88,24 +108,54 @@ export const ReferralLetterForm: React.FC<ReferralLetterFormProps> = ({
         ].filter(Boolean);
         if (vitList.length > 0) consultDetails += ` [${vitList.join(', ')}]`;
       }
-      if (latest.clinicalExamination) consultDetails += `\nExamen : ${latest.clinicalExamination}`;
-      if (latest.diagnosis) consultDetails += `\nDiagnostic retenu : ${latest.diagnosis}`;
+      if (latest.clinicalExamination) consultDetails += `\n${language === 'ar' ? 'الفحص' : 'Examen'} : ${latest.clinicalExamination}`;
+      if (latest.diagnosis) consultDetails += `\n${language === 'ar' ? 'التشخيص المقترح' : 'Diagnostic retenu'} : ${latest.diagnosis}`;
       summaryParts.push(consultDetails);
     }
 
     setClinicalSummary(summaryParts.join('\n\n'));
-    setRequestedOpinion('Avis spécialisé et conduite à tenir diagnostique et thérapeutique.');
+    setRequestedOpinion(
+      language === 'ar'
+        ? 'الرأي المتخصص والتوجيه التشخيصي والعلاجي المناسب.'
+        : 'Avis spécialisé et conduite à tenir diagnostique et thérapeutique.'
+    );
   };
 
   const handleApplyToDocument = () => {
     const pAge = calculateAge(patient.birthDate);
     const pFullName = `${patient.lastName.toUpperCase()} ${patient.firstName}`;
 
-    const text = `${salutation}${recipientName ? ` Dr. ${recipientName}` : ''}${recipientSpecialty ? ` (${recipientSpecialty})` : ''}
+    let text = '';
+    if (language === 'ar') {
+      text = `${salutation}${recipientName ? ` د. ${recipientName}` : ''}${recipientSpecialty ? ` (${recipientSpecialty})` : ''}
+
+${letterType === 'COPY' ? '[نسخة للإعلام الطبي وحفظ الملف]\n\n' : ''}أوجه إليكم اليوم المريض(ة) الكريم(ة) لإجراء فحص طبي متخصص:
+• الاسم واللقب: ${pFullName}
+• السن: ${pAge} سنة (تاريخ الميلاد: ${formatDate(patient.birthDate, 'ar')})
+• رقم الهاتف: ${patient.phone || 'غير مسجل'}
+
+سبب التوجيه الطبي:
+${reason || 'استشارة متخصصة والتكفل العلاجي المناسب.'}
+
+الملخص السريري، السوابق والفحوصات:
+${clinicalSummary || 'فحص سريري منجز بالعيادة اليوم.'}
+
+العلاج الحالي / المستمر:
+${treatmentGiven || 'لا يوجد علاج خاص مسجل.'}
+
+الهدف من الاستشارة الطبية:
+${requestedOpinion || 'شكراً جزيلاً لتقييمكم المتخصص وتوجيهاتكم الطبية القيمة.'}
+
+شاكرين لكم حسن تعاونكم الطبي والزميلي.
+
+تقبلوا فائق الاحترام والتقدير الزميلي،
+د. ${doctorName}`;
+    } else {
+      text = `${salutation}${recipientName ? ` Dr. ${recipientName}` : ''}${recipientSpecialty ? ` (${recipientSpecialty})` : ''}
 
 ${letterType === 'COPY' ? '[DOUBLE POUR INFORMATION MÉDICALE]\n\n' : ''}Je vous adresse en consultation ce jour le (la) patient(e) :
 • Nom et Prénom : ${pFullName}
-• Âge : ${pAge} ans (né(e) le ${formatDate(patient.birthDate)})
+• Âge : ${pAge} ans (né(e) le ${formatDate(patient.birthDate, 'fr')})
 • Téléphone : ${patient.phone || 'Non renseigné'}
 
 MOTIF DE L'ORIENTATION :
@@ -124,6 +174,7 @@ En vous remerciant vivement pour votre collaboration confraternelle.
 
 Bien cordialement,
 Dr. ${doctorName}`;
+    }
 
     onGenerateContent(text, {
       letterType,
@@ -138,14 +189,14 @@ Dr. ${doctorName}`;
   };
 
   return (
-    <div className="space-y-4 rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/30 dark:bg-indigo-950/20 p-4 text-xs">
+    <div dir={dir} className="space-y-4 rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/30 dark:bg-indigo-950/20 p-4 text-xs">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-100 dark:border-indigo-900/60 pb-3">
         <div>
           <span className="font-extrabold text-xs text-indigo-950 dark:text-indigo-100 block">
-            Assistant de rédaction structurée — Lettre d'orientation
+            {t('referral.title')}
           </span>
           <span className="text-[11px] text-slate-500">
-            Remplissage guidé et pré-remplissage automatique basé sur le dossier médical du patient
+            {t('referral.subtitle')}
           </span>
         </div>
 
@@ -155,56 +206,59 @@ Dr. ${doctorName}`;
           className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer self-start sm:self-auto"
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Pré-remplir depuis le dossier</span>
+          <span>{t('referral.prefillBtn')}</span>
         </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Type de lettre
+            {language === 'ar' ? 'نوع الوثيقة' : 'Type de lettre'}
           </label>
           <select
             value={letterType}
             onChange={(e) => setLetterType(e.target.value as any)}
             className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold"
           >
-            <option value="ORIGINAL">Lettre originale</option>
-            <option value="COPY">Double / Copie confrère</option>
+            <option value="ORIGINAL">{t('referral.typeOriginal')}</option>
+            <option value="COPY">{t('referral.typeCopy')}</option>
           </select>
         </div>
 
         <div>
           <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Formule d'appel
+            {t('referral.salutation')}
           </label>
           <select
             value={salutation}
             onChange={(e) => setSalutation(e.target.value)}
             className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
           >
-            <option value="Cher Confrère,">Cher Confrère,</option>
-            <option value="Chère Confrère,">Chère Confrère,</option>
-            <option value="Monsieur le Professeur,">Monsieur le Professeur,</option>
-            <option value="Madame le Professeur,">Madame le Professeur,</option>
-            <option value="Cher(e) Ami(e) et Confrère,">Cher(e) Ami(e) et Confrère,</option>
+            {salutationsList.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
           </select>
         </div>
 
         <div>
           <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Spécialité du destinataire *
+            {t('referral.recipientSpecialty')} *
           </label>
           <select
             value={recipientSpecialty}
             onChange={(e) => setRecipientSpecialty(e.target.value)}
             className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold"
           >
-            {specialties.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
+            {specialtiesList.map((s) => {
+              const label = language === 'ar' ? s.ar : s.fr;
+              return (
+                <option key={s.fr} value={label}>
+                  {label}
+                </option>
+              );
+            })}
           </select>
         </div>
       </div>
@@ -212,26 +266,30 @@ Dr. ${doctorName}`;
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Nom du confrère destinataire (Optionnel)
+            {t('referral.recipientName')}
           </label>
           <input
             type="text"
             value={recipientName}
             onChange={(e) => setRecipientName(e.target.value)}
-            placeholder="ex: Kaci, Touati, Dr. ..."
+            placeholder={language === 'ar' ? 'مثال: د. كاسي، د. تواتي...' : 'ex: Kaci, Touati, Dr. ...'}
             className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
           />
         </div>
 
         <div>
           <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Motif précis de l'orientation *
+            {t('referral.reason')} *
           </label>
           <input
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="ex: Suspicion d'insuffisance coronarienne, bilan de nodule thyroïdien..."
+            placeholder={
+              language === 'ar'
+                ? 'مثال: اشتباه في قصور الشرايين التاجية، فحص عقدة الغدة الدرقية...'
+                : "ex: Suspicion d'insuffisance coronarienne, bilan de nodule thyroïdien..."
+            }
             className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold"
           />
         </div>
@@ -239,13 +297,17 @@ Dr. ${doctorName}`;
 
       <div>
         <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-          Synthèse clinique, antécédents et examen
+          {t('referral.clinicalSummary')}
         </label>
         <textarea
           rows={3}
           value={clinicalSummary}
           onChange={(e) => setClinicalSummary(e.target.value)}
-          placeholder="Résumé des symptômes, résultats d'examens déjà réalisés..."
+          placeholder={
+            language === 'ar'
+              ? 'ملخص الأعراض السريرية، نتائج الفحوصات المنجزة سابقاً...'
+              : "Résumé des symptômes, résultats d'examens déjà réalisés..."
+          }
           className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
         />
       </div>
@@ -253,26 +315,30 @@ Dr. ${doctorName}`;
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Traitement en cours
+            {t('referral.treatmentGiven')}
           </label>
           <input
             type="text"
             value={treatmentGiven}
             onChange={(e) => setTreatmentGiven(e.target.value)}
-            placeholder="Médicaments actuels..."
+            placeholder={language === 'ar' ? 'الأدوية والعلاجات الحالية...' : 'Médicaments actuels...'}
             className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
           />
         </div>
 
         <div>
           <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Avis ou geste spécialisé demandé
+            {t('referral.requestedOpinion')}
           </label>
           <input
             type="text"
             value={requestedOpinion}
             onChange={(e) => setRequestedOpinion(e.target.value)}
-            placeholder="ex: Échographie Doppler, avis chirurgical..."
+            placeholder={
+              language === 'ar'
+                ? 'مثال: تخطيط صدى الدوبلر، استشارة جراحية...'
+                : 'ex: Échographie Doppler, avis chirurgical...'
+            }
             className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
           />
         </div>
@@ -285,7 +351,7 @@ Dr. ${doctorName}`;
           className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
         >
           <Send className="w-3.5 h-3.5" />
-          <span>Générer et insérer dans la lettre</span>
+          <span>{t('referral.generateBtn')}</span>
         </button>
       </div>
     </div>

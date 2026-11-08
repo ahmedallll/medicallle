@@ -1,17 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import {
   Search,
-  Check,
   Plus,
   BookmarkPlus,
-  Trash2,
-  Layers,
-  Sparkles,
-  AlertCircle,
-  Filter,
 } from 'lucide-react';
 import { LabAnalysisItem, LabPanel, LabCategory } from '../../types';
 import { StorageRepository } from '../../services/storage';
+import { useTranslation } from '../../i18n/LanguageContext';
 
 interface LabRequestSelectorProps {
   selectedTestIds: string[];
@@ -28,6 +23,7 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
   patientName = '[NOM DU PATIENT]',
   patientAge = 35,
 }) => {
+  const { t, language, dir } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<LabCategory | 'ALL'>('ALL');
   const [isNewPanelModalOpen, setIsNewPanelModalOpen] = useState(false);
@@ -38,12 +34,12 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
   const [panels, setPanels] = useState<LabPanel[]>(() => StorageRepository.getLabPanels());
 
   const categories: Array<{ key: LabCategory | 'ALL'; label: string }> = [
-    { key: 'ALL', label: 'Toutes les analyses' },
-    { key: 'HEMATOLOGIE', label: 'Hématologie' },
-    { key: 'BIOCHIMIE', label: 'Biochimie' },
-    { key: 'IMMUNOLOGIE', label: 'Immunologie / Sérologie' },
-    { key: 'HORMONOLOGIE', label: 'Hormonologie' },
-    { key: 'MICROBIOLOGIE', label: 'Microbiologie / Urines' },
+    { key: 'ALL', label: t('laboratory.catAll', 'Toutes les analyses') },
+    { key: 'HEMATOLOGIE', label: t('laboratory.catHematology', 'Hématologie') },
+    { key: 'BIOCHIMIE', label: t('laboratory.catBiochemistry', 'Biochimie') },
+    { key: 'IMMUNOLOGIE', label: t('laboratory.catImmunology', 'Immunologie / Sérologie') },
+    { key: 'HORMONOLOGIE', label: t('laboratory.catHormonology', 'Hormonologie') },
+    { key: 'MICROBIOLOGIE', label: t('laboratory.catMicrobiology', 'Microbiologie / Urines') },
   ];
 
   const filteredTests = useMemo(() => {
@@ -60,7 +56,12 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
 
   const generateFormattedText = (testIds: string[]) => {
     const selectedItems = catalogue.filter((item) => testIds.includes(item.id));
+    const isAr = language === 'ar';
+
     if (selectedItems.length === 0) {
+      if (isAr) {
+        return `يرجى إجراء الفحوصات البيولوجية التالية للمريض(ة) ${patientName} (${patientAge} سنة) :\n\n(لم يتم تحديد أي تحليل اليوم)\n\nيُشترط الصيام عند الاقتضاء.`;
+      }
       return `Prière d'effectuer pour le (la) patient(e) ${patientName} (${patientAge} ans) le bilan biologique suivant :\n\n(Aucune analyse sélectionnée ce jour)\n\nÀ jeun impératif le cas échéant.`;
     }
 
@@ -71,26 +72,41 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
       grouped[cat].push(item);
     }
 
-    const catTitles: Record<string, string> = {
-      HEMATOLOGIE: 'HÉMATOLOGIE',
-      BIOCHIMIE: 'BIOCHIMIE',
-      IMMUNOLOGIE: 'IMMUNOLOGIE & SÉROLOGIE',
-      HORMONOLOGIE: 'HORMONOLOGIE',
-      MICROBIOLOGIE: 'MICROBIOLOGIE & URINES',
-      AUTRE: 'AUTRES ANALYSES',
-    };
+    const catTitles: Record<string, string> = isAr
+      ? {
+          HEMATOLOGIE: 'أمراض الدم (HÉMATOLOGIE)',
+          BIOCHIMIE: 'الكيمياء الحيوية (BIOCHIMIE)',
+          IMMUNOLOGIE: 'المناعة والأمصال (IMMUNOLOGIE & SÉROLOGIE)',
+          HORMONOLOGIE: 'الهرمونات (HORMONOLOGIE)',
+          MICROBIOLOGIE: 'الأحياء الدقيقة والبول (MICROBIOLOGIE & URINES)',
+          AUTRE: 'تحاليل أخرى (AUTRES ANALYSES)',
+        }
+      : {
+          HEMATOLOGIE: 'HÉMATOLOGIE',
+          BIOCHIMIE: 'BIOCHIMIE',
+          IMMUNOLOGIE: 'IMMUNOLOGIE & SÉROLOGIE',
+          HORMONOLOGIE: 'HORMONOLOGIE',
+          MICROBIOLOGIE: 'MICROBIOLOGIE & URINES',
+          AUTRE: 'AUTRES ANALYSES',
+        };
 
-    let text = `Prière d'effectuer pour le (la) patient(e) ${patientName} (${patientAge} ans) le bilan biologique suivant :\n\n`;
+    let text = isAr
+      ? `يرجى إجراء الفحوصات البيولوجية التالية للمريض(ة) ${patientName} (${patientAge} سنة) :\n\n`
+      : `Prière d'effectuer pour le (la) patient(e) ${patientName} (${patientAge} ans) le bilan biologique suivant :\n\n`;
 
     for (const [cat, items] of Object.entries(grouped)) {
       text += `--- ${catTitles[cat] || cat} ---\n`;
       for (const item of items) {
-        text += `• ${item.name}${item.fastingRequired ? ' (À jeun)' : ''}\n`;
+        const fasting = item.fastingRequired ? (isAr ? ' (صائم)' : ' (À jeun)') : '';
+        text += `• ${item.name}${fasting}\n`;
       }
       text += '\n';
     }
 
-    text += `Remarque : Prélèvement à jeun le cas échéant.\nRésultats à transmettre au cabinet médical pour interprétation.`;
+    text += isAr
+      ? `ملاحظة: الصيام إلزامي عند الاقتضاء.\nيرجى تسليم النتائج إلى العيادة الطبية للتفسير والمتابعة.`
+      : `Remarque : Prélèvement à jeun le cas échéant.\nRésultats à transmettre au cabinet médical pour interprétation.`;
+
     return text;
   };
 
@@ -106,7 +122,6 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
   };
 
   const handleApplyPanel = (panel: LabPanel) => {
-    // Add all tests from the panel to current selection (no duplicates)
     const set = new Set([...selectedTestIds, ...panel.testIds]);
     const next = Array.from(set);
     onChangeSelectedTestIds(next);
@@ -139,15 +154,15 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
   };
 
   return (
-    <div className="space-y-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/30 dark:bg-blue-950/20 p-4">
+    <div dir={dir} className="space-y-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/30 dark:bg-blue-950/20 p-4">
       {/* Top Banner & Quick Panels */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-blue-100 dark:border-blue-900/60 pb-3">
         <div>
           <span className="font-extrabold text-xs text-blue-950 dark:text-blue-100 block">
-            Catalogue d'analyses & Bilans prédéfinis
+            {t('laboratory.title', "Catalogue d'analyses & Bilans prédéfinis")}
           </span>
           <span className="text-[11px] text-slate-500">
-            {selectedTestIds.length} analyse(s) sélectionnée(s)
+            {selectedTestIds.length} {t('laboratory.selectedCount', 'analyses sélectionnées')}
           </span>
         </div>
 
@@ -160,14 +175,14 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
                 className="px-2.5 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <BookmarkPlus className="w-3.5 h-3.5" />
-                <span>Mémoriser comme bilan</span>
+                <span>{t('laboratory.saveAsPanel', 'Mémoriser comme bilan')}</span>
               </button>
               <button
                 type="button"
                 onClick={handleClearSelection}
                 className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-bold cursor-pointer"
               >
-                Tout décocher
+                {t('common.all', 'Tout décocher')}
               </button>
             </>
           )}
@@ -177,7 +192,7 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
       {/* Reusable Predefined Panels */}
       <div>
         <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1.5">
-          Appliquer un bilan standard en un clic :
+          {t('laboratory.savedPanels', 'Appliquer un bilan standard en un clic')} :
         </span>
         <div className="flex items-center gap-1.5 flex-wrap">
           {panels.map((p) => (
@@ -197,20 +212,20 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
       {/* Filter and Search */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div className="sm:col-span-2 relative">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute start-3 top-2.5 text-slate-400 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Rechercher une analyse (NFS, Glycémie, Créatinine, TSH...)"
-            className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
+            placeholder={t('laboratory.search', 'Rechercher une analyse ou un code...')}
+            className="w-full ps-8 pe-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
           />
         </div>
 
         <select
           value={selectedCategory}
           onChange={(e) => setSelectedCategory(e.target.value as any)}
-          className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold"
+          className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
         >
           {categories.map((c) => (
             <option key={c.key} value={c.key}>
@@ -224,7 +239,7 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto p-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
         {filteredTests.length === 0 ? (
           <div className="col-span-2 p-4 text-center text-slate-400 text-xs italic">
-            Aucune analyse trouvée pour votre recherche.
+            {t('topbar.noResults', 'Aucune analyse trouvée pour votre recherche.')}
           </div>
         ) : (
           filteredTests.map((item) => {
@@ -248,8 +263,8 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
                   <span className="truncate">{item.name}</span>
                 </div>
                 {item.fastingRequired && (
-                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold ml-1 shrink-0">
-                    À jeun
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold ms-1 shrink-0">
+                    {t('laboratory.fastingNotice', 'À jeun')}
                   </span>
                 )}
               </label>
@@ -260,39 +275,42 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
 
       {/* Modal to Save Custom Panel */}
       {isNewPanelModalOpen && (
-        <div className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div
+          dir={dir}
+          className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-5 space-y-4 text-xs">
             <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
-              Enregistrer comme bilan personnalisé
+              {t('laboratory.saveAsPanel', 'Enregistrer comme bilan type')}
             </h3>
             <p className="text-slate-500">
-              Ce pack contiendra les {selectedTestIds.length} analyse(s) actuellement sélectionnées.
+              {selectedTestIds.length} {t('laboratory.selectedCount', 'analyses sélectionnées')}
             </p>
 
             <form onSubmit={handleSaveCustomPanel} className="space-y-3">
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Nom du bilan *
+                  {t('laboratory.newPanelName', 'Nom du bilan type')} *
                 </label>
                 <input
                   type="text"
                   required
                   value={newPanelName}
                   onChange={(e) => setNewPanelName(e.target.value)}
-                  placeholder="ex: Bilan suivi hypertension, Bilan fatigue..."
+                  placeholder={t('laboratory.newPanelName', 'Nom du bilan type...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Description (Optionnel)
+                  {t('laboratory.newPanelDesc', 'Description')} ({t('common.optional', 'Optionnel')})
                 </label>
                 <input
                   type="text"
                   value={newPanelDescription}
                   onChange={(e) => setNewPanelDescription(e.target.value)}
-                  placeholder="ex: Recommandé tous les 6 mois..."
+                  placeholder={t('laboratory.newPanelDesc', 'Description du bilan type...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -301,15 +319,15 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsNewPanelModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 rounded-xl font-semibold"
+                  className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
                 >
-                  Annuler
+                  {t('common.cancel', 'Annuler')}
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold cursor-pointer"
                 >
-                  Sauvegarder le bilan
+                  {t('common.save', 'Sauvegarder le bilan')}
                 </button>
               </div>
             </form>

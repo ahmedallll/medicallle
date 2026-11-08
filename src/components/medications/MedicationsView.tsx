@@ -42,7 +42,7 @@ export const MedicationsView: React.FC = () => {
   };
 
   const handleDelete = (id: string) => {
-    if (window.confirm('Voulez-vous vraiment supprimer ce médicament du catalogue ?')) {
+    if (window.confirm(t('medications.confirmDelete'))) {
       StorageRepository.deleteMedication(id);
       refreshList();
     }

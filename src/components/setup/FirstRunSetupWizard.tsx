@@ -57,7 +57,7 @@ const ALGERIAN_WILAYAS = [
 ];
 
 export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardProps) {
-  const { t } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -68,7 +68,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
   // Step 1: Cabinet Information
   const [clinicName, setClinicName] = useState('');
   const [doctorName, setDoctorName] = useState('');
-  const [specialty, setSpecialty] = useState('Médecine Générale');
+  const [specialty, setSpecialty] = useState(language === 'ar' ? 'طب عام' : 'Médecine Générale');
   const [wilaya, setWilaya] = useState('16 - Alger');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
@@ -89,15 +89,15 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
   const validateStep1 = (): boolean => {
     setError(null);
     if (!clinicName.trim()) {
-      setError('Veuillez saisir le nom du cabinet médical.');
+      setError(t('setup.missingClinic'));
       return false;
     }
     if (!doctorName.trim()) {
-      setError('Veuillez saisir le nom complet du médecin.');
+      setError(t('setup.missingDoctor'));
       return false;
     }
     if (!phone.trim()) {
-      setError('Veuillez saisir le numéro de téléphone du cabinet.');
+      setError(t('setup.missingPhone'));
       return false;
     }
     return true;
@@ -106,19 +106,19 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
   const validateStep3 = (): boolean => {
     setError(null);
     if (!username.trim()) {
-      setError("Veuillez saisir le nom d'utilisateur administrateur.");
+      setError(language === 'ar' ? 'يرجى إدخال اسم مستخدم المشرف.' : "Veuillez saisir le nom d'utilisateur administrateur.");
       return false;
     }
     if (!adminFullName.trim()) {
-      setError("Veuillez saisir le nom complet de l'administrateur.");
+      setError(language === 'ar' ? 'يرجى إدخال الاسم الكامل للمشرف.' : "Veuillez saisir le nom complet de l'administrateur.");
       return false;
     }
     if (!password || password.length < 10) {
-      setError('Le mot de passe doit contenir au moins 10 caractères.');
+      setError(language === 'ar' ? 'يجب أن تحتوي كلمة المرور على 10 أحرف على الأقل.' : 'Le mot de passe doit contenir au moins 10 caractères.');
       return false;
     }
     if (password !== confirmPassword) {
-      setError('Les mots de passe ne correspondent pas.');
+      setError(language === 'ar' ? 'كلمتا المرور غير متطابقتين.' : 'Les mots de passe ne correspondent pas.');
       return false;
     }
     return true;
@@ -270,7 +270,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
   };
 
   return (
-    <div className="min-h-dvh medical-canvas-bg flex flex-col justify-between p-4 sm:p-6 lg:p-8 overflow-y-auto">
+    <div dir={dir} className="min-h-dvh medical-canvas-bg flex flex-col justify-between p-4 sm:p-6 lg:p-8 overflow-y-auto">
       {/* Top Header & Branding */}
       <header className="w-full max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 pb-6 pt-2 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
@@ -278,7 +278,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
         </div>
         <div className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
           <BadgeCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-          <span>Première Installation</span>
+          <span>{language === 'ar' ? 'التثبيت لأول مرة' : 'Première Installation'}</span>
         </div>
       </header>
 
@@ -298,7 +298,9 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
               >
                 1
               </div>
-              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Cabinet</span>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">
+                {language === 'ar' ? 'العيادة' : 'Cabinet'}
+              </span>
             </div>
 
             <div className={`flex-1 h-1 mx-2 rounded transition-colors ${step >= 2 ? 'bg-gradient-to-r from-[#1265F4] to-[#087FCB]' : 'bg-slate-200 dark:bg-slate-800'}`} />
@@ -314,7 +316,9 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
               >
                 2
               </div>
-              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Logo</span>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">
+                {language === 'ar' ? 'الشعار' : 'Logo'}
+              </span>
             </div>
 
             <div className={`flex-1 h-1 mx-2 rounded transition-colors ${step >= 3 ? 'bg-gradient-to-r from-[#087FCB] to-[#08B89B]' : 'bg-slate-200 dark:bg-slate-800'}`} />
@@ -330,7 +334,9 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
               >
                 3
               </div>
-              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Admin</span>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">
+                {language === 'ar' ? 'المشرف' : 'Admin'}
+              </span>
             </div>
 
             <div className={`flex-1 h-1 mx-2 rounded transition-colors ${step >= 4 ? 'bg-gradient-to-r from-[#08B89B] to-[#10B981]' : 'bg-slate-200 dark:bg-slate-800'}`} />
@@ -346,7 +352,9 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
               >
                 4
               </div>
-              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Confirmation</span>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">
+                {language === 'ar' ? 'التأكيد' : 'Confirmation'}
+              </span>
             </div>
           </div>
         </div>
@@ -837,12 +845,12 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                   className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>Imprimer la fiche</span>
+                  <span>{language === 'ar' ? 'طباعة البطاقة' : 'Imprimer la fiche'}</span>
                 </button>
               </div>
 
               {/* Mandatory acknowledgement */}
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 text-left">
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 text-start">
                 <label className="flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
@@ -851,7 +859,8 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                     className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
                   />
                   <span>
-                    <strong>Attestation obligatoire :</strong> J'atteste avoir noté, téléchargé ou imprimé ce code de secours unique et je m'engage à le conserver dans un lieu sécurisé et confidentiel.
+                    <strong>{language === 'ar' ? 'إقرار إلزامي: ' : 'Attestation obligatoire : '}</strong>
+                    {t('setup.acknowledgeCheck')}
                   </span>
                 </label>
               </div>
@@ -863,7 +872,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                   disabled={!isAcknowledged}
                   className="w-full py-3 text-xs font-bold text-white btn-brand-primary rounded-xl disabled:opacity-40 transition-all cursor-pointer shadow-lg shadow-blue-500/20"
                 >
-                  Terminer la configuration et ouvrir MediFlow DZ
+                  {t('setup.finishBtn')}
                 </button>
               </div>
             </div>
@@ -880,7 +889,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                   className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
-                  <span>Retour</span>
+                  <span>{language === 'ar' ? 'السابق' : 'Retour'}</span>
                 </button>
               ) : <div />}
 
@@ -913,7 +922,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                   onClick={handleNextStep}
                   className="px-6 py-2.5 text-xs font-bold text-white btn-brand-primary rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
                 >
-                  <span>Étape suivante</span>
+                  <span>{language === 'ar' ? 'المرحلة التالية' : 'Étape suivante'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               )}
@@ -926,11 +935,11 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                   className="px-8 py-2.5 text-xs font-bold text-white btn-brand-primary disabled:opacity-50 rounded-xl flex items-center gap-2 transition-all shadow-md shadow-emerald-500/20 cursor-pointer"
                 >
                   {isSubmitting ? (
-                    <span>Initialisation en cours...</span>
+                    <span>{language === 'ar' ? 'جاري التهيئة...' : 'Initialisation en cours...'}</span>
                   ) : (
                     <>
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Confirmer et initialiser le cabinet</span>
+                      <span>{language === 'ar' ? 'تأكيد وتهيئة العيادة' : 'Confirmer et initialiser le cabinet'}</span>
                     </>
                   )}
                 </button>

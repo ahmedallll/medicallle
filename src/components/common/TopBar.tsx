@@ -146,13 +146,12 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="w-full ps-9 pe-10 py-1.5 bg-slate-100/90 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-[#1265F4] focus:ring-2 focus:ring-[#1265F4]/20 transition-all"
             />
             <kbd
-              title="Raccourci: F2 pour rechercher un patient"
+              title={language === 'ar' ? 'اختصار: F2 للبحث عن مريض' : 'Raccourci: F2 pour rechercher un patient'}
               className="absolute end-2.5 text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-300/80 dark:border-slate-700 pointer-events-none select-none"
             >
               F2
             </kbd>
           </div>
-
 
           {/* Results Dropdown */}
           {showDropdown && (
@@ -182,15 +181,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                           {p.fullName}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1 font-medium">
-                          <span className="font-mono text-[#1265F4] dark:text-[#08B89B] font-bold">{p.reference}</span>
+                          <span className="font-mono text-[#1265F4] dark:text-[#08B89B] font-bold" dir="ltr">{p.reference}</span>
                           <span>•</span>
-                          <span>{p.phone || 'Pas de téléphone'}</span>
+                          <span dir="ltr">{p.phone || (language === 'ar' ? 'لا يوجد هاتف' : 'Pas de téléphone')}</span>
                           <span>•</span>
-                          <span>{calculateAge(p.birthDate)} ans</span>
+                          <span dir="ltr">{calculateAge(p.birthDate)} {language === 'ar' ? 'سنة' : 'ans'}</span>
                         </div>
                       </div>
                       <span className="text-xs font-bold text-[#1265F4] dark:text-[#08B89B] group-hover:translate-x-1 transition-transform shrink-0 whitespace-nowrap">
-                        Ouvrir dossier →
+                        {language === 'ar' ? 'فتح الملف ←' : 'Ouvrir dossier →'}
                       </span>
                     </button>
                   ))}
@@ -207,7 +206,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={onOpenAIAssistant}
             className="w-8 h-8 flex items-center justify-center bg-gradient-to-r from-blue-600 via-teal-600 to-emerald-600 hover:opacity-95 text-white rounded-lg shadow-sm transition-all cursor-pointer active:scale-95 shrink-0"
-            title="Assistant IA MediFlow"
+            title={language === 'ar' ? 'المساعد الذكي MediFlow' : 'Assistant IA MediFlow'}
           >
             <Bot className="w-4 h-4" />
           </button>
@@ -265,7 +264,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={toggleTheme}
             className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-            title="Thème Clair / Sombre"
+            title={language === 'ar' ? 'الوضع المضيء / الداكن' : 'Thème Clair / Sombre'}
           >
             {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
           </button>
@@ -276,7 +275,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={onOpenShortcutsHelp}
               className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-              title="Guide des Raccourcis Clavier (F1)"
+              title={language === 'ar' ? 'دليل اختصارات لوحة المفاتيح (F1)' : 'Guide des Raccourcis Clavier (F1)'}
             >
               <Keyboard className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
             </button>

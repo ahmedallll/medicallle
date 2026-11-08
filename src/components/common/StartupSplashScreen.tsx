@@ -45,6 +45,7 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
   const [inputKey, setInputKey] = useState<string>('');
   const [localSubmitting, setLocalSubmitting] = useState<boolean>(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [isCopied, setIsCopied] = useState<boolean>(false);
 
   // Derive active submission state
   const isSubmitting = localSubmitting || isActivating;
@@ -154,11 +155,11 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
           </div>
 
           <h1 className="mb-2 text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900">
-            Licence activée avec succès !
+            {t('license.activatedSuccess')}
           </h1>
 
           <p className="mx-auto max-w-sm text-xs leading-relaxed text-slate-500">
-            Préparation de votre espace de travail MediFlow DZ...
+            {t('license.activatedDesc')}
           </p>
 
           <div className="mx-auto mt-6 h-1 w-40 overflow-hidden rounded-full bg-slate-100">
@@ -218,10 +219,10 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
               <MediFlowLogo size={44} />
             </div>
             <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-              Activez votre licence
+              {t('license.title')}
             </h1>
             <p className="text-xs md:text-sm text-slate-500 mt-1.5">
-              Entrez votre clé de licence pour commencer.
+              {t('license.subtitle')}
             </p>
           </div>
 
@@ -240,7 +241,7 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
                 htmlFor="splash-license-key-input"
                 className="block text-xs font-bold text-slate-500 uppercase tracking-wider"
               >
-                Clé de licence
+                {t('license.keyLabel')}
               </label>
               <div className="relative flex items-center">
                 <input
@@ -269,30 +270,13 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
-                  <span>Vérification de la licence...</span>
+                  <span>{t('license.verifying')}</span>
                 </>
               ) : (
-                <span>Activer MediFlow DZ</span>
+                <span>{t('license.activateBtn')}</span>
               )}
             </button>
           </form>
-
-          {deviceId && (
-            <div className="mt-6 pt-5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span className="truncate max-w-[320px] font-mono text-[11px]">
-                Identifiant de l'appareil: <strong className="text-slate-700">{deviceId}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(deviceId);
-                }}
-                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
-              >
-                Copier
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>

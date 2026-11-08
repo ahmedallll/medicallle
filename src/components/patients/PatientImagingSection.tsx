@@ -10,13 +10,11 @@ import {
   X,
   Upload,
   AlertCircle,
-  ExternalLink,
-  Layers,
-  Sparkles,
 } from 'lucide-react';
 import { Patient, MedicalAttachment, ImagingModality } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { formatDate } from '../../utils/formatters';
+import { useTranslation } from '../../i18n/LanguageContext';
 
 interface PatientImagingSectionProps {
   patient: Patient;
@@ -29,6 +27,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   consultationId,
   onRefresh,
 }) => {
+  const { t, language, dir } = useTranslation();
   const [attachments, setAttachments] = useState<MedicalAttachment[]>(() =>
     StorageRepository.getMedicalAttachments(patient.id, consultationId)
   );
@@ -62,7 +61,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
     if (!file) return;
 
     if (file.size > 25 * 1024 * 1024) {
-      setError('Le fichier dépasse la taille maximale autorisée (25 Mo).');
+      setError(t('imaging.fileSizeError', 'Le fichier dépasse la taille maximale autorisée (25 Mo).'));
       return;
     }
 
@@ -79,12 +78,12 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
     setError(null);
 
     if (!selectedFile || !fileBase64) {
-      setError('Veuillez sélectionner un fichier image ou document PDF.');
+      setError(t('imaging.noFileError', 'Veuillez sélectionner un fichier image ou document PDF.'));
       return;
     }
 
     if (!anatomicalRegion.trim()) {
-      setError('Veuillez préciser la région anatomique examinée.');
+      setError(t('common.required', 'Veuillez préciser la région anatomique examinée.'));
       return;
     }
 
@@ -104,7 +103,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
     });
 
     if (!res.success) {
-      setError(res.error || 'Erreur lors de l\'enregistrement de l\'imagerie.');
+      setError(res.error || t('common.error', "Erreur lors de l'enregistrement de l'imagerie."));
       return;
     }
 
@@ -118,33 +117,33 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm('Voulez-vous supprimer ce document d\'imagerie ?')) {
+    if (window.confirm(t('imaging.deleteConfirm', "Voulez-vous supprimer ce document d'imagerie ?"))) {
       await StorageRepository.deleteMedicalAttachment(id);
       refreshList();
     }
   };
 
   const modalityLabels: Record<ImagingModality, string> = {
-    ECHOGRAPHIE: 'Échographie',
-    RADIOGRAPHIE: 'Radiographie',
-    SCANNER_TDM: 'Scanner TDM',
-    IRM: 'IRM',
-    MAMMOGRAPHIE: 'Mammographie',
-    ECG_TRACÉ: 'Tracé ECG',
-    AUTRE: 'Autre document',
+    ECHOGRAPHIE: t('imaging.modalities.ECHOGRAPHIE', 'Échographie'),
+    RADIOGRAPHIE: t('imaging.modalities.RADIOGRAPHIE', 'Radiographie standard'),
+    SCANNER_TDM: t('imaging.modalities.SCANNER', 'Scanner (TDM)'),
+    IRM: t('imaging.modalities.IRM', 'IRM'),
+    MAMMOGRAPHIE: t('imaging.modalities.MAMMOGRAPHIE', 'Mammographie'),
+    ECG_TRACÉ: 'ECG',
+    AUTRE: t('imaging.modalities.AUTRE', 'Autre document'),
   };
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-            <FileImage className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-            <span>Imagerie médicale & Pièces jointes</span>
+            <FileImage className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span>{t('imaging.title', 'Imagerie Médicale & Pièces Jointes')}</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Radiographies, échographies, scanners, comptes rendus et tracés ECG numérisés
+            {t('imaging.subtitle', "Radiographies, échographies, scanners, IRM et comptes-rendus d'examens")}
           </p>
         </div>
 
@@ -161,10 +160,10 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
             setError(null);
             setIsUploadModalOpen(true);
           }}
-          className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer self-start sm:self-auto"
+          className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>Ajouter une imagerie</span>
+          <span>{t('imaging.addBtn', 'Ajouter un document d’imagerie')}</span>
         </button>
       </div>
 
@@ -173,10 +172,10 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
         <div className="p-12 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-400 text-xs space-y-2">
           <FileImage className="w-10 h-10 mx-auto opacity-40 text-slate-400" />
           <div className="font-bold text-slate-600 dark:text-slate-300">
-            Aucun cliché ni document d'imagerie rattaché à ce dossier
+            {t('imaging.emptyTitle', 'Aucun examen d’imagerie enregistré')}
           </div>
           <p className="max-w-md mx-auto text-[11px]">
-            Vous pouvez numériser ou importer des clichés radiologiques (JPEG, PNG, WEBP) ou des comptes rendus PDF.
+            {t('imaging.emptyDesc', 'Importez des clichés échographiques, radiographies, scanners ou comptes-rendus PDF.')}
           </p>
         </div>
       ) : (
@@ -187,7 +186,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
             return (
               <div
                 key={att.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col hover:border-slate-300 dark:hover:border-slate-700 transition shadow-xs group"
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col hover:border-slate-300 dark:hover:border-slate-700 transition shadow-2xs group"
               >
                 {/* Thumbnail / Preview Area */}
                 <div
@@ -197,7 +196,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   {isPdf ? (
                     <div className="flex flex-col items-center gap-1.5 text-slate-300">
                       <FileText className="w-10 h-10 text-rose-400" />
-                      <span className="text-xs font-mono font-bold">Document PDF</span>
+                      <span className="text-xs font-mono font-bold">PDF</span>
                     </div>
                   ) : att.dataUrl ? (
                     <img
@@ -209,7 +208,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                     <FileImage className="w-12 h-12 text-slate-600" />
                   )}
 
-                  <div className="absolute top-2 left-2 bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
+                  <div className="absolute top-2 start-2 bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
                     {modalityLabels[att.modality] || att.modality}
                   </div>
 
@@ -225,14 +224,14 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   <div>
                     <div className="font-extrabold text-slate-900 dark:text-white flex items-center justify-between">
                       <span className="truncate">{att.anatomicalRegion}</span>
-                      <span className="text-[10px] text-slate-400 font-mono">
+                      <span dir="ltr" className="text-[10px] text-slate-400 font-mono">
                         {Math.round(att.fileSize / 1024)} Ko
                       </span>
                     </div>
 
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
-                      <Calendar className="w-3 h-3" />
-                      <span>Examen du {formatDate(att.examinationDate)}</span>
+                      <Calendar className="w-3 h-3 shrink-0" />
+                      <span dir="ltr">{formatDate(att.examinationDate)}</span>
                     </div>
 
                     {att.description && (
@@ -249,7 +248,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                       className="text-blue-600 dark:text-blue-400 text-xs font-bold hover:underline flex items-center gap-1 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      <span>Consulter</span>
+                      <span>{t('common.view', 'Consulter')}</span>
                     </button>
 
                     <button
@@ -269,12 +268,15 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
       {/* Upload Modal */}
       {isUploadModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div
+          dir={dir}
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden flex flex-col">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                <Upload className="w-4 h-4 text-indigo-600" />
-                <span>Ajouter un examen d'imagerie</span>
+                <Upload className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>{t('imaging.addBtn', "Ajouter un examen d'imagerie")}</span>
               </h3>
               <button
                 type="button"
@@ -287,24 +289,25 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
             <form onSubmit={handleSaveUpload} className="p-5 space-y-4 text-xs">
               {error && (
-                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold">
-                  {error}
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{error}</span>
                 </div>
               )}
 
               {/* File input */}
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Sélectionner le fichier médical (Image ou PDF) *
+                  {t('imaging.fileSelect', 'Sélectionner le fichier médical (Image ou PDF)')} *
                 </label>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,application/pdf"
                   onChange={handleFileChange}
-                  className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 dark:file:bg-indigo-950 dark:file:text-indigo-300 hover:file:bg-indigo-100 cursor-pointer"
+                  className="w-full text-xs text-slate-500 file:me-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 dark:file:bg-indigo-950 dark:file:text-indigo-300 hover:file:bg-indigo-100 cursor-pointer"
                 />
                 {selectedFile && (
-                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold block mt-1">
+                  <span dir="ltr" className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold block mt-1">
                     ✓ {selectedFile.name} ({Math.round(selectedFile.size / 1024)} Ko)
                   </span>
                 )}
@@ -313,32 +316,33 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Modalité d'imagerie *
+                    {t('imaging.modality', 'Modalité d’imagerie')} *
                   </label>
                   <select
                     value={modality}
                     onChange={(e) => setModality(e.target.value as ImagingModality)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold cursor-pointer"
                   >
-                    <option value="ECHOGRAPHIE">Échographie</option>
-                    <option value="RADIOGRAPHIE">Radiographie</option>
-                    <option value="SCANNER_TDM">Scanner TDM</option>
-                    <option value="IRM">IRM</option>
-                    <option value="MAMMOGRAPHIE">Mammographie</option>
-                    <option value="ECG_TRACÉ">Tracé ECG</option>
-                    <option value="AUTRE">Autre document</option>
+                    <option value="ECHOGRAPHIE">{t('imaging.modalities.ECHOGRAPHIE', 'Échographie')}</option>
+                    <option value="RADIOGRAPHIE">{t('imaging.modalities.RADIOGRAPHIE', 'Radiographie')}</option>
+                    <option value="SCANNER_TDM">{t('imaging.modalities.SCANNER', 'Scanner TDM')}</option>
+                    <option value="IRM">{t('imaging.modalities.IRM', 'IRM')}</option>
+                    <option value="MAMMOGRAPHIE">{t('imaging.modalities.MAMMOGRAPHIE', 'Mammographie')}</option>
+                    <option value="ECG_TRACÉ">ECG</option>
+                    <option value="AUTRE">{t('imaging.modalities.AUTRE', 'Autre document')}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Date de l'examen *
+                    {t('imaging.examDate', "Date de l'examen")} *
                   </label>
                   <input
                     type="date"
                     required
                     value={examinationDate}
                     onChange={(e) => setExaminationDate(e.target.value)}
+                    dir="ltr"
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
@@ -346,14 +350,14 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Région anatomique examinée *
+                  {t('imaging.region', 'Région anatomique examinée')} *
                 </label>
                 <input
                   type="text"
                   required
                   value={anatomicalRegion}
                   onChange={(e) => setAnatomicalRegion(e.target.value)}
-                  placeholder="ex: Thorax face, Abdomen-Pelvis, Genou gauche, Rachis lombaire..."
+                  placeholder={t('imaging.regionPlaceholder', 'ex: Thorax face, Abdomen, Genou...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
                 />
               </div>
@@ -361,14 +365,14 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
               {consultations.length > 0 && (
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Lier à une consultation (Optionnel)
+                    {t('imaging.linkConsultation', 'Lier à une consultation (Optionnel)')}
                   </label>
                   <select
                     value={linkedConsultationId}
                     onChange={(e) => setLinkedConsultationId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white cursor-pointer"
                   >
-                    <option value="">-- Aucune consultation associée --</option>
+                    <option value="">{t('imaging.noLinkedConsultation', '-- Aucune consultation associée --')}</option>
                     {consultations.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.reference} — {formatDate(c.date.slice(0, 10))} ({c.reason || c.diagnosis})
@@ -380,26 +384,26 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Description / Indication clinique
+                  {t('imaging.description', 'Description ou titre du cliché')}
                 </label>
                 <input
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="ex: Bilan de lombalgie aiguë, contrôle post-traitement..."
+                  placeholder={t('imaging.description', 'Description / Indication clinique...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Conclusion du compte rendu radiologique (Optionnel)
+                  {t('imaging.report', 'Conclusion du compte rendu (Optionnel)')}
                 </label>
                 <textarea
                   rows={2}
                   value={reportText}
                   onChange={(e) => setReportText(e.target.value)}
-                  placeholder="Transcription de la conclusion du médecin radiologue..."
+                  placeholder={t('imaging.report', 'Compte-rendu médical / Interprétation...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -410,13 +414,13 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   onClick={() => setIsUploadModalOpen(false)}
                   className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
                 >
-                  Annuler
+                  {t('common.cancel', 'Annuler')}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer"
                 >
-                  Enregistrer l'imagerie
+                  {t('common.save', "Enregistrer l'imagerie")}
                 </button>
               </div>
             </form>
@@ -426,7 +430,10 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
       {/* Full-screen Lightbox & Preview Modal */}
       {previewAttachment && (
-        <div className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md">
+        <div
+          dir={dir}
+          className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
@@ -437,7 +444,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   <span>{previewAttachment.anatomicalRegion}</span>
                 </h3>
                 <span className="text-[11px] text-slate-400">
-                  Examen du {formatDate(previewAttachment.examinationDate)} • {previewAttachment.originalName}
+                  {formatDate(previewAttachment.examinationDate)} • {previewAttachment.originalName}
                 </span>
               </div>
 
@@ -447,7 +454,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                     href={previewAttachment.dataUrl}
                     download={previewAttachment.originalName}
                     className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                    title="Télécharger le fichier"
+                    title={t('imaging.download', 'Télécharger')}
                   >
                     <Download className="w-4 h-4" />
                   </a>
@@ -476,7 +483,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   className="max-h-[68vh] object-contain rounded-lg shadow-xl"
                 />
               ) : (
-                <div className="text-white text-xs">Aperçu non disponible.</div>
+                <div className="text-white text-xs">{t('common.preview', 'Aperçu non disponible.')}</div>
               )}
             </div>
 
@@ -484,13 +491,13 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
               <div className="p-4 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 text-xs space-y-1">
                 {previewAttachment.description && (
                   <div>
-                    <span className="font-bold text-slate-700 dark:text-slate-300">Indication : </span>
+                    <span className="font-bold text-slate-700 dark:text-slate-300">{t('imaging.description', 'Description')} : </span>
                     <span className="text-slate-600 dark:text-slate-400">{previewAttachment.description}</span>
                   </div>
                 )}
                 {previewAttachment.reportText && (
                   <div>
-                    <span className="font-bold text-slate-700 dark:text-slate-300">Compte-rendu : </span>
+                    <span className="font-bold text-slate-700 dark:text-slate-300">{t('imaging.report', 'Compte-rendu')} : </span>
                     <span className="text-slate-600 dark:text-slate-400">{previewAttachment.reportText}</span>
                   </div>
                 )}

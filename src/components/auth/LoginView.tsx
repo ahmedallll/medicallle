@@ -45,7 +45,7 @@ export function LoginView() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) {
-      setError("Veuillez saisir votre nom d'utilisateur et votre mot de passe.");
+      setError(t('auth.fillRequired', "Veuillez saisir votre nom d'utilisateur et votre mot de passe."));
       return;
     }
 
@@ -56,25 +56,25 @@ export function LoginView() {
     try {
       const res = await login(username, password);
       if (!res.success) {
-        setError(res.error || 'Mot de passe incorrect.');
+        setError(res.error || t('auth.wrongPassword', 'Mot de passe incorrect.'));
       } else if (res.mustChangePassword) {
         // Will be intercepted by ForcedPasswordChangeModal
         setError(null);
       }
     } catch (err: any) {
-      setError(err?.message || 'Erreur lors de la connexion.');
+      setError(err?.message || t('auth.loginError', 'Erreur lors de la connexion.'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-dvh medical-canvas-bg flex flex-col justify-between p-4 sm:p-6 lg:p-8">
+    <div dir={language === 'ar' ? 'rtl' : 'ltr'} className="min-h-dvh medical-canvas-bg flex flex-col justify-between p-4 sm:p-6 lg:p-8">
       {/* Top Bar with Language Selector */}
       <header className="w-full max-w-md mx-auto flex items-center justify-between pt-2">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
           <Shield className="w-4 h-4 text-blue-600" />
-          <span>Accès Sécurisé Cabinet</span>
+          <span>{t('auth.secureAccess')}</span>
         </div>
 
         <button
@@ -97,7 +97,7 @@ export function LoginView() {
               <MediFlowLogo className="h-10 w-auto text-blue-600" />
             </div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">MediFlow DZ</h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Logiciel de gestion de cabinet médical en Algérie</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t('auth.subtitle')}</p>
           </div>
 
           {/* Success Notice if coming from password recovery */}
@@ -120,16 +120,16 @@ export function LoginView() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Nom d'utilisateur
+                {t('auth.usernameLabel')}
               </label>
               <div className="relative">
-                <User className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                <User className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                 <input
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="ex: docteur, secretaire, admin"
-                  className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-[#1265F4]/20 focus:border-[#1265F4] focus:outline-none dark:text-white"
+                  placeholder={t('auth.usernamePlaceholder')}
+                  className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-[#1265F4]/20 focus:border-[#1265F4] focus:outline-none dark:text-white"
                   autoFocus
                   required
                 />
@@ -138,23 +138,23 @@ export function LoginView() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Mot de passe
+                {t('auth.passwordLabel')}
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                <Lock className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-[#1265F4]/20 focus:border-[#1265F4] focus:outline-none dark:text-white"
+                  className="w-full ps-9 pe-10 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-[#1265F4]/20 focus:border-[#1265F4] focus:outline-none dark:text-white font-mono"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  className="absolute end-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -170,7 +170,7 @@ export function LoginView() {
                   }}
                   className="text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline font-semibold cursor-pointer"
                 >
-                  Mot de passe oublié ?
+                  {t('auth.forgotPassword')}
                 </button>
               </div>
             </div>
@@ -181,11 +181,11 @@ export function LoginView() {
               className="w-full py-2.5 text-xs font-bold text-white btn-brand-primary disabled:opacity-50 rounded-xl flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/20 mt-2 cursor-pointer"
             >
               {isSubmitting ? (
-                <span>Vérification...</span>
+                <span>{t('auth.verifying')}</span>
               ) : (
                 <>
                   <LogIn className="w-4 h-4" />
-                  <span>Se connecter au cabinet</span>
+                  <span>{t('auth.loginBtn')}</span>
                 </>
               )}
             </button>
@@ -195,7 +195,7 @@ export function LoginView() {
 
       {/* Footer */}
       <footer className="w-full max-w-md mx-auto text-center text-xs text-slate-400 dark:text-slate-600 pb-2">
-        MediFlow DZ © 2026 — Protection des données médicales
+        {t('auth.dataProtectionNotice')}
       </footer>
 
       {/* Forced Password Change Modal */}
@@ -969,6 +969,7 @@ function PasswordRecoveryModal({
 
 export function LockScreenModal() {
   const { session, unlockSession, logout } = useAuth();
+  const { t, language, dir } = useTranslation();
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -979,7 +980,7 @@ export function LockScreenModal() {
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password) {
-      setError('Veuillez saisir votre mot de passe.');
+      setError(language === 'ar' ? 'يرجى إدخال كلمة المرور.' : 'Veuillez saisir votre mot de passe.');
       return;
     }
 
@@ -989,26 +990,26 @@ export function LockScreenModal() {
     try {
       const res = await unlockSession(password);
       if (!res.success) {
-        setError(res.error || 'Mot de passe incorrect.');
+        setError(res.error || t('auth.wrongPassword', 'Mot de passe incorrect.'));
       }
     } catch (err: any) {
-      setError(err?.message || 'Erreur lors du déverrouillage.');
+      setError(err?.message || (language === 'ar' ? 'حدث خطأ أثناء فتح القفل.' : 'Erreur lors du déverrouillage.'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div dir={dir} className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
       <div className="med-card w-full max-w-md p-6 sm:p-8 rounded-2xl shadow-2xl space-y-6 text-center animate-fade-in">
         <div className="inline-flex items-center justify-center p-4 bg-amber-50 dark:bg-amber-950/80 rounded-2xl text-amber-600 dark:text-amber-400">
           <Lock className="w-8 h-8" />
         </div>
 
         <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Session Verrouillée</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">{t('auth.sessionLocked')}</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Utilisateur actif : <strong className="text-slate-800 dark:text-slate-200">{session.displayName}</strong> ({session.username})
+            {t('auth.activeUser')} <strong className="text-slate-800 dark:text-slate-200">{session.displayName}</strong> ({session.username})
           </p>
         </div>
 
@@ -1019,26 +1020,26 @@ export function LockScreenModal() {
           </div>
         )}
 
-        <form onSubmit={handleUnlock} className="space-y-4 text-left">
+        <form onSubmit={handleUnlock} className="space-y-4 text-start">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Saisissez votre mot de passe pour reprendre
+              {t('auth.unlockPrompt')}
             </label>
             <div className="relative">
-              <KeyRound className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+              <KeyRound className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
               <input
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
-                className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                className="w-full ps-9 pe-10 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white font-mono"
                 autoFocus
                 required
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                className="absolute end-3 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -1051,14 +1052,14 @@ export function LockScreenModal() {
               onClick={() => logout()}
               className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
             >
-              Changer de compte
+              {t('auth.switchAccount')}
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
               className="flex-1 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl transition-colors shadow-md shadow-blue-500/20 cursor-pointer"
             >
-              {isSubmitting ? 'Déverrouillage...' : 'Déverrouiller'}
+              {isSubmitting ? t('auth.unlocking') : t('auth.unlockBtn')}
             </button>
           </div>
         </form>

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ClinicalTemplate, ClinicalTemplateCategory } from '../../types';
 import { StorageRepository } from '../../services/storage';
+import { useTranslation } from '../../i18n/LanguageContext';
 
 interface ClinicalTemplateModalProps {
   isOpen: boolean;
@@ -28,6 +29,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
   onSelectTemplate,
   currentText = '',
 }) => {
+  const { t, dir } = useTranslation();
   const [selectedCategory, setSelectedCategory] = useState<ClinicalTemplateCategory | 'ALL'>(defaultCategory);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<ClinicalTemplate | null>(null);
@@ -49,22 +51,18 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
   });
 
   const categoryOptions: Array<{ key: ClinicalTemplateCategory | 'ALL'; label: string }> = [
-    { key: 'ALL', label: 'Tous' },
-    { key: 'EXAMEN_CLINIQUE', label: 'Examen clinique' },
-    { key: 'DIAGNOSTIC', label: 'Diagnostics' },
-    { key: 'CONSULTATION', label: 'Consultation complète' },
-    { key: 'COMPTE_RENDU', label: 'Comptes rendus' },
+    { key: 'ALL', label: t('templates.all') },
+    { key: 'EXAMEN_CLINIQUE', label: t('templates.exam') },
+    { key: 'DIAGNOSTIC', label: t('templates.diagnosis') },
+    { key: 'CONSULTATION', label: t('templates.consultation') },
+    { key: 'COMPTE_RENDU', label: t('templates.report') },
   ];
 
   const handleApply = () => {
     if (!selectedTemplate) return;
 
     if (insertionMode === 'replace' && currentText.trim().length > 0) {
-      if (
-        !window.confirm(
-          'Attention : Le texte actuellement saisi sera remplacé par le contenu du modèle. Souhaitez-vous continuer ?'
-        )
-      ) {
+      if (!window.confirm(t('templates.confirmReplace'))) {
         return;
       }
     }
@@ -74,7 +72,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs">
+    <div dir={dir} className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-3xl overflow-hidden flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950">
@@ -84,10 +82,10 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
             </div>
             <div>
               <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
-                Bibliothèque de modèles cliniques
+                {t('templates.title')}
               </h3>
               <p className="text-[11px] text-slate-500">
-                Insérez des examens cliniques types, diagnostics ou comptes rendus pré-rédigés
+                {t('templates.subtitle')}
               </p>
             </div>
           </div>
@@ -104,13 +102,13 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
         {/* Search & Category Filter */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
           <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+            <Search className="w-4 h-4 absolute start-3 top-2.5 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Rechercher un modèle clinique (ex: cardio, pulmonaire, diabète, HTA...)"
-              className="w-full pl-9 pr-3 py-2 bg-slate-100 dark:bg-slate-800 border-0 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+              placeholder={t('templates.search')}
+              className="w-full ps-9 pe-3 py-2 bg-slate-100 dark:bg-slate-800 border-0 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500"
             />
           </div>
 
@@ -138,7 +136,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
           <div className="overflow-y-auto p-3 space-y-2 max-h-[42vh] md:max-h-[50vh]">
             {filteredTemplates.length === 0 ? (
               <div className="p-8 text-center text-slate-400 text-xs italic">
-                Aucun modèle correspondant trouvé.
+                {t('common.noData')}
               </div>
             ) : (
               filteredTemplates.map((tpl) => {
@@ -147,7 +145,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
                   <div
                     key={tpl.id}
                     onClick={() => setSelectedTemplate(tpl)}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition ${
+                    className={`p-3 rounded-xl border text-start cursor-pointer transition ${
                       isSelected
                         ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/40'
                         : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
@@ -156,7 +154,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
                     <div className="font-extrabold text-xs text-slate-900 dark:text-white flex items-center justify-between">
                       <span>{tpl.title}</span>
                       {tpl.isDefault && (
-                        <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold">Standard</span>
+                        <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold">{t('common.standard', 'Standard')}</span>
                       )}
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
@@ -177,7 +175,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
                     {selectedTemplate.title}
                   </h4>
                   <span className="text-[10px] uppercase font-bold text-slate-400">
-                    Aperçu
+                    {t('common.preview', 'Aperçu')}
                   </span>
                 </div>
 
@@ -188,7 +186,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
             ) : (
               <div className="h-full flex flex-col items-center justify-center text-center p-8 text-slate-400 text-xs">
                 <FileText className="w-8 h-8 mb-2 opacity-30" />
-                Sélectionnez un modèle à gauche pour prévisualiser son contenu.
+                {t('templates.search')}
               </div>
             )}
           </div>
@@ -197,7 +195,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
         {/* Footer with Insertion Mode (Replace vs Append) */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-3">
-            <span className="font-bold text-slate-700 dark:text-slate-300 text-xs">Mode d'insertion :</span>
+            <span className="font-bold text-slate-700 dark:text-slate-300 text-xs">{t('templates.insertMode')} :</span>
             <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
               <input
                 type="radio"
@@ -207,7 +205,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
                 onChange={() => setInsertionMode('append')}
                 className="text-blue-600"
               />
-              <span>Ajouter à la suite</span>
+              <span>{t('templates.modeAppend')}</span>
             </label>
             <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
               <input
@@ -218,7 +216,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
                 onChange={() => setInsertionMode('replace')}
                 className="text-blue-600"
               />
-              <span>Remplacer le texte</span>
+              <span>{t('templates.modeReplace')}</span>
             </label>
           </div>
 
@@ -228,7 +226,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
             >
-              Annuler
+              {t('common.cancel')}
             </button>
             <button
               type="button"
@@ -237,7 +235,7 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
               className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
             >
               <Check className="w-4 h-4" />
-              <span>Insérer ce modèle</span>
+              <span>{t('templates.apply')}</span>
             </button>
           </div>
         </div>

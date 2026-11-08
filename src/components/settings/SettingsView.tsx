@@ -149,7 +149,7 @@ export const SettingsView: React.FC = () => {
     e.preventDefault();
     if (!newActName.trim()) return;
     if (newActPrice === '' || Number(newActPrice) <= 0) {
-      alert('Veuillez indiquer un tarif valide pour cet acte.');
+      alert(t('settings.alertValidTariff'));
       return;
     }
 
@@ -167,7 +167,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleDeleteAct = (id: string) => {
-    if (window.confirm('Supprimer cet acte du barème ?')) {
+    if (window.confirm(t('settings.confirmDeleteAct'))) {
       StorageRepository.deleteMedicalAct(id);
       setMedicalActs(StorageRepository.getMedicalActs());
     }
@@ -177,7 +177,7 @@ export const SettingsView: React.FC = () => {
     try {
       const res = await StorageRepository.exportBackupJSON();
       if (!res.success || !res.data) {
-        alert(res.error || 'Erreur lors de l\'exportation de la sauvegarde.');
+        alert(res.error || (language === 'ar' ? 'خطأ أثناء تصدير النسخة الاحتياطية.' : 'Erreur lors de l\'exportation de la sauvegarde.'));
         return;
       }
 
@@ -192,9 +192,9 @@ export const SettingsView: React.FC = () => {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }
-      alert('Sauvegarde exportée avec succès !');
+      alert(t('settings.backupExportSuccess'));
     } catch (err: any) {
-      alert(err?.message || 'Erreur lors de l\'exportation.');
+      alert(err?.message || (language === 'ar' ? 'خطأ أثناء التصدير.' : 'Erreur lors de l\'exportation.'));
     }
   };
 
@@ -202,7 +202,7 @@ export const SettingsView: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!window.confirm('Attention : La restauration d\'une sauvegarde va remplacer l\'ensemble des données actuelles du cabinet. Voulez-vous continuer ?')) {
+    if (!window.confirm(t('settings.backupRestoreWarning'))) {
       e.target.value = '';
       return;
     }
@@ -213,16 +213,16 @@ export const SettingsView: React.FC = () => {
         const content = event.target?.result as string;
         const res = await StorageRepository.importBackupJSON(content);
         if (!res.success) {
-          alert('Erreur lors de l\'importation : ' + (res.error || 'Fichier invalide'));
+          alert((language === 'ar' ? 'خطأ أثناء الاستيراد : ' : 'Erreur lors de l\'importation : ') + (res.error || (language === 'ar' ? 'ملف غير صالح' : 'Fichier invalide')));
           return;
         }
 
         setSettings(StorageRepository.getSettings());
         setMedicalActs(StorageRepository.getMedicalActs());
-        alert('Sauvegarde restaurée avec succès !');
+        alert(t('settings.backupRestoreSuccess'));
         window.location.reload();
       } catch (err: any) {
-        alert('Erreur lors de l\'importation de la sauvegarde : ' + err.message);
+        alert((language === 'ar' ? 'خطأ أثناء استعادة النسخة الاحتياطية : ' : 'Erreur lors de l\'importation de la sauvegarde : ') + err.message);
       } finally {
         e.target.value = '';
       }
@@ -232,9 +232,7 @@ export const SettingsView: React.FC = () => {
 
   const handleResetDemoData = () => {
     if (
-      window.confirm(
-        'Attention : Voulez-vous réinitialiser toutes les données aux valeurs de démonstration médicales ?'
-      )
+      window.confirm(t('settings.confirmResetDemo'))
     ) {
       StorageRepository.resetToDemoData();
       window.location.reload();
@@ -249,7 +247,7 @@ export const SettingsView: React.FC = () => {
       setSaveSuccess(true);
       setErrorMessage(null);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Erreur lors de la réimportation de la nomenclature.');
+      setErrorMessage(err?.message || (language === 'ar' ? 'خطأ أثناء إعادة استيراد دليل الأدوية.' : 'Erreur lors de la réimportation de la nomenclature.'));
     } finally {
       setIsReimporting(false);
     }
@@ -264,7 +262,7 @@ export const SettingsView: React.FC = () => {
       try {
         const text = event.target?.result as string;
         let items: any[] = [];
-        let edition = `Nomenclature Importée (${file.name})`;
+        let edition = language === 'ar' ? `دليل مستورد (${file.name})` : `Nomenclature Importée (${file.name})`;
 
         if (file.name.endsWith('.json')) {
           const parsed = JSON.parse(text);
@@ -300,13 +298,13 @@ export const SettingsView: React.FC = () => {
         }
 
         if (items.length === 0) {
-          alert("Fichier non reconnu ou aucun médicament valide trouvé. Utilisez un fichier JSON ou CSV comportant au minimum les colonnes Nom Commercial et DCI.");
+          alert(t('settings.nomenclatureEmpty'));
           return;
         }
 
         setImportPreviewData({ items, edition });
       } catch (err: any) {
-        alert("Erreur de lecture du fichier : " + (err?.message || "Format invalide"));
+        alert(t('settings.nomenclatureFileError') + ' ' + (err?.message || (language === 'ar' ? 'تنسيق غير صالح' : 'Format invalide')));
       } finally {
         e.target.value = '';
       }
@@ -325,9 +323,9 @@ export const SettingsView: React.FC = () => {
       setCatalogueStats(stats);
       setImportPreviewData(null);
       setSaveSuccess(true);
-      alert(`Nomenclature mise à jour avec succès (${stats.totalMedicines} médicaments importés) !`);
+      alert(`${t('settings.nomenclatureSuccessMsg')} (${stats.totalMedicines} ${language === 'ar' ? 'دواء مستورد' : 'medicaments importés'}) !`);
     } catch (err: any) {
-      alert("Erreur lors de l'importation : " + (err?.message || "Échec"));
+      alert((language === 'ar' ? 'خطأ أثناء الاستيراد : ' : 'Erreur lors de l\'importation : ') + (err?.message || (language === 'ar' ? 'فشل' : 'Échec')));
     } finally {
       setIsReimporting(false);
     }

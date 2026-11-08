@@ -117,7 +117,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   };
 
   const handleDelete = (id: string) => {
-    if (window.confirm('Voulez-vous vraiment supprimer ce rendez-vous ?')) {
+    if (window.confirm(t('appointments.confirmDelete'))) {
       StorageRepository.deleteAppointment(id);
       refreshList();
     }

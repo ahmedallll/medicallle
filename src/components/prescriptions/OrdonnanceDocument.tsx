@@ -145,31 +145,31 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
           <div className="w-full border-t-2 border-[#1675B5] my-3"></div>
 
           {/* Patient Information Section */}
-          <div className="my-4 text-xs sm:text-sm text-[#1675B5] space-y-2">
+          <div className="my-4 text-xs sm:text-sm text-[#1675B5] space-y-2" dir={language === 'ar' ? 'rtl' : 'ltr'}>
             {/* First row: Le : [Date] */}
             <div>
-              <span className="font-bold text-[#1675B5]">Le : </span>
+              <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'بتاريخ : ' : 'Le : '}</span>
               <span className="font-bold text-[#12345A]">{formatDate(prescriptionDate, language)}</span>
             </div>
 
             {/* Second row: Nom | Prénom | Age */}
             <div className="grid grid-cols-3 gap-2 items-center">
               <div>
-                <span className="font-bold text-[#1675B5]">Nom : </span>
+                <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'اللقب : ' : 'Nom : '}</span>
                 <span className="font-bold text-[#12345A]">
                   {patient ? patient.lastName.toUpperCase() : '—'}
                 </span>
               </div>
               <div className="text-center">
-                <span className="font-bold text-[#1675B5]">Prénom : </span>
+                <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'الاسم : ' : 'Prénom : '}</span>
                 <span className="font-bold text-[#12345A]">
                   {patient ? patient.firstName : '—'}
                 </span>
               </div>
-              <div className="text-right">
-                <span className="font-bold text-[#1675B5]">Age : </span>
-                <span className="font-bold text-[#12345A]">
-                  {patientAge !== undefined ? `${patientAge} ans` : '—'}
+              <div className={language === 'ar' ? 'text-start' : 'text-right'}>
+                <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'السن : ' : 'Age : '}</span>
+                <span className="font-bold text-[#12345A]" dir="ltr">
+                  {patientAge !== undefined ? `${patientAge} ${language === 'ar' ? 'سنة' : 'ans'}` : '—'}
                 </span>
               </div>
             </div>
@@ -178,34 +178,34 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
           {/* Ordonnance Title */}
           <div className="text-center my-6 sm:my-8">
             <h1 className="text-xl sm:text-2xl font-bold text-[#1675B5] inline-block border-b-2 border-[#1675B5] pb-1 tracking-wide">
-              Ordonnance Médicale
+              {language === 'ar' ? 'وصفة طبية' : 'Ordonnance Médicale'}
             </h1>
           </div>
 
           {/* Medication List (Clean Numbered List) */}
-          <div className="space-y-6 my-6 min-h-[260px]">
+          <div className="space-y-6 my-6 min-h-[260px]" dir={language === 'ar' ? 'rtl' : 'ltr'}>
             {items.length === 0 ? (
               <div className="text-center py-12 text-slate-400 text-xs italic">
-                Aucun médicament ajouté.
+                {language === 'ar' ? 'لم يتم إضافة أي دواء بعد.' : 'Aucun médicament ajouté.'}
               </div>
             ) : (
               items.map((item, index) => {
                 const posologyParts = [
                   item.frequency,
-                  item.duration ? `pendant ${item.duration}` : null,
-                  item.quantity ? `(Qté: ${item.quantity})` : null,
+                  item.duration ? `${language === 'ar' ? 'لمدة ' : 'pendant '}${item.duration}` : null,
+                  item.quantity ? `(${language === 'ar' ? 'الكمية: ' : 'Qté: '}${item.quantity})` : null,
                   item.instructions ? `— ${item.instructions}` : null,
                 ].filter(Boolean);
 
                 const posologyStr = posologyParts.join(' ');
 
                 return (
-                  <div key={item.id || index} className="text-left">
+                  <div key={item.id || index} className="text-start">
                     <div className="text-base sm:text-lg font-bold text-[#12345A]">
                       {index + 1}. {item.medicationName} {item.dosage || ''} {item.form ? `(${item.form})` : ''}
                     </div>
                     {posologyStr && (
-                      <div className="pl-6 text-sm sm:text-base text-[#18283D] font-medium mt-1">
+                      <div className="ps-6 text-sm sm:text-base text-[#18283D] font-medium mt-1">
                         - {posologyStr}
                       </div>
                     )}
@@ -216,7 +216,7 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
 
             {notes && (
               <div className="mt-6 text-xs sm:text-sm text-[#18283D] italic">
-                <span className="font-bold not-italic text-[#1675B5]">Recommandations : </span>
+                <span className="font-bold not-italic text-[#1675B5]">{language === 'ar' ? 'توصيات وملاحظات : ' : 'Recommandations : '}</span>
                 {notes}
               </div>
             )}
@@ -226,10 +226,10 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
         {/* Bottom Section: Signature & Footer */}
         <div className="mt-8">
           {/* Cachet et Signature Area */}
-          <div className="flex justify-end mb-6 text-right">
-            <div className="text-center pr-4">
+          <div className="flex justify-end mb-6 text-end">
+            <div className="text-center pe-4">
               <p className="font-bold text-[#1675B5] text-xs sm:text-sm mb-12">
-                Cachet et Signature
+                {language === 'ar' ? 'الختم والتوقيع' : 'Cachet et Signature'}
               </p>
               <div className="w-36 border-b border-dashed border-[#1675B5]/60 mx-auto"></div>
             </div>
@@ -238,8 +238,8 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
           {/* Thin Footer Separator — 2px Blue Line */}
           <div className="w-full border-t-2 border-[#1675B5] pt-2">
             {/* Centered Clinic Address */}
-            <p className="text-center text-xs sm:text-sm text-[#1675B5] font-medium">
-              {[settings.address, settings.wilaya, settings.phone && `Tél : ${settings.phone}`]
+            <p className="text-center text-xs sm:text-sm text-[#1675B5] font-medium" dir="ltr">
+              {[settings.address, settings.wilaya, settings.phone && `${language === 'ar' ? 'الهاتف : ' : 'Tél : '}${settings.phone}`]
                 .filter(Boolean)
                 .join(' • ')}
             </p>
