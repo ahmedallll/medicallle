@@ -12,6 +12,8 @@ import {
   Clock,
   Filter,
   Archive,
+  DollarSign,
+  Receipt,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -20,6 +22,7 @@ import { BillingRecord } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDZD, formatDate } from '../../utils/formatters';
 import { BillingModal } from './BillingModal';
+import { DebtPaymentModal } from './DebtPaymentModal';
 
 export const BillingView: React.FC = () => {
   const { t, language } = useTranslation();
@@ -35,6 +38,7 @@ export const BillingView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<BillingRecord | null>(null);
   const [recordToArchive, setRecordToArchive] = useState<BillingRecord | null>(null);
+  const [debtPaymentRecord, setDebtPaymentRecord] = useState<BillingRecord | null>(null);
 
   const refreshList = () => {
     setRecords(
@@ -241,8 +245,15 @@ export const BillingView: React.FC = () => {
                         {formatDZD(record.amountPaid)}
                       </td>
 
-                      <td className="py-3 px-4 text-right font-mono font-semibold text-rose-600">
-                        {balanceDue > 0 ? formatDZD(balanceDue) : '—'}
+                      <td className="py-3 px-4 text-right">
+                        <div className={`font-mono font-bold ${balanceDue > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                          {balanceDue > 0 ? formatDZD(balanceDue) : '—'}
+                        </div>
+                        {record.paymentTransactions && record.paymentTransactions.length > 0 && (
+                          <div className="text-[10px] text-emerald-600 font-medium">
+                            {record.paymentTransactions.length} versement(s)
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-4 text-center">
@@ -263,6 +274,16 @@ export const BillingView: React.FC = () => {
 
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {balanceDue > 0 && (
+                            <button
+                              type="button"
+                              title="Payer créance / Enregistrer un versement"
+                              onClick={() => setDebtPaymentRecord(record)}
+                              className="p-1.5 text-rose-600 hover:text-white hover:bg-rose-600 rounded-lg transition-colors border border-rose-200 dark:border-rose-800"
+                            >
+                              <DollarSign className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             title="Reçu de caisse"
@@ -309,6 +330,13 @@ export const BillingView: React.FC = () => {
         }}
         billingToEdit={selectedRecord}
         onSaved={refreshList}
+      />
+
+      <DebtPaymentModal
+        isOpen={Boolean(debtPaymentRecord)}
+        onClose={() => setDebtPaymentRecord(null)}
+        targetBillingRecord={debtPaymentRecord}
+        onPaymentSuccess={refreshList}
       />
 
       {recordToArchive && (

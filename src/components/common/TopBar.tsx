@@ -11,6 +11,8 @@ import {
   Bot,
   Sparkles,
   Building2,
+  Command,
+  Keyboard,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
@@ -29,6 +31,8 @@ interface TopBarProps {
   onOpenTvMode: () => void;
   onOpenAIAssistant: () => void;
   onSelectPatient?: (patientId: string) => void;
+  onOpenCommandPalette?: () => void;
+  onOpenShortcutsHelp?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -40,6 +44,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenTvMode,
   onOpenAIAssistant,
   onSelectPatient,
+  onOpenCommandPalette,
+  onOpenShortcutsHelp,
 }) => {
   const { t, language, setLanguage, dir } = useTranslation();
   const { theme, toggleTheme } = useTheme();
@@ -114,11 +120,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           {licenseData && <LicenseCountdownBadge licenseData={licenseData} />}
         </div>
 
-        {/* Center: Live Patient Search */}
-        <div className="relative flex-1 max-w-md mx-2">
-          <div className="relative flex items-center">
+        {/* Center: Live Patient Search & Command Palette */}
+        <div className="relative flex-1 max-w-lg mx-2 flex items-center gap-2">
+          <div className="relative flex-1 flex items-center">
             <Search className="w-4 h-4 absolute start-3 text-slate-400 dark:text-slate-500 pointer-events-none" />
             <input
+              id="global-patient-search-input"
               type="text"
               value={searchQuery}
               onChange={handleSearch}
@@ -126,9 +133,27 @@ export const TopBar: React.FC<TopBarProps> = ({
                 if (searchQuery.trim().length >= 2) setShowDropdown(true);
               }}
               placeholder={t('topbar.searchPlaceholder')}
-              className="w-full ps-9 pe-3 py-1.5 bg-slate-100/90 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-[#1265F4] focus:ring-2 focus:ring-[#1265F4]/20 transition-all"
+              className="w-full ps-9 pe-10 py-1.5 bg-slate-100/90 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-[#1265F4] focus:ring-2 focus:ring-[#1265F4]/20 transition-all"
             />
+            <kbd
+              title="Raccourci: F2 pour rechercher un patient"
+              className="absolute end-2.5 text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-300/80 dark:border-slate-700 pointer-events-none select-none"
+            >
+              F2
+            </kbd>
           </div>
+
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold border border-slate-200/80 dark:border-slate-700 cursor-pointer transition-colors shrink-0"
+              title="Palette de commandes (Ctrl + K)"
+            >
+              <Command className="w-3.5 h-3.5 text-blue-600 dark:text-cyan-400" />
+              <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500">Ctrl+K</span>
+            </button>
+          )}
 
           {/* Results Dropdown */}
           {showDropdown && (
@@ -245,6 +270,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
           </button>
+
+          {/* Shortcuts Help Button */}
+          {onOpenShortcutsHelp && (
+            <button
+              type="button"
+              onClick={onOpenShortcutsHelp}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+              title="Guide des Raccourcis Clavier (F1)"
+            >
+              <Keyboard className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
+            </button>
+          )}
 
           {/* Doctor / Clinic Badge with Cabinet Logo */}
           <div className="hidden lg:flex items-center gap-2.5 ps-2 border-s border-slate-200 dark:border-slate-800">

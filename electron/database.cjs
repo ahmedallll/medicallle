@@ -414,6 +414,106 @@ function runMigrations(db) {
       console.error('Migration V7 failed:', err);
     }
   }
+
+  // Migration V8: Structured Patient History, Vitals, Clinical Templates, Imaging Attachments, Lab Catalogue
+  if (!appliedVersions.has(8)) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS patient_medical_history (
+          id TEXT PRIMARY KEY,
+          patient_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          type TEXT NOT NULL,
+          content TEXT NOT NULL,
+          reaction TEXT,
+          event_date TEXT,
+          created_at TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          updated_at TEXT,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_pmh_patient ON patient_medical_history(patient_id);
+        CREATE INDEX IF NOT EXISTS idx_pmh_category ON patient_medical_history(category);
+
+        CREATE TABLE IF NOT EXISTS patient_vitals (
+          id TEXT PRIMARY KEY,
+          patient_id TEXT NOT NULL,
+          consultation_id TEXT,
+          date TEXT NOT NULL,
+          systolic_bp REAL,
+          diastolic_bp REAL,
+          weight REAL,
+          height REAL,
+          bmi REAL,
+          temperature REAL,
+          heart_rate REAL,
+          blood_sugar REAL,
+          spo2 REAL,
+          source TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_pv_patient ON patient_vitals(patient_id);
+        CREATE INDEX IF NOT EXISTS idx_pv_date ON patient_vitals(date);
+
+        CREATE TABLE IF NOT EXISTS clinical_templates (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          category TEXT NOT NULL,
+          content TEXT NOT NULL,
+          is_default INTEGER NOT NULL DEFAULT 0,
+          archived INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ct_category ON clinical_templates(category);
+
+        CREATE TABLE IF NOT EXISTS medical_attachments (
+          id TEXT PRIMARY KEY,
+          patient_id TEXT NOT NULL,
+          consultation_id TEXT,
+          file_name TEXT NOT NULL,
+          original_name TEXT NOT NULL,
+          file_type TEXT NOT NULL,
+          file_size INTEGER NOT NULL,
+          examination_date TEXT NOT NULL,
+          modality TEXT NOT NULL,
+          anatomical_region TEXT NOT NULL,
+          description TEXT,
+          created_at TEXT NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ma_patient ON medical_attachments(patient_id);
+
+        CREATE TABLE IF NOT EXISTS lab_catalogues (
+          id TEXT PRIMARY KEY,
+          code TEXT,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          default_unit TEXT,
+          normal_range TEXT,
+          fasting_required INTEGER NOT NULL DEFAULT 0,
+          data TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lab_panels (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          description TEXT,
+          is_default INTEGER NOT NULL DEFAULT 0,
+          data TEXT NOT NULL
+        );
+      `);
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (8, datetime('now'));
+      `);
+      console.log('[Migration V8] Advanced medical feature tables created successfully.');
+    } catch (err) {
+      console.error('Migration V8 failed:', err);
+    }
+  }
 }
 
 function removeAccents(str) {
@@ -775,6 +875,12 @@ function readFullSchemaFromDb(db) {
   const billingRecords = safeSelect('billing_records');
   const internalMessages = safeSelect('internal_messages');
   const users = safeSelect('users');
+  const patientMedicalHistories = safeSelect('patient_medical_history');
+  const patientVitalEntries = safeSelect('patient_vitals');
+  const clinicalTemplates = safeSelect('clinical_templates');
+  const medicalAttachments = safeSelect('medical_attachments');
+  const labCatalogues = safeSelect('lab_catalogues');
+  const labPanels = safeSelect('lab_panels');
 
   let settings = {
     clinicName: '',
@@ -817,6 +923,12 @@ function readFullSchemaFromDb(db) {
     internalMessages,
     users,
     settings,
+    patientMedicalHistories,
+    patientVitalEntries,
+    clinicalTemplates,
+    medicalAttachments,
+    labCatalogues,
+    labPanels,
   };
 }
 
@@ -1251,6 +1363,153 @@ function saveDatabase(dbData) {
           created_at: u.createdAt,
           data: JSON.stringify(u),
         });
+      }
+
+      // 13. Patient Medical Histories
+      if (Array.isArray(payload.patientMedicalHistories)) {
+        dbInstance.prepare('DELETE FROM patient_medical_history').run();
+        const insertHistory = dbInstance.prepare(`
+          INSERT INTO patient_medical_history (
+            id, patient_id, category, type, content, reaction, event_date, created_at, created_by, updated_at, data
+          ) VALUES (
+            @id, @patient_id, @category, @type, @content, @reaction, @event_date, @created_at, @created_by, @updated_at, @data
+          )
+        `);
+        for (const h of payload.patientMedicalHistories) {
+          insertHistory.run({
+            id: h.id,
+            patient_id: h.patientId,
+            category: h.category,
+            type: h.type,
+            content: h.content,
+            reaction: h.reaction || null,
+            event_date: h.eventDate || null,
+            created_at: h.createdAt,
+            created_by: h.createdBy || 'Praticien',
+            updated_at: h.updatedAt || null,
+            data: JSON.stringify(h),
+          });
+        }
+      }
+
+      // 14. Patient Vitals
+      if (Array.isArray(payload.patientVitalEntries)) {
+        dbInstance.prepare('DELETE FROM patient_vitals').run();
+        const insertVital = dbInstance.prepare(`
+          INSERT INTO patient_vitals (
+            id, patient_id, consultation_id, date, systolic_bp, diastolic_bp, weight, height, bmi, temperature, heart_rate, blood_sugar, spo2, source, created_at, data
+          ) VALUES (
+            @id, @patient_id, @consultation_id, @date, @systolic_bp, @diastolic_bp, @weight, @height, @bmi, @temperature, @heart_rate, @blood_sugar, @spo2, @source, @created_at, @data
+          )
+        `);
+        for (const v of payload.patientVitalEntries) {
+          insertVital.run({
+            id: v.id,
+            patient_id: v.patientId,
+            consultation_id: v.consultationId || null,
+            date: v.date,
+            systolic_bp: v.systolicBp || null,
+            diastolic_bp: v.diastolicBp || null,
+            weight: v.weight || null,
+            height: v.height || null,
+            bmi: v.bmi || null,
+            temperature: v.temperature || null,
+            heart_rate: v.heartRate || null,
+            blood_sugar: v.bloodSugar || null,
+            spo2: v.spO2 || null,
+            source: v.source || 'STANDALONE',
+            created_at: v.createdAt,
+            data: JSON.stringify(v),
+          });
+        }
+      }
+
+      // 15. Clinical Templates
+      if (Array.isArray(payload.clinicalTemplates)) {
+        dbInstance.prepare('DELETE FROM clinical_templates').run();
+        const insertTemplate = dbInstance.prepare(`
+          INSERT INTO clinical_templates (id, title, category, content, is_default, archived, created_at, data)
+          VALUES (@id, @title, @category, @content, @is_default, @archived, @created_at, @data)
+        `);
+        for (const tpl of payload.clinicalTemplates) {
+          insertTemplate.run({
+            id: tpl.id,
+            title: tpl.title,
+            category: tpl.category,
+            content: tpl.content,
+            is_default: tpl.isDefault ? 1 : 0,
+            archived: tpl.archived ? 1 : 0,
+            created_at: tpl.createdAt,
+            data: JSON.stringify(tpl),
+          });
+        }
+      }
+
+      // 16. Medical Attachments
+      if (Array.isArray(payload.medicalAttachments)) {
+        dbInstance.prepare('DELETE FROM medical_attachments').run();
+        const insertAttachment = dbInstance.prepare(`
+          INSERT INTO medical_attachments (
+            id, patient_id, consultation_id, file_name, original_name, file_type, file_size, examination_date, modality, anatomical_region, description, created_at, data
+          ) VALUES (
+            @id, @patient_id, @consultation_id, @file_name, @original_name, @file_type, @file_size, @examination_date, @modality, @anatomical_region, @description, @created_at, @data
+          )
+        `);
+        for (const att of payload.medicalAttachments) {
+          insertAttachment.run({
+            id: att.id,
+            patient_id: att.patientId,
+            consultation_id: att.consultationId || null,
+            file_name: att.fileName,
+            original_name: att.originalName,
+            file_type: att.fileType,
+            file_size: att.fileSize,
+            examination_date: att.examinationDate,
+            modality: att.modality,
+            anatomical_region: att.anatomicalRegion,
+            description: att.description || null,
+            created_at: att.createdAt,
+            data: JSON.stringify(att),
+          });
+        }
+      }
+
+      // 17. Lab Catalogues & Panels
+      if (Array.isArray(payload.labCatalogues)) {
+        dbInstance.prepare('DELETE FROM lab_catalogues').run();
+        const insertLabCat = dbInstance.prepare(`
+          INSERT INTO lab_catalogues (id, code, name, category, default_unit, normal_range, fasting_required, data)
+          VALUES (@id, @code, @name, @category, @default_unit, @normal_range, @fasting_required, @data)
+        `);
+        for (const item of payload.labCatalogues) {
+          insertLabCat.run({
+            id: item.id,
+            code: item.code || null,
+            name: item.name,
+            category: item.category,
+            default_unit: item.defaultUnit || null,
+            normal_range: item.normalRange || null,
+            fasting_required: item.fastingRequired ? 1 : 0,
+            data: JSON.stringify(item),
+          });
+        }
+      }
+
+      if (Array.isArray(payload.labPanels)) {
+        dbInstance.prepare('DELETE FROM lab_panels').run();
+        const insertLabPan = dbInstance.prepare(`
+          INSERT INTO lab_panels (id, name, description, is_default, data)
+          VALUES (@id, @name, @description, @is_default, @data)
+        `);
+        for (const panel of payload.labPanels) {
+          insertLabPan.run({
+            id: panel.id,
+            name: panel.name,
+            description: panel.description || null,
+            is_default: panel.isDefault ? 1 : 0,
+            data: JSON.stringify(panel),
+          });
+        }
       }
     });
 

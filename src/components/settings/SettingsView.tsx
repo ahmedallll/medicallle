@@ -23,6 +23,8 @@ import {
   Info,
   Archive,
   Image as ImageIcon,
+  Keyboard,
+  Library,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -33,6 +35,8 @@ import { ClinicSettings, MedicalAct } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { formatDZD } from '../../utils/formatters';
+import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
+import { MedicalLibraryCard } from './MedicalLibraryCard';
 
 export const SettingsView: React.FC = () => {
   const { t, language, setLanguage } = useTranslation();
@@ -45,7 +49,7 @@ export const SettingsView: React.FC = () => {
     StorageRepository.getMedicalActs()
   );
 
-  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'catalogue' | 'printing' | 'backup' | 'system'>('clinic');
+  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'library' | 'catalogue' | 'printing' | 'shortcuts' | 'backup' | 'system'>('clinic');
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -390,6 +394,19 @@ export const SettingsView: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setActiveTab('library')}
+          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'library'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <Library className="w-4 h-4" />
+          Bibliothèque Médicale
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('catalogue')}
           className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
             activeTab === 'catalogue'
@@ -412,6 +429,19 @@ export const SettingsView: React.FC = () => {
         >
           <Printer className="w-4 h-4" />
           En-têtes & Impressions A4/A5
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('shortcuts')}
+          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'shortcuts'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <Keyboard className="w-4 h-4" />
+          Raccourcis Clavier
         </button>
 
         <button
@@ -771,6 +801,9 @@ export const SettingsView: React.FC = () => {
         </div>
       )}
 
+      {/* Tab: Medical Library */}
+      {activeTab === 'library' && <MedicalLibraryCard />}
+
       {/* Tab: Medicine Catalogue */}
       {activeTab === 'catalogue' && (
         <div className="space-y-6">
@@ -978,6 +1011,9 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Tab: Shortcuts Customization */}
+      {activeTab === 'shortcuts' && <ShortcutsSettingsCard />}
 
       {/* Tab 4: Backup & Restore */}
       {activeTab === 'backup' && (

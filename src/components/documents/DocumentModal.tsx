@@ -7,12 +7,18 @@ import {
   Calendar,
   AlertCircle,
   CheckCircle,
+  BookOpen,
+  Sparkles,
+  Layers,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { MedicalDocument, MedicalDocumentType } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDate, calculateAge, getDocumentTypeLabel } from '../../utils/formatters';
 import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
+import { LabRequestSelector } from './LabRequestSelector';
+import { ReferralLetterForm } from './ReferralLetterForm';
+import { ClinicalTemplateModal } from '../consultations/ClinicalTemplateModal';
 
 interface DocumentModalProps {
   isOpen: boolean;
@@ -40,6 +46,9 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [content, setContent] = useState('');
   const [daysOfRest, setDaysOfRest] = useState<number>(3);
+  const [selectedLabTestIds, setSelectedLabTestIds] = useState<string[]>([]);
+  const [referralData, setReferralData] = useState<any>(null);
+  const [isReportTemplateModalOpen, setIsReportTemplateModalOpen] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -84,9 +93,13 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
       setDate(documentToEdit.date);
       setContent(documentToEdit.content);
       setDaysOfRest(Number(documentToEdit.daysOfRest) || 3);
+      setSelectedLabTestIds(documentToEdit.selectedLabTestIds || []);
+      setReferralData(documentToEdit.referralData || null);
     } else {
       setPatientId(initialPatientId || '');
       setDate(new Date().toISOString().slice(0, 10));
+      setSelectedLabTestIds([]);
+      setReferralData(null);
       const p = patients.find((pt) => pt.id === (initialPatientId || ''));
       const pName = p ? `${p.lastName.toUpperCase()} ${p.firstName}` : '[NOM DU PATIENT]';
       const pAge = p ? Number(calculateAge(p.birthDate)) || 30 : 30;
@@ -158,6 +171,8 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
         content: content.trim(),
         doctorName: settings.doctorName || 'Dr. Praticien',
         daysOfRest: type === 'WORK_STOPPAGE' ? daysOfRest : undefined,
+        selectedLabTestIds: type === 'LAB_REQUEST' ? selectedLabTestIds : undefined,
+        referralData: type === 'REFERRAL_LETTER' ? referralData : undefined,
       };
 
       if (documentToEdit) {
@@ -251,6 +266,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                     <option value="REFERRAL_LETTER">Lettre d'orientation confrère</option>
                     <option value="LAB_REQUEST">Demande de bilan biologique</option>
                     <option value="IMAGING_REQUEST">Demande d'imagerie / Écho</option>
+                    <option value="COMPTE_RENDU">Compte-rendu médical</option>
                     <option value="CUSTOM">Texte libre / Personnalisé</option>
                   </select>
                 </div>
@@ -310,16 +326,58 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Titre du document (imprimé en en-tête)
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+              {/* Interactive Lab Request Selector */}
+              {type === 'LAB_REQUEST' && (
+                <LabRequestSelector
+                  selectedTestIds={selectedLabTestIds}
+                  onChangeSelectedTestIds={setSelectedLabTestIds}
+                  onGeneratedTextChange={setContent}
+                  patientName={
+                    selectedPatient
+                      ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}`
+                      : undefined
+                  }
+                  patientAge={
+                    selectedPatient ? Number(calculateAge(selectedPatient.birthDate)) : undefined
+                  }
                 />
+              )}
+
+              {/* Interactive Structured Referral Letter Form */}
+              {type === 'REFERRAL_LETTER' && selectedPatient && (
+                <ReferralLetterForm
+                  patient={selectedPatient}
+                  doctorName={settings.doctorName}
+                  onGenerateContent={(newText, data) => {
+                    setContent(newText);
+                    setReferralData(data);
+                  }}
+                />
+              )}
+
+              <div className="flex items-center justify-between">
+                <div className="flex-1 mr-4">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Titre du document (imprimé en en-tête)
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                {type === 'COMPTE_RENDU' && (
+                  <button
+                    type="button"
+                    onClick={() => setIsReportTemplateModalOpen(true)}
+                    className="mt-4 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Choisir un modèle de compte rendu</span>
+                  </button>
+                )}
               </div>
 
               <div>
@@ -409,6 +467,18 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
           </button>
         </div>
       </div>
+
+      {isReportTemplateModalOpen && (
+        <ClinicalTemplateModal
+          isOpen={isReportTemplateModalOpen}
+          onClose={() => setIsReportTemplateModalOpen(false)}
+          defaultCategory="COMPTE_RENDU"
+          currentText={content}
+          onSelectTemplate={(tplText, mode) => {
+            setContent((prev) => (mode === 'replace' ? tplText : prev ? `${prev}\n\n${tplText}` : tplText));
+          }}
+        />
+      )}
     </div>
   );
 };

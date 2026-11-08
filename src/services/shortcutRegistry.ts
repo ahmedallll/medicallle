@@ -1,37 +1,43 @@
 /**
- * TechDesk DZ — Centralized Authoritative Keyboard Shortcut Registry & Engine
+ * MediFlow DZ — Centralized Authoritative Keyboard Shortcut Registry & Engine
  * High-performance, context-aware keyboard shortcut manager with scope priority,
- * modal isolation safety, input element protection, and reactive subscription.
+ * modal isolation safety, input element protection, customization, conflict detection,
+ * and reactive subscription.
+ *
+ * Designed with the ergonomics of TechDesk DZ adapted cleanly for MediFlow DZ medical workflows.
  */
 
-export type ShortcutCategory = 'navigation' | 'purchases' | 'pos' | 'products' | 'sales' | 'general';
+export type ShortcutCategory = 'navigation' | 'actions' | 'general';
 
 export type ActiveContext =
   | 'global'
   | 'dashboard'
-  | 'pos'
-  | 'products'
-  | 'sales'
-  | 'purchases'
-  | 'customers'
-  | 'suppliers'
-  | 'receivables'
-  | 'sav'
-  | 'expenses_cash'
-  | 'reports'
+  | 'patients'
+  | 'consultations'
+  | 'prescriptions'
+  | 'medications'
+  | 'appointments'
+  | 'waiting_room'
+  | 'documents'
+  | 'billing'
+  | 'statistics'
+  | 'messages'
+  | 'archives'
   | 'settings'
+  | 'users'
   | 'modal';
 
 export interface ShortcutDefinition {
   id: string;
-  key: string; // e.g. 'F1', 'F2', 'F3', 'Ctrl+F1', 'Ctrl+K', 'Ctrl+Suppr', 'Space', 'Backspace', 'Enter', 'Escape', 'Alt+C', 'Alt+P', '?'
+  key: string; // e.g. 'F1', 'F2', 'Ctrl+K', 'Ctrl+Alt+P', 'Alt+N', 'Escape', 'Ctrl+Enter'
   label: string; // French label
   labelAr?: string; // Arabic label
+  labelEn?: string; // English label
   category: ShortcutCategory;
   action: (e?: KeyboardEvent) => void;
   context?: ActiveContext;
-  description?: string; // French description
-  descriptionAr?: string; // Arabic description
+  description?: string;
+  descriptionAr?: string;
   allowInInput?: boolean;
   disabled?: boolean;
   requiresSelection?: boolean;
@@ -39,7 +45,7 @@ export interface ShortcutDefinition {
 
 export interface AuthoritativeShortcut {
   id: string;
-  key: string;
+  defaultKey: string;
   category: ShortcutCategory;
   context: ActiveContext;
   labelKey: string;
@@ -48,405 +54,442 @@ export interface AuthoritativeShortcut {
   defaultDesc: string;
   labelAr: string;
   descAr: string;
+  labelEn?: string;
   allowInInput?: boolean;
+  requiredRole?: 'ADMIN' | 'DOCTOR' | 'SECRETARY';
 }
 
 /**
- * Single authoritative source of truth for all supported keyboard shortcuts in TechDesk DZ.
- * Guaranteed to match actual handlers, button tooltips, and help modal documentation.
+ * Single authoritative source of truth for all supported keyboard shortcuts in MediFlow DZ.
+ * Built with the requested Ctrl + Alt / Function Key combinations and safe contextual creation.
  */
 export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
-  // --- 1. Global Navigation Shortcuts ---
+  // --- 1. General & Global Utility ---
   {
-    id: 'global-f1',
-    key: 'F1',
-    category: 'navigation',
+    id: 'general.command_palette',
+    defaultKey: 'Ctrl+K',
+    category: 'general',
     context: 'global',
-    labelKey: 'nav.purchases',
-    defaultLabel: 'Achats et stocks',
-    descKey: 'shortcuts.desc.f1',
-    defaultDesc: 'Accéder au module Achats & Bons de réception',
-    labelAr: 'المشتريات والمخزون',
-    descAr: 'الوصول إلى وحدة المشتريات وسندات الاستلام',
+    labelKey: 'shortcuts.commandPalette',
+    defaultLabel: 'Palette de commandes',
+    descKey: 'shortcuts.desc.commandPalette',
+    defaultDesc: 'Ouvrir la palette de commandes et recherche rapide',
+    labelAr: 'لوحة الأوامر السريعة',
+    descAr: 'فتح لوحة الأوامر والبحث السريع عن الإجراءات',
+    labelEn: 'Command Palette',
+    allowInInput: false,
   },
   {
-    id: 'global-f2',
-    key: 'F2',
-    category: 'navigation',
+    id: 'general.help',
+    defaultKey: 'F1',
+    category: 'general',
     context: 'global',
-    labelKey: 'nav.pos',
-    defaultLabel: 'Caisse / Nouvelle vente',
-    descKey: 'shortcuts.desc.f2',
-    defaultDesc: 'Ouvrir le Point de Vente (POS)',
-    labelAr: 'نقطة البيع / بيع جديد',
-    descAr: 'فتح شاشة نقطة البيع للمبيعات المباشرة',
+    labelKey: 'shortcuts.help',
+    defaultLabel: 'Aide Raccourcis clavier',
+    descKey: 'shortcuts.desc.help',
+    defaultDesc: 'Afficher le guide interactif de tous les raccourcis',
+    labelAr: 'دليل اختصارات لوحة المفاتيح',
+    descAr: 'عرض الدليل الشامل لكافة اختصارات لوحة المفاتيح',
+    labelEn: 'Keyboard Shortcuts Help',
+    allowInInput: false,
   },
   {
-    id: 'global-f3',
-    key: 'F3',
-    category: 'navigation',
+    id: 'general.search_patients',
+    defaultKey: 'F2',
+    category: 'general',
     context: 'global',
-    labelKey: 'nav.products',
-    defaultLabel: 'Produits et stock',
-    descKey: 'shortcuts.desc.f3',
-    defaultDesc: 'Consulter le catalogue des produits et stock',
-    labelAr: 'المنتجات والمخزون',
-    descAr: 'استعراض دليل المنتجات وحالة المخزون',
+    labelKey: 'shortcuts.searchPatients',
+    defaultLabel: 'Recherche globale de patient',
+    descKey: 'shortcuts.desc.searchPatients',
+    defaultDesc: 'Activer la barre de recherche patient dans l\'en-tête',
+    labelAr: 'البحث السريع عن مريض',
+    descAr: 'تنشيط حقل البحث عن المرضى مباشرة من أي شاشة',
+    labelEn: 'Focus Patient Search',
+    allowInInput: false,
   },
   {
-    id: 'global-f4',
-    key: 'F4',
-    category: 'navigation',
-    context: 'global',
-    labelKey: 'nav.suppliers',
-    defaultLabel: 'Fournisseurs',
-    descKey: 'shortcuts.desc.f4',
-    defaultDesc: 'Liste des fournisseurs et leurs coordonnées',
-    labelAr: 'الموردون',
-    descAr: 'قائمة الموردين وبيانات الاتصال',
+    id: 'general.close_modal',
+    defaultKey: 'Escape',
+    category: 'general',
+    context: 'modal',
+    labelKey: 'shortcuts.closeModal',
+    defaultLabel: 'Fermer le dialogue actif',
+    descKey: 'shortcuts.desc.closeModal',
+    defaultDesc: 'Fermer la boîte de dialogue ou fenêtre modale ouverte',
+    labelAr: 'إغلاق النافذة المنبثقة',
+    descAr: 'إغلاق نافذة الحوار أو النموذج النشط حالياً',
+    labelEn: 'Close Modal',
+    allowInInput: true,
   },
   {
-    id: 'global-f5',
-    key: 'F5',
+    id: 'general.confirm_form',
+    defaultKey: 'Ctrl+Enter',
+    category: 'general',
+    context: 'modal',
+    labelKey: 'shortcuts.confirmForm',
+    defaultLabel: 'Valider le formulaire',
+    descKey: 'shortcuts.desc.confirmForm',
+    defaultDesc: 'Enregistrer le formulaire actif lorsque la validation est réussie',
+    labelAr: 'تأكيد النموذج',
+    descAr: 'حفظ أو إرسال النموذج النشط عند استيفاء الحقول المطلوبة',
+    labelEn: 'Submit Form',
+    allowInInput: true,
+  },
+
+  // --- 2. Medical Navigation Shortcuts ---
+  {
+    id: 'nav.dashboard',
+    defaultKey: 'Ctrl+Alt+D',
     category: 'navigation',
     context: 'global',
-    labelKey: 'nav.customers',
-    defaultLabel: 'Clients',
-    descKey: 'shortcuts.desc.f5',
-    defaultDesc: 'Répertoire des clients et comptes',
-    labelAr: 'الزبائن',
-    descAr: 'دليل الزبائن وتفاصيل الحسابات',
+    labelKey: 'nav.dashboard',
+    defaultLabel: 'Tableau de bord',
+    descKey: 'shortcuts.desc.dashboard',
+    defaultDesc: 'Accéder au tableau de bord médical et indicateurs du jour',
+    labelAr: 'لوحة التحكم',
+    descAr: 'الوصول إلى لوحة التحكم الطبية ومؤشرات اليوم',
+    labelEn: 'Dashboard',
+    allowInInput: false,
   },
   {
-    id: 'global-f6',
-    key: 'F6',
+    id: 'nav.patients',
+    defaultKey: 'Ctrl+Alt+P',
     category: 'navigation',
     context: 'global',
-    labelKey: 'nav.deliveries',
-    defaultLabel: 'Livraisons & Expéditions',
-    descKey: 'shortcuts.desc.f6',
-    defaultDesc: 'Accéder au suivi des livraisons, expéditions et encaissements COD',
-    labelAr: 'التوصيل والشحن',
-    descAr: 'الوصول إلى إدارة الشحنات وتتبع التوصيل والتحصيل عند الاستلام',
+    labelKey: 'nav.patients',
+    defaultLabel: 'Dossiers Patients',
+    descKey: 'shortcuts.desc.patients',
+    defaultDesc: 'Consulter la liste et les dossiers médicaux des patients',
+    labelAr: 'ملفات المرضى',
+    descAr: 'استعراض قائمة وسجلات المرضى والملفات الطبية',
+    labelEn: 'Patients',
+    allowInInput: false,
   },
   {
-    id: 'global-f7',
-    key: 'F7',
+    id: 'nav.consultations',
+    defaultKey: 'Ctrl+Alt+C',
     category: 'navigation',
     context: 'global',
-    labelKey: 'nav.receivables',
-    defaultLabel: 'Dettes et crédits',
-    descKey: 'shortcuts.desc.f7',
-    defaultDesc: 'Créances et suivi des dettes clients',
-    labelAr: 'الديون والمستحقات',
-    descAr: 'متابعة الديون ومستحقات الزبائن',
+    labelKey: 'nav.consultations',
+    defaultLabel: 'Consultations',
+    descKey: 'shortcuts.desc.consultations',
+    defaultDesc: 'Accéder au journal des consultations et examens médicaux',
+    labelAr: 'الفحوصات الطبية',
+    descAr: 'الوصول إلى سجل الاستشارات والفحوصات الطبية',
+    labelEn: 'Consultations',
+    allowInInput: false,
   },
   {
-    id: 'global-f9',
-    key: 'F9',
+    id: 'nav.appointments',
+    defaultKey: 'Ctrl+Alt+R',
     category: 'navigation',
     context: 'global',
-    labelKey: 'nav.sales',
-    defaultLabel: 'Ventes',
-    descKey: 'shortcuts.desc.f9',
-    defaultDesc: 'Journal des ventes et historique des factures',
-    labelAr: 'سجل المبيعات',
-    descAr: 'سجل المبيعات والفواتير الصادرة',
+    labelKey: 'nav.appointments',
+    defaultLabel: 'Planning / Rendez-vous',
+    descKey: 'shortcuts.desc.appointments',
+    defaultDesc: 'Gérer le calendrier des rendez-vous et disponibilités',
+    labelAr: 'المواعيد وجدول الحجوزات',
+    descAr: 'إدارة جدول مواعيد المرضى والمواعيد القادمة',
+    labelEn: 'Appointments',
+    allowInInput: false,
   },
   {
-    id: 'global-altc',
-    key: 'Alt+C',
+    id: 'nav.waiting_room',
+    defaultKey: 'Ctrl+Alt+W',
     category: 'navigation',
     context: 'global',
-    labelKey: 'nav.expenses_cash',
-    defaultLabel: 'Dépenses et caisse',
-    descKey: 'shortcuts.desc.altc',
-    defaultDesc: 'Frais, charges et suivi de trésorerie (ou Ctrl+C hors sélection)',
-    labelAr: 'المصاريف والصندوق',
-    descAr: 'إدارة النفقات وتتبع حركة السيولة النقدية',
+    labelKey: 'nav.waitingRoom',
+    defaultLabel: 'File d\'attente',
+    descKey: 'shortcuts.desc.waitingRoom',
+    defaultDesc: 'Gérer la file d\'attente de la salle d\'attente et l\'appel patient',
+    labelAr: 'قاعة الانتظار',
+    descAr: 'إدارة طابور الانتظار ومناداة المرضى',
+    labelEn: 'Waiting Room',
+    allowInInput: false,
   },
   {
-    id: 'global-altp',
-    key: 'Alt+P',
+    id: 'nav.prescriptions',
+    defaultKey: 'Ctrl+Alt+O',
     category: 'navigation',
     context: 'global',
-    labelKey: 'shortcuts.losses',
-    defaultLabel: 'Pertes & Ajustements de stock',
-    descKey: 'shortcuts.desc.altp',
-    defaultDesc: 'Ajustement de stock / Dépréciation (évite conflit Ctrl+P impression)',
-    labelAr: 'الخسائر وتعديل المخزون',
-    descAr: 'تسجيل تعديل المخزون أو التلف بدون تعارض مع الطباعة',
+    labelKey: 'nav.prescriptions',
+    defaultLabel: 'Ordonnances',
+    descKey: 'shortcuts.desc.prescriptions',
+    defaultDesc: 'Consulter et générer des ordonnances médicales',
+    labelAr: 'الوصفات الطبية',
+    descAr: 'استعراض وتحرير الوصفات الطبية والجرعات',
+    labelEn: 'Prescriptions',
+    allowInInput: false,
   },
   {
-    id: 'global-f10',
-    key: 'F10',
+    id: 'nav.medications',
+    defaultKey: 'Ctrl+Alt+E',
     category: 'navigation',
     context: 'global',
-    labelKey: 'nav.reports',
+    labelKey: 'nav.medications',
+    defaultLabel: 'Médicaments',
+    descKey: 'shortcuts.desc.medications',
+    defaultDesc: 'Consulter la nomenclature pharmaceutique algérienne',
+    labelAr: 'دليل الأدوية',
+    descAr: 'البحث في القاموس الدوائي الوطني والتفاعلات',
+    labelEn: 'Medications',
+    allowInInput: false,
+  },
+  {
+    id: 'nav.documents',
+    defaultKey: 'Ctrl+Alt+M',
+    category: 'navigation',
+    context: 'global',
+    labelKey: 'nav.medicalDocuments',
+    defaultLabel: 'Documents médicaux',
+    descKey: 'shortcuts.desc.documents',
+    defaultDesc: 'Gérer les certificats médicaux, arrêts de travail et bilans',
+    labelAr: 'الوثائق الطبية',
+    descAr: 'إدارة الشهادات الطبية والعطل المرضية والتقارير',
+    labelEn: 'Medical Documents',
+    allowInInput: false,
+  },
+  {
+    id: 'nav.billing',
+    defaultKey: 'Ctrl+Alt+F',
+    category: 'navigation',
+    context: 'global',
+    labelKey: 'nav.billing',
+    defaultLabel: 'Caisse & Facturation',
+    descKey: 'shortcuts.desc.billing',
+    defaultDesc: 'Suivi des honoraires, paiements d\'actes et caisse',
+    labelAr: 'الصندوق والفوترة',
+    descAr: 'متابعة أتعاب الفحوصات ومداخيل العيادة والمدفوعات',
+    labelEn: 'Billing',
+    allowInInput: false,
+  },
+  {
+    id: 'nav.statistics',
+    defaultKey: 'Ctrl+Alt+S',
+    category: 'navigation',
+    context: 'global',
+    labelKey: 'nav.statistics',
     defaultLabel: 'Statistiques & Bilan',
-    descKey: 'shortcuts.desc.f10',
-    defaultDesc: 'Bilan d\'activité et analyse financière',
+    descKey: 'shortcuts.desc.statistics',
+    defaultDesc: 'Analyser l\'activité médicale, fréquentation et bilans',
     labelAr: 'الإحصائيات والتقارير',
-    descAr: 'التقارير المالية والتحليلات الإحصائية للمتجر',
+    descAr: 'تحليل النشاط الطبي وتطور المداخيل والفحوصات',
+    labelEn: 'Statistics',
+    allowInInput: false,
   },
   {
-    id: 'global-f12',
-    key: 'F12',
+    id: 'nav.messages',
+    defaultKey: 'Ctrl+Alt+I',
+    category: 'navigation',
+    context: 'global',
+    labelKey: 'nav.internalMessages',
+    defaultLabel: 'Messages internes',
+    descKey: 'shortcuts.desc.messages',
+    defaultDesc: 'Messagerie interne entre praticien et secrétariat',
+    labelAr: 'الرسائل الداخلية',
+    descAr: 'التواصل الفوري والداخلي بين الطبيب والأمانة',
+    labelEn: 'Internal Messages',
+    allowInInput: false,
+  },
+  {
+    id: 'nav.archives',
+    defaultKey: 'Ctrl+Alt+A',
+    category: 'navigation',
+    context: 'global',
+    labelKey: 'nav.archives',
+    defaultLabel: 'Archives médicales',
+    descKey: 'shortcuts.desc.archives',
+    defaultDesc: 'Consulter et restaurer les éléments archivés du cabinet',
+    labelAr: 'الأرشيف الطبي',
+    descAr: 'الوصول إلى السجلات والأرشيف الطبي واسترجاعها',
+    labelEn: 'Archives',
+    allowInInput: false,
+  },
+  {
+    id: 'nav.settings',
+    defaultKey: 'Ctrl+Alt+G',
     category: 'navigation',
     context: 'global',
     labelKey: 'nav.settings',
-    defaultLabel: 'Paramètres',
-    descKey: 'shortcuts.desc.f12',
-    defaultDesc: 'Configuration du magasin, sauvegardes et imprimantes',
-    labelAr: 'الإعدادات',
-    descAr: 'إعدادات المتجر والنسخ الاحتياطي والطابعات',
+    defaultLabel: 'Paramètres du cabinet',
+    descKey: 'shortcuts.desc.settings',
+    defaultDesc: 'Configuration du cabinet, en-têtes et raccourcis clavier',
+    labelAr: 'إعدادات العيادة',
+    descAr: 'ضبط معلومات العيادة وترويسة الوصفات والاختصارات',
+    labelEn: 'Settings',
+    allowInInput: false,
   },
   {
-    id: 'global-help',
-    key: '?',
-    category: 'general',
+    id: 'nav.users',
+    defaultKey: 'Ctrl+Alt+U',
+    category: 'navigation',
     context: 'global',
-    labelKey: 'shortcuts.helpTooltip',
-    defaultLabel: 'Aide Raccourcis',
-    descKey: 'shortcuts.desc.help',
-    defaultDesc: 'Afficher le guide complet des raccourcis clavier',
-    labelAr: 'دليل الاختصارات',
-    descAr: 'عرض دليل اختصارات لوحة المفاتيح التفاعلي',
+    labelKey: 'nav.users',
+    defaultLabel: 'Gestion des utilisateurs',
+    descKey: 'shortcuts.desc.users',
+    defaultDesc: 'Gérer les comptes utilisateurs et permissions du cabinet',
+    labelAr: 'إدارة المستخدمين',
+    descAr: 'إدارة حسابات وصلاحيات الأطباء والمساعدين',
+    labelEn: 'Users Management',
     allowInInput: false,
+    requiredRole: 'ADMIN',
   },
 
-  // --- 2. Purchases Contextual Shortcuts ---
+  // --- 3. Contextual Creation & Medical Actions ---
   {
-    id: 'purchases-f1',
-    key: 'Ctrl+F1',
-    category: 'purchases',
-    context: 'purchases',
-    labelKey: 'purchases.newPurchase',
-    defaultLabel: 'Nouveau bon',
-    descKey: 'shortcuts.desc.p_f1',
-    defaultDesc: 'Créer un nouveau bon d\'achat / réception',
-    labelAr: 'سند شراء جديد',
-    descAr: 'إنشاء سند شراء جديد واستلام بضاعة',
-  },
-  {
-    id: 'purchases-f2',
-    key: 'Ctrl+F2',
-    category: 'purchases',
-    context: 'purchases',
-    labelKey: 'purchases.closeOrder',
-    defaultLabel: 'Fermer le dialogue',
-    descKey: 'shortcuts.desc.p_f2',
-    defaultDesc: 'Fermer le dialogue ou la fenêtre en cours',
-    labelAr: 'إغلاق النافذة',
-    descAr: 'إغلاق نافذة السند المفتوحة حالياً',
-  },
-  {
-    id: 'purchases-f3',
-    key: 'Ctrl+F3',
-    category: 'purchases',
-    context: 'purchases',
-    labelKey: 'common.print',
-    defaultLabel: 'Imprimer le bon sélectionné',
-    descKey: 'shortcuts.desc.p_f3',
-    defaultDesc: 'Imprimer le bon de réception de la ligne sélectionnée',
-    labelAr: 'طباعة السند المحدد',
-    descAr: 'طباعة سند الشراء للسطر المحدد في الجدول',
-  },
-  {
-    id: 'purchases-f5',
-    key: 'Ctrl+F5',
-    category: 'purchases',
-    context: 'purchases',
-    labelKey: 'shortcuts.refreshOrder',
-    defaultLabel: 'Actualiser la liste',
-    descKey: 'shortcuts.desc.p_f5',
-    defaultDesc: 'Recharger les achats et stocks fournisseurs',
-    labelAr: 'تحديث القائمة',
-    descAr: 'إعادة تحميل قائمة المشتريات ومخزون الموردين',
-  },
-
-  // --- 3. POS Contextual Shortcuts ---
-  {
-    id: 'pos-f2',
-    key: 'Ctrl+F2',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.checkout',
-    defaultLabel: 'Encaisser / Valider vente',
-    descKey: 'shortcuts.desc.pos_f2',
-    defaultDesc: 'Ouvrir le règlement ou valider la vente courante',
-    labelAr: 'الدفع / تأكيد البيع',
-    descAr: 'فتح نافذة الدفع وتأكيد عملية البيع الحالية',
-  },
-  {
-    id: 'pos-k',
-    key: 'Ctrl+K',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.searchProduct',
-    defaultLabel: 'Rechercher un produit',
-    descKey: 'shortcuts.desc.pos_k',
-    defaultDesc: 'Activer la barre de recherche articles',
-    labelAr: 'البحث عن منتج',
-    descAr: 'تنشيط شريط البحث عن المنتجات في نقطة البيع',
-  },
-  {
-    id: 'pos-f4-price',
-    key: 'Ctrl+F4',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.editPrice',
-    defaultLabel: 'Modifier le prix de vente',
-    descKey: 'shortcuts.desc.pos_f4',
-    defaultDesc: 'Modifier et enregistrer le prix du produit sélectionné',
-    labelAr: 'تعديل سعر البيع',
-    descAr: 'تعديل وحفظ سعر البيع للمنتج المحدد في السلة',
-  },
-  {
-    id: 'pos-f5',
-    key: 'Ctrl+F5',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.selectCustomer',
-    defaultLabel: 'Choisir ou créer un client',
-    descKey: 'shortcuts.desc.pos_f5',
-    defaultDesc: 'Choisir ou créer un client pour le ticket',
-    labelAr: 'اختيار أو إضافة زبون',
-    descAr: 'تحديد زبون أو تسجيل زبون جديد لتذكرة البيع',
-  },
-  {
-    id: 'pos-f8',
-    key: 'Ctrl+F8',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.scanner',
-    defaultLabel: 'Scanner mobile / USB',
-    descKey: 'shortcuts.desc.pos_f8',
-    defaultDesc: 'Associer ou tester le scanner de codes-barres',
-    labelAr: 'قارئ الباركود لاسلكي / USB',
-    descAr: 'ربط أو اختبار ماسح الباركود المحمول أو اللاسلكي',
-  },
-  {
-    id: 'pos-f3',
-    key: 'Ctrl+F3',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.printReceiptDirect',
-    defaultLabel: 'Imprimer ticket direct (88mm)',
-    descKey: 'shortcuts.desc.pos_f3_direct',
-    defaultDesc: 'Imprimer directement le ticket de la vente concernée sur imprimante de caisse',
-    labelAr: 'طباعة تذكرة البيع المباشرة (88 مم)',
-    descAr: 'إرسال التذكرة مباشرة إلى طابعة الإيصالات الحرارية',
-  },
-  {
-    id: 'pos-space-qty',
-    key: 'Space',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.increaseQty',
-    defaultLabel: 'Augmenter la quantité (+1)',
-    descKey: 'shortcuts.desc.pos_space',
-    defaultDesc: 'Augmenter de 1 la quantité du produit sélectionné dans le panier',
-    labelAr: 'زيادة الكمية (+1)',
-    descAr: 'زيادة كمية السلعة المحددة في السلة بمقدار وحدة واحدة',
+    id: 'action.new_patient',
+    defaultKey: 'Alt+N',
+    category: 'actions',
+    context: 'patients',
+    labelKey: 'shortcuts.newPatient',
+    defaultLabel: 'Nouveau patient',
+    descKey: 'shortcuts.desc.newPatient',
+    defaultDesc: 'Ouvrir la fiche de création d\'un nouveau patient',
+    labelAr: 'مريض جديد',
+    descAr: 'فتح استمارة تسجيل مريض جديد في العيادة',
+    labelEn: 'New Patient',
     allowInInput: false,
   },
   {
-    id: 'pos-backspace-qty',
-    key: 'Backspace',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.decreaseQty',
-    defaultLabel: 'Diminuer la quantité (-1)',
-    descKey: 'shortcuts.desc.pos_backspace',
-    defaultDesc: 'Diminuer de 1 la quantité du produit sélectionné dans le panier',
-    labelAr: 'تقليص الكمية (-1)',
-    descAr: 'تقليص كمية السلعة المحددة في السلة بمقدار وحدة واحدة',
+    id: 'action.new_consultation',
+    defaultKey: 'Alt+C',
+    category: 'actions',
+    context: 'consultations',
+    labelKey: 'shortcuts.newConsultation',
+    defaultLabel: 'Nouvelle consultation',
+    descKey: 'shortcuts.desc.newConsultation',
+    defaultDesc: 'Démarrer une nouvelle consultation médicale',
+    labelAr: 'فحص جديد',
+    descAr: 'بدء فحص طبي جديد وتسجيل الفحوصات والتشخيص',
+    labelEn: 'New Consultation',
     allowInInput: false,
   },
   {
-    id: 'pos-clear',
-    key: 'Ctrl+Suppr',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.clearCart',
-    defaultLabel: 'Vider le panier',
-    descKey: 'shortcuts.desc.pos_clear',
-    defaultDesc: 'Réinitialiser le panier après confirmation sécurisée',
-    labelAr: 'إفراغ السلة',
-    descAr: 'تفريغ السلة بعد تأكيد المستخدم لحماية المعاملة',
+    id: 'action.new_appointment',
+    defaultKey: 'Alt+R',
+    category: 'actions',
+    context: 'appointments',
+    labelKey: 'shortcuts.newAppointment',
+    defaultLabel: 'Nouveau rendez-vous',
+    descKey: 'shortcuts.desc.newAppointment',
+    defaultDesc: 'Fixer un nouveau rendez-vous patient',
+    labelAr: 'موعد جديد',
+    descAr: 'إضافة موعد جديد في جدول مواعيد العيادة',
+    labelEn: 'New Appointment',
+    allowInInput: false,
   },
   {
-    id: 'pos-reprint',
-    key: 'Ctrl+F10',
-    category: 'pos',
-    context: 'pos',
-    labelKey: 'pos.reprintLast',
-    defaultLabel: 'Réimprimer dernier ticket',
-    descKey: 'shortcuts.desc.pos_f10',
-    defaultDesc: 'Imprimer le ticket de la dernière vente enregistrée',
-    labelAr: 'إعادة طباعة آخر تذكرة',
-    descAr: 'إعادة طباعة تذكرة آخر عملية بيع مسجلة',
-  },
-
-  // --- 4. Products & Stock Contextual Shortcuts ---
-  {
-    id: 'prod-f1',
-    key: 'Ctrl+F1',
-    category: 'products',
-    context: 'products',
-    labelKey: 'products.newProduct',
-    defaultLabel: 'Nouveau produit',
-    descKey: 'shortcuts.desc.prod_f1',
-    defaultDesc: 'Ouvrir la fiche de création d\'un article',
-    labelAr: 'منتج جديد',
-    descAr: 'فتح نموذج تسجيل منتج جديد في المخزون',
+    id: 'action.new_prescription',
+    defaultKey: 'Alt+O',
+    category: 'actions',
+    context: 'prescriptions',
+    labelKey: 'shortcuts.newPrescription',
+    defaultLabel: 'Nouvelle ordonnance',
+    descKey: 'shortcuts.desc.newPrescription',
+    defaultDesc: 'Créer une ordonnance médicale pour un patient',
+    labelAr: 'وصفة جديدة',
+    descAr: 'تحرير وصفة طبية جديدة للمريض المحدد',
+    labelEn: 'New Prescription',
+    allowInInput: false,
+    requiredRole: 'DOCTOR',
   },
   {
-    id: 'prod-f3',
-    key: 'Ctrl+F3',
-    category: 'products',
-    context: 'products',
-    labelKey: 'products.printLabels',
-    defaultLabel: 'Imprimer étiquettes',
-    descKey: 'shortcuts.desc.prod_f3',
-    defaultDesc: 'Imprimer les codes-barres pour les articles sélectionnés',
-    labelAr: 'طباعة الملصقات',
-    descAr: 'طباعة ملصقات الباركود للمنتجات المحددة',
+    id: 'action.new_document',
+    defaultKey: 'Alt+M',
+    category: 'actions',
+    context: 'documents',
+    labelKey: 'shortcuts.newDocument',
+    defaultLabel: 'Nouveau document médical',
+    descKey: 'shortcuts.desc.newDocument',
+    defaultDesc: 'Rédiger un certificat ou document médical',
+    labelAr: 'وثيقة طبية جديدة',
+    descAr: 'إنشاء شهادة طبية أو عطل مرضي أو وثيقة رسمية',
+    labelEn: 'New Document',
+    allowInInput: false,
   },
   {
-    id: 'prod-f6',
-    key: 'Ctrl+F6',
-    category: 'products',
-    context: 'products',
-    labelKey: 'common.edit',
-    defaultLabel: 'Modifier l\'article',
-    descKey: 'shortcuts.desc.prod_f6',
-    defaultDesc: 'Modifier les informations du produit sélectionné',
-    labelAr: 'تعديل المنتج',
-    descAr: 'تعديل بيانات المنتج المحدد في القائمة',
+    id: 'action.new_invoice',
+    defaultKey: 'Alt+F',
+    category: 'actions',
+    context: 'billing',
+    labelKey: 'shortcuts.newInvoice',
+    defaultLabel: 'Nouvel encaissement / facture',
+    descKey: 'shortcuts.desc.newInvoice',
+    defaultDesc: 'Encaisser des honoraires ou actes médicaux',
+    labelAr: 'وصل دفع / فاتورة جديدة',
+    descAr: 'تسجيل عملية دفع أتعاب طبية أو فحص في الصندوق',
+    labelEn: 'New Invoice / Payment',
+    allowInInput: false,
   },
   {
-    id: 'prod-altp',
-    key: 'Alt+P',
-    category: 'products',
-    context: 'products',
-    labelKey: 'shortcuts.stockLoss',
-    defaultLabel: 'Pertes / Ajustement',
-    descKey: 'shortcuts.desc.prod_altp',
-    defaultDesc: 'Déclarer un ajustement ou une perte de stock',
-    labelAr: 'خسارة / تسوية مخزون',
-    descAr: 'تسجيل تعديل كمية المخزون أو التصريح عن تلف',
+    id: 'action.new_message',
+    defaultKey: 'Alt+I',
+    category: 'actions',
+    context: 'messages',
+    labelKey: 'shortcuts.newMessage',
+    defaultLabel: 'Nouveau message interne',
+    descKey: 'shortcuts.desc.newMessage',
+    defaultDesc: 'Rédiger un message interne au cabinet',
+    labelAr: 'رسالة جديدة',
+    descAr: 'إرسال رسالة تواصل داخلية لأعضاء العيادة',
+    labelEn: 'New Message',
+    allowInInput: false,
+  },
+  {
+    id: 'action.call_next',
+    defaultKey: 'Ctrl+Alt+Space',
+    category: 'actions',
+    context: 'waiting_room',
+    labelKey: 'shortcuts.callNext',
+    defaultLabel: 'Appeler patient suivant',
+    descKey: 'shortcuts.desc.callNext',
+    defaultDesc: 'Appeler automatiquement le prochain patient en salle d\'attente',
+    labelAr: 'مناداة المريض التالي',
+    descAr: 'استدعاء المريض صاحب الدور التالي في قاعة الانتظار',
+    labelEn: 'Call Next Patient',
+    allowInInput: false,
   },
 ];
 
-export function getAuthoritativeDefinitions(category?: ShortcutCategory): AuthoritativeShortcut[] {
-  if (!category) return [...AUTHORITATIVE_SHORTCUTS];
-  return AUTHORITATIVE_SHORTCUTS.filter((s) => s.category === category);
-}
+const STORAGE_CUSTOM_KEY = 'mediflow_custom_shortcuts_v1';
+const STORAGE_DISABLED_KEY = 'mediflow_disabled_shortcuts_v1';
 
-export function getAuthoritativeShortcut(id: string): AuthoritativeShortcut | undefined {
-  return AUTHORITATIVE_SHORTCUTS.find((s) => s.id === id);
+// Browser-reserved shortcut blacklist to prevent destructive collisions
+const BROWSER_RESERVED_KEYS = new Set([
+  'CTRL+W',
+  'META+W',
+  'CTRL+R',
+  'META+R',
+  'CTRL+T',
+  'META+T',
+  'CTRL+N', // Standard browser new window
+  'META+N',
+  'CTRL+Q',
+  'META+Q',
+  'CTRL+SHIFT+I',
+  'CTRL+SHIFT+J',
+  'CTRL+C', // Standard text copy
+  'META+C',
+  'CTRL+V', // Standard text paste
+  'META+V',
+  'CTRL+X', // Standard text cut
+  'META+X',
+  'CTRL+Z', // Standard text undo
+  'META+Z',
+]);
+
+export function isActionAllowedForRole(shortcutId: string, role?: string | null): boolean {
+  if (!role || role === 'ADMIN') return true;
+  const def = AUTHORITATIVE_SHORTCUTS.find((s) => s.id === shortcutId);
+  if (!def || !def.requiredRole) return true;
+
+  if (def.requiredRole === 'ADMIN' && role !== 'ADMIN') {
+    return false;
+  }
+  if (def.requiredRole === 'DOCTOR' && role !== 'DOCTOR' && role !== 'ADMIN') {
+    return false;
+  }
+  return true;
 }
 
 class ShortcutRegistry {
@@ -456,15 +499,60 @@ class ShortcutRegistry {
   private isListening = false;
   private listeners: Set<() => void> = new Set();
 
+  private customKeyMap: Map<string, string> = new Map();
+  private disabledShortcuts: Set<string> = new Set();
+
   constructor() {
+    this.loadCustomPreferences();
     this.init();
+  }
+
+  private loadCustomPreferences() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const customStr = localStorage.getItem(STORAGE_CUSTOM_KEY);
+      if (customStr) {
+        const parsed = JSON.parse(customStr);
+        if (parsed && typeof parsed === 'object') {
+          Object.entries(parsed).forEach(([id, key]) => {
+            if (typeof key === 'string') {
+              this.customKeyMap.set(id, key);
+            }
+          });
+        }
+      }
+
+      const disabledStr = localStorage.getItem(STORAGE_DISABLED_KEY);
+      if (disabledStr) {
+        const parsed = JSON.parse(disabledStr);
+        if (Array.isArray(parsed)) {
+          this.disabledShortcuts = new Set(parsed);
+        }
+      }
+    } catch (err) {
+      console.warn('[ShortcutRegistry] Could not load customized shortcuts:', err);
+    }
+  }
+
+  private persistCustomPreferences() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const customObj: Record<string, string> = {};
+      this.customKeyMap.forEach((v, k) => {
+        customObj[k] = v;
+      });
+      localStorage.setItem(STORAGE_CUSTOM_KEY, JSON.stringify(customObj));
+      localStorage.setItem(STORAGE_DISABLED_KEY, JSON.stringify(Array.from(this.disabledShortcuts)));
+    } catch (err) {
+      console.warn('[ShortcutRegistry] Could not persist customized shortcuts:', err);
+    }
   }
 
   public init() {
     if (typeof window === 'undefined') return;
     if (this.isListening) return;
 
-    window.addEventListener('keydown', this.handleKeyDown, true); // Capture phase ensures clean, un-duplicated interception
+    window.addEventListener('keydown', this.handleKeyDown, true);
     this.isListening = true;
   }
 
@@ -476,6 +564,119 @@ class ShortcutRegistry {
     this.listeners.clear();
     this.modalCount = 0;
     this.contextStack = ['global'];
+  }
+
+  public getEffectiveKey(id: string): string {
+    const custom = this.customKeyMap.get(id);
+    if (custom) return custom;
+    const auth = AUTHORITATIVE_SHORTCUTS.find((s) => s.id === id);
+    return auth ? auth.defaultKey : '';
+  }
+
+  public isShortcutDisabled(id: string): boolean {
+    return this.disabledShortcuts.has(id);
+  }
+
+  /**
+   * Validate a proposed key combination against browser restrictions and existing shortcut conflicts.
+   */
+  public validateCustomKey(shortcutId: string, candidateKey: string): { valid: boolean; reason?: string } {
+    const normalizedCandidate = this.normalizeKey(candidateKey).toUpperCase();
+
+    // Check for empty or invalid
+    if (!candidateKey || !candidateKey.trim()) {
+      return { valid: false, reason: 'La combinaison de touches ne peut pas être vide.' };
+    }
+
+    // Check for reserved browser keys
+    if (BROWSER_RESERVED_KEYS.has(normalizedCandidate)) {
+      return {
+        valid: false,
+        reason: `La combinaison « ${candidateKey} » est réservée par le navigateur ou le système (onglet, rechargement, presse-papiers).`,
+      };
+    }
+
+    // Check conflict with other authoritative shortcuts
+    const candidateContext = AUTHORITATIVE_SHORTCUTS.find((s) => s.id === shortcutId)?.context || 'global';
+
+    for (const auth of AUTHORITATIVE_SHORTCUTS) {
+      if (auth.id === shortcutId) continue;
+      if (this.disabledShortcuts.has(auth.id)) continue; // Disabled shortcut doesn't conflict
+
+      const effectiveKey = this.getEffectiveKey(auth.id);
+      if (this.normalizeKey(effectiveKey).toUpperCase() === normalizedCandidate) {
+        // Same key, check if contexts can overlap
+        const authCtx = auth.context;
+        const canConflict =
+          authCtx === candidateContext ||
+          authCtx === 'global' ||
+          candidateContext === 'global';
+
+        if (canConflict) {
+          return {
+            valid: false,
+            reason: `Cette combinaison est déjà attribuée à « ${auth.defaultLabel} » (${auth.context}).`,
+          };
+        }
+      }
+    }
+
+    return { valid: true };
+  }
+
+  public setCustomShortcut(id: string, newKey: string): { success: boolean; error?: string } {
+    const validation = this.validateCustomKey(id, newKey);
+    if (!validation.valid) {
+      return { success: false, error: validation.reason };
+    }
+
+    this.customKeyMap.set(id, newKey);
+    this.disabledShortcuts.delete(id); // Re-enable if customized
+    this.persistCustomPreferences();
+
+    // Update active registered shortcuts if present
+    const existing = this.shortcuts.get(id);
+    if (existing) {
+      existing.key = newKey;
+      existing.disabled = false;
+    }
+
+    this.notifyListeners();
+    return { success: true };
+  }
+
+  public toggleShortcutDisabled(id: string): boolean {
+    if (this.disabledShortcuts.has(id)) {
+      this.disabledShortcuts.delete(id);
+    } else {
+      this.disabledShortcuts.add(id);
+    }
+    this.persistCustomPreferences();
+
+    const existing = this.shortcuts.get(id);
+    if (existing) {
+      existing.disabled = this.disabledShortcuts.has(id);
+    }
+
+    this.notifyListeners();
+    return !this.disabledShortcuts.has(id);
+  }
+
+  public resetToDefaults() {
+    this.customKeyMap.clear();
+    this.disabledShortcuts.clear();
+    this.persistCustomPreferences();
+
+    // Reset all registered shortcuts to defaults
+    AUTHORITATIVE_SHORTCUTS.forEach((auth) => {
+      const existing = this.shortcuts.get(auth.id);
+      if (existing) {
+        existing.key = auth.defaultKey;
+        existing.disabled = false;
+      }
+    });
+
+    this.notifyListeners();
   }
 
   public setContext(context: ActiveContext) {
@@ -492,11 +693,6 @@ class ShortcutRegistry {
     this.notifyListeners();
   }
 
-  /**
-   * Pushes a modal context onto the registry stack.
-   * When any modal is active, background page and global shortcuts are strictly blocked.
-   * Returns a cleanup function.
-   */
   public pushModalContext(): () => void {
     this.modalCount++;
     if (!this.contextStack.includes('modal')) {
@@ -526,22 +722,17 @@ class ShortcutRegistry {
     return this.contextStack[this.contextStack.length - 1] || 'global';
   }
 
-  public getContextStack(): ActiveContext[] {
-    return [...this.contextStack];
-  }
-
   public register(shortcut: ShortcutDefinition): () => void {
-    const existing = this.shortcuts.get(shortcut.id);
-    if (existing && existing.key === shortcut.key && existing.context === shortcut.context && existing.disabled === shortcut.disabled) {
-      // If it's effectively the same, still update the action ref but don't notify
-      this.shortcuts.set(shortcut.id, shortcut);
-      return () => {
-        this.shortcuts.delete(shortcut.id);
-        this.notifyListeners();
-      };
-    }
+    const effectiveKey = this.customKeyMap.get(shortcut.id) || shortcut.key;
+    const isDisabled = this.disabledShortcuts.has(shortcut.id) || Boolean(shortcut.disabled);
 
-    this.shortcuts.set(shortcut.id, shortcut);
+    const fullDef: ShortcutDefinition = {
+      ...shortcut,
+      key: effectiveKey,
+      disabled: isDisabled,
+    };
+
+    this.shortcuts.set(shortcut.id, fullDef);
     this.notifyListeners();
 
     return () => {
@@ -551,18 +742,18 @@ class ShortcutRegistry {
   }
 
   public registerMany(shortcuts: ShortcutDefinition[]): () => void {
-    let changed = false;
     shortcuts.forEach((sc) => {
-      const existing = this.shortcuts.get(sc.id);
-      if (!existing || existing.key !== sc.key || existing.context !== sc.context || existing.disabled !== sc.disabled) {
-        changed = true;
-      }
-      this.shortcuts.set(sc.id, sc);
+      const effectiveKey = this.customKeyMap.get(sc.id) || sc.key;
+      const isDisabled = this.disabledShortcuts.has(sc.id) || Boolean(sc.disabled);
+
+      this.shortcuts.set(sc.id, {
+        ...sc,
+        key: effectiveKey,
+        disabled: isDisabled,
+      });
     });
 
-    if (changed) {
-      this.notifyListeners();
-    }
+    this.notifyListeners();
 
     return () => {
       shortcuts.forEach((sc) => this.shortcuts.delete(sc.id));
@@ -572,33 +763,6 @@ class ShortcutRegistry {
 
   public getAllShortcuts(): ShortcutDefinition[] {
     return Array.from(this.shortcuts.values());
-  }
-
-  public getActiveShortcuts(): ShortcutDefinition[] {
-    if (this.isModalActive()) {
-      return Array.from(this.shortcuts.values()).filter(
-        (sc) => !sc.disabled && sc.context === 'modal'
-      );
-    }
-
-    const currentStack = [...new Set([...this.contextStack.slice().reverse(), 'global'])];
-    const active: ShortcutDefinition[] = [];
-    const seenKeys = new Set<string>();
-
-    for (const ctx of currentStack) {
-      for (const sc of this.shortcuts.values()) {
-        if (sc.disabled) continue;
-        const scCtx = sc.context || 'global';
-        if (scCtx === ctx) {
-          const keySig = `${scCtx}:${sc.key}`;
-          if (!seenKeys.has(keySig)) {
-            seenKeys.add(keySig);
-            active.push(sc);
-          }
-        }
-      }
-    }
-    return active;
   }
 
   public subscribe(listener: () => void): () => void {
@@ -611,8 +775,6 @@ class ShortcutRegistry {
   private notifyListeners() {
     if (this.pendingNotification !== null) return;
 
-    // Use requestAnimationFrame to batch notifications and decouple from React's synchronous render loop.
-    // This effectively solves "Maximum update depth exceeded" during rapid state/shortcut transitions.
     const raf =
       typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
         ? window.requestAnimationFrame
@@ -643,9 +805,17 @@ class ShortcutRegistry {
     return false;
   }
 
+  public normalizeKey(pattern: string): string {
+    return pattern
+      .split('+')
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .join('+');
+  }
+
   public matches(e: KeyboardEvent, keyPattern: string): boolean {
     const parts = keyPattern.split('+').map((p) => p.trim());
-    const needsCtrl = parts.includes('Ctrl') || parts.includes('Control');
+    const needsCtrl = parts.includes('Ctrl') || parts.includes('Control') || parts.includes('Cmd');
     const needsAlt = parts.includes('Alt');
     const needsShift = parts.includes('Shift');
     const targetKey = parts[parts.length - 1];
@@ -660,7 +830,7 @@ class ShortcutRegistry {
 
     const pressedKey = e.key;
 
-    // Normalizations
+    // Standardized key mappings
     if (targetKey === 'Delete' || targetKey === 'Suppr') {
       return pressedKey === 'Delete';
     }
@@ -687,18 +857,18 @@ class ShortcutRegistry {
     const isTyping = this.isInputElement(e.target);
     const isButton = (e.target as HTMLElement)?.tagName?.toUpperCase() === 'BUTTON';
 
-    // Native copy protection rule:
-    // If Ctrl+C is pressed and the user has selected text in the DOM, let native copy happen!
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+    // Native copy protection:
+    // If Ctrl+C / Cmd+C is pressed and the user has selected text in the DOM, preserve native copy!
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !e.altKey) {
       const selection = typeof window !== 'undefined' ? window.getSelection() : null;
       if (selection && selection.toString().trim().length > 0) {
-        return; // Native copy
+        return; // Let browser perform native clipboard copy
       }
     }
 
-    // Modal Priority Rule:
-    // If a modal is open, ONLY shortcuts registered specifically for 'modal' are allowed to execute.
-    // Underlying page and global shortcuts are strictly blocked from executing behind a modal.
+    // Modal Priority & Isolation Rule:
+    // When a modal or dialogue is open, background page and global navigation shortcuts are strictly blocked!
+    // Only shortcuts registered specifically for context 'modal' (e.g. Escape to close, Ctrl+Enter to submit) run.
     if (this.isModalActive()) {
       for (const shortcut of this.shortcuts.values()) {
         if (shortcut.disabled) continue;
@@ -717,14 +887,13 @@ class ShortcutRegistry {
           } catch (err) {
             console.error(`[ShortcutRegistry] Error executing modal shortcut ${shortcut.id} (${shortcut.key}):`, err);
           }
-          return; // Modal shortcut executed
+          return;
         }
       }
-      // Nothing in modal handled this key: stop here so background page/global shortcuts NEVER fire behind modal!
-      return;
+      return; // Do not fall through to background shortcuts while modal is open
     }
 
-    // Non-modal context: check active page context, then fall back to global navigation
+    // Normal non-modal context: check current context (e.g. 'patients', 'billing'), then fall back to 'global'
     const currentContext = this.getCurrentContext();
     const contextsToCheck = currentContext !== 'global' ? [currentContext, 'global'] : ['global'];
 
@@ -736,17 +905,18 @@ class ShortcutRegistry {
         if (shortcutCtx !== ctx) continue;
 
         if (this.matches(e, shortcut.key)) {
-          // Input element safety check
+          // Input element safety rule:
+          // Global navigation shortcuts must NEVER fire while typing in textfields or textareas!
           if (isTyping && !shortcut.allowInInput) {
             continue;
           }
 
-          // Focused button safety: do not steal Space key from an explicitly focused button
+          // Focused button space protection
           if (isButton && (shortcut.key === 'Space' || shortcut.key === ' ') && !shortcut.allowInInput) {
             continue;
           }
 
-          // Found active matching shortcut! Intercept cleanly
+          // Found matching shortcut
           e.preventDefault();
           e.stopPropagation();
 
@@ -755,7 +925,7 @@ class ShortcutRegistry {
           } catch (err) {
             console.error(`[ShortcutRegistry] Error executing shortcut ${shortcut.id} (${shortcut.key}):`, err);
           }
-          return; // Stop further dispatch to prevent duplicate execution
+          return;
         }
       }
     }

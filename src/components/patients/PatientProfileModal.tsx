@@ -17,6 +17,9 @@ import {
   Eye,
   Edit,
   Printer,
+  History,
+  FileImage,
+  Banknote,
 } from 'lucide-react';
 import { Patient, Consultation, Prescription, MedicalDocument, Appointment, BillingRecord } from '../../types';
 import { StorageRepository } from '../../services/storage';
@@ -29,6 +32,10 @@ import {
   getAppointmentStatusBadge,
   getDocumentTypeLabel,
 } from '../../utils/formatters';
+import { PatientMedicalHistorySection } from './PatientMedicalHistorySection';
+import { PatientVitalsSection } from './PatientVitalsSection';
+import { PatientImagingSection } from './PatientImagingSection';
+import { DebtPaymentModal } from '../billing/DebtPaymentModal';
 
 interface PatientProfileModalProps {
   isOpen: boolean;
@@ -50,7 +57,11 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
   onNewDocument,
 }) => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'SUMMARY' | 'CONSULTATIONS' | 'PRESCRIPTIONS' | 'DOCS' | 'APPTS' | 'BILLING'>('SUMMARY');
+  const [activeTab, setActiveTab] = useState<
+    'SUMMARY' | 'HISTORY' | 'VITALS' | 'IMAGING' | 'CONSULTATIONS' | 'PRESCRIPTIONS' | 'DOCS' | 'APPTS' | 'BILLING'
+  >('SUMMARY');
+  const [isDebtModalOpen, setIsDebtModalOpen] = useState(false);
+  const [selectedBillForDebt, setSelectedBillForDebt] = useState<BillingRecord | null>(null);
 
   if (!isOpen || !patientId) return null;
 
@@ -146,7 +157,40 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <HeartPulse className="w-3.5 h-3.5" />
-            <span>Synthèse médicale</span>
+            <span>Synthèse</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('HISTORY')}
+            className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'HISTORY'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Historique médical</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('VITALS')}
+            className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'VITALS'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Constantes vitales</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('IMAGING')}
+            className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'IMAGING'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <FileImage className="w-3.5 h-3.5" />
+            <span>Imagerie & Fichiers</span>
           </button>
           <button
             onClick={() => setActiveTab('CONSULTATIONS')}
@@ -201,12 +245,23 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             }`}
           >
             <CreditCard className="w-3.5 h-3.5" />
-            <span>Paiements ({billings.length})</span>
+            <span>Caisse & Dettes ({billings.length})</span>
           </button>
         </div>
 
         {/* Tab Body */}
         <div className="p-6 overflow-y-auto flex-1 text-xs">
+          {activeTab === 'HISTORY' && (
+            <PatientMedicalHistorySection patient={patient} />
+          )}
+
+          {activeTab === 'VITALS' && (
+            <PatientVitalsSection patient={patient} />
+          )}
+
+          {activeTab === 'IMAGING' && (
+            <PatientImagingSection patient={patient} />
+          )}
           {activeTab === 'SUMMARY' && (
             <div className="space-y-6">
               {/* Critical Alerts Banner (Allergies & Chronic Diseases) */}
@@ -525,45 +580,106 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
 
           {activeTab === 'BILLING' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                <div>
-                  <span className="text-slate-400 text-[10px] block">Total Facturé</span>
-                  <span className="text-sm font-bold font-mono text-slate-900 dark:text-white">{formatDZD(totalBilled)}</span>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-3 gap-3 flex-1">
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Total Facturé</span>
+                    <span className="text-sm font-bold font-mono text-slate-900 dark:text-white">{formatDZD(totalBilled)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Total Réglé</span>
+                    <span className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatDZD(totalPaid)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Reste à payer</span>
+                    <span className="text-sm font-bold font-mono text-rose-600 dark:text-rose-400">{formatDZD(totalBalanceDue)}</span>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-slate-400 text-[10px] block">Total Réglé</span>
-                  <span className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatDZD(totalPaid)}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[10px] block">Reste à payer</span>
-                  <span className="text-sm font-bold font-mono text-rose-600 dark:text-rose-400">{formatDZD(totalBalanceDue)}</span>
-                </div>
+
+                {totalBalanceDue > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBillForDebt(null);
+                      setIsDebtModalOpen(true);
+                    }}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer self-start sm:self-center shrink-0"
+                  >
+                    <Banknote className="w-4 h-4" />
+                    <span>Régler la créance</span>
+                  </button>
+                )}
               </div>
 
               {billings.length === 0 ? (
                 <div className="p-8 text-center text-slate-400">Aucun règlement enregistré.</div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {billings.map((b) => (
                     <div
                       key={b.id}
-                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between"
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2"
                     >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{b.reference}</span>
-                          <span className="text-slate-400">•</span>
-                          <span>{formatDate(b.date)}</span>
-                          <span className="text-slate-500">({b.paymentMethod})</span>
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{b.reference}</span>
+                            <span className="text-slate-400">•</span>
+                            <span>{formatDate(b.date)}</span>
+                            <span className="text-slate-500">({b.paymentMethod})</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {b.acts.map((act) => act.name).join(', ')}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {b.acts.map((act) => act.name).join(', ')}
+                        <div className="text-end">
+                          <div className="font-mono font-bold text-slate-900 dark:text-white">{formatDZD(b.totalAmount)}</div>
+                          <div className="text-[10px] font-semibold text-emerald-600">Payé: {formatDZD(b.amountPaid)}</div>
+                          {b.balanceDue > 0 && (
+                            <div className="text-[10px] font-bold text-rose-600">Dû: {formatDZD(b.balanceDue)}</div>
+                          )}
                         </div>
                       </div>
-                      <div className="text-end">
-                        <div className="font-mono font-bold text-slate-900 dark:text-white">{formatDZD(b.totalAmount)}</div>
-                        <div className="text-[10px] font-semibold text-emerald-600">Payé: {formatDZD(b.amountPaid)}</div>
-                      </div>
+
+                      {/* Payment transactions ledger if partial payments exist */}
+                      {b.paymentTransactions && b.paymentTransactions.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                            Historique des versements ({b.paymentTransactions.length}) :
+                          </span>
+                          <div className="space-y-1">
+                            {b.paymentTransactions.map((tx) => (
+                              <div
+                                key={tx.id}
+                                className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 flex items-center justify-between text-[11px]"
+                              >
+                                <span className="font-mono text-slate-600 dark:text-slate-400">
+                                  {tx.receiptNumber} ({formatDate(tx.date.slice(0, 10))})
+                                </span>
+                                <span className="font-mono font-bold text-emerald-600">
+                                  +{formatDZD(tx.amount)} ({tx.paymentMethod})
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {b.balanceDue > 0 && (
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedBillForDebt(b);
+                              setIsDebtModalOpen(true);
+                            }}
+                            className="text-emerald-600 dark:text-emerald-400 hover:underline font-bold text-xs flex items-center gap-1 cursor-pointer"
+                          >
+                            <Banknote className="w-3.5 h-3.5" />
+                            <span>Payer le solde restant</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -572,6 +688,21 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
           )}
         </div>
       </div>
+
+      {isDebtModalOpen && (
+        <DebtPaymentModal
+          isOpen={isDebtModalOpen}
+          onClose={() => {
+            setIsDebtModalOpen(false);
+            setSelectedBillForDebt(null);
+          }}
+          targetBillingRecord={selectedBillForDebt}
+          patientId={patient.id}
+          onPaymentSuccess={() => {
+            // refresh data
+          }}
+        />
+      )}
     </div>
   );
 };

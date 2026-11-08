@@ -21,8 +21,24 @@ import type {
   ClinicSettings,
   AppointmentStatus,
   WaitingStatus,
+  PatientMedicalHistoryEntry,
+  HistoryModificationRecord,
+  PatientVitalEntry,
+  ClinicalTemplate,
+  ClinicalTemplateCategory,
+  LabAnalysisItem,
+  LabPanel,
+  MedicalAttachment,
+  PaymentTransaction,
+  BillingPaymentMethod,
 } from '../types';
-import { getFreshEmptyData, getFreshDemoData } from './mockData';
+import {
+  getFreshEmptyData,
+  getFreshDemoData,
+  DEFAULT_CLINICAL_TEMPLATES,
+  DEFAULT_LAB_CATALOGUE,
+  DEFAULT_LAB_PANELS,
+} from './mockData';
 
 const STORAGE_KEY = 'mediflow_dz_database_v1';
 const RAW_BACKUP_KEY = 'mediflow_dz_database_raw_backup';
@@ -330,6 +346,13 @@ export class StorageRepository {
         parsed = this.sanitizeAndPurgeDemoData(parsed);
         this.saveDatabaseInternal(parsed);
       }
+
+      if (!parsed.patientMedicalHistories) parsed.patientMedicalHistories = [];
+      if (!parsed.patientVitalEntries) parsed.patientVitalEntries = [];
+      if (!parsed.clinicalTemplates || parsed.clinicalTemplates.length === 0) parsed.clinicalTemplates = [...DEFAULT_CLINICAL_TEMPLATES];
+      if (!parsed.medicalAttachments) parsed.medicalAttachments = [];
+      if (!parsed.labCatalogues || parsed.labCatalogues.length === 0) parsed.labCatalogues = [...DEFAULT_LAB_CATALOGUE];
+      if (!parsed.labPanels || parsed.labPanels.length === 0) parsed.labPanels = [...DEFAULT_LAB_PANELS];
 
       this.isWriteBlocked = false;
       return parsed as DatabaseSchema;
@@ -1749,6 +1772,396 @@ export class StorageRepository {
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };
       return { success: true, data: importedCount };
+    });
+  }
+
+  // ==================== STRUCTURED PATIENT MEDICAL HISTORY ====================
+
+  public static getPatientMedicalHistories(patientId?: string): PatientMedicalHistoryEntry[] {
+    const db = this.getDatabase();
+    const list = db.patientMedicalHistories || [];
+    if (!patientId) return list;
+    return list
+      .filter((h) => h.patientId === patientId)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  public static async addPatientMedicalHistory(
+    entry: Omit<PatientMedicalHistoryEntry, 'id' | 'createdAt'>
+  ): Promise<StorageOperationResult<PatientMedicalHistoryEntry>> {
+    return this.withWriteLock(async () => {
+      if (!entry.patientId || !entry.type?.trim()) {
+        return { success: false, error: 'Informations médicales obligatoires manquantes.' };
+      }
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.patientMedicalHistories) db.patientMedicalHistories = [];
+      const newEntry: PatientMedicalHistoryEntry = {
+        ...entry,
+        id: `pmh-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        createdAt: new Date().toISOString(),
+        modifications: [],
+      };
+      db.patientMedicalHistories.unshift(newEntry);
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: newEntry };
+    });
+  }
+
+  public static async updatePatientMedicalHistory(
+    id: string,
+    updates: Partial<PatientMedicalHistoryEntry>,
+    modifiedBy: string,
+    note?: string
+  ): Promise<StorageOperationResult<PatientMedicalHistoryEntry>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.patientMedicalHistories) db.patientMedicalHistories = [];
+      const idx = db.patientMedicalHistories.findIndex((h) => h.id === id);
+      if (idx === -1) return { success: false, error: 'Entrée d\'historique introuvable.' };
+
+      const existing = db.patientMedicalHistories[idx];
+      const modRecord: HistoryModificationRecord = {
+        id: `mod-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        modifiedAt: new Date().toISOString(),
+        modifiedBy: modifiedBy || 'Praticien',
+        previousType: existing.type,
+        previousContent: existing.content,
+        previousReaction: existing.reaction,
+        previousEventDate: existing.eventDate,
+        note,
+      };
+      const updatedHistory: PatientMedicalHistoryEntry = {
+        ...existing,
+        ...updates,
+        updatedAt: new Date().toISOString(),
+        modifications: [modRecord, ...(existing.modifications || [])],
+      };
+      db.patientMedicalHistories[idx] = updatedHistory;
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: updatedHistory };
+    });
+  }
+
+  public static async deletePatientMedicalHistory(id: string): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.patientMedicalHistories) return { success: true };
+      db.patientMedicalHistories = db.patientMedicalHistories.filter((h) => h.id !== id);
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true };
+    });
+  }
+
+  // ==================== PATIENT VITALS & MEASUREMENTS ====================
+
+  public static getPatientVitals(patientId: string): PatientVitalEntry[] {
+    const db = this.getDatabase();
+    const standalones = (db.patientVitalEntries || []).filter((v) => v.patientId === patientId);
+
+    // Merge measurements recorded during consultations
+    const consultationVitals: PatientVitalEntry[] = (db.consultations || [])
+      .filter((c) => c.patientId === patientId && c.vitals && Object.keys(c.vitals).length > 0)
+      .map((c) => ({
+        id: `vital-cs-${c.id}`,
+        patientId: c.patientId,
+        consultationId: c.id,
+        date: c.date,
+        systolicBp: c.vitals.systolicBp,
+        diastolicBp: c.vitals.diastolicBp,
+        weight: c.vitals.weight,
+        height: c.vitals.height,
+        bmi: c.vitals.bmi,
+        temperature: c.vitals.temperature,
+        heartRate: c.vitals.heartRate,
+        bloodSugar: c.vitals.bloodSugar,
+        spO2: c.vitals.spO2,
+        source: 'CONSULTATION',
+        createdAt: c.createdAt || c.date,
+      }));
+
+    const combined = [...standalones, ...consultationVitals];
+    return combined.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }
+
+  public static async addPatientVitalEntry(
+    vital: Omit<PatientVitalEntry, 'id' | 'createdAt'>
+  ): Promise<StorageOperationResult<PatientVitalEntry>> {
+    return this.withWriteLock(async () => {
+      if (!vital.patientId) return { success: false, error: 'Patient requis.' };
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.patientVitalEntries) db.patientVitalEntries = [];
+      const newEntry: PatientVitalEntry = {
+        ...vital,
+        id: `vit-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        createdAt: new Date().toISOString(),
+        source: vital.source || 'STANDALONE',
+      };
+      db.patientVitalEntries.unshift(newEntry);
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: newEntry };
+    });
+  }
+
+  public static async deletePatientVitalEntry(id: string): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.patientVitalEntries) return { success: true };
+      db.patientVitalEntries = db.patientVitalEntries.filter((v) => v.id !== id);
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true };
+    });
+  }
+
+  // ==================== CLINICAL TEMPLATES ====================
+
+  public static getClinicalTemplates(category?: ClinicalTemplateCategory): ClinicalTemplate[] {
+    const db = this.getDatabase();
+    const list = db.clinicalTemplates && db.clinicalTemplates.length > 0 ? db.clinicalTemplates : DEFAULT_CLINICAL_TEMPLATES;
+    const active = list.filter((t) => !(t as any).archived);
+    if (!category) return active;
+    return active.filter((t) => t.category === category);
+  }
+
+  public static async saveClinicalTemplate(
+    tpl: Omit<ClinicalTemplate, 'id' | 'createdAt'> & { id?: string }
+  ): Promise<StorageOperationResult<ClinicalTemplate>> {
+    return this.withWriteLock(async () => {
+      if (!tpl.title?.trim() || !tpl.content?.trim()) {
+        return { success: false, error: 'Titre et contenu requis.' };
+      }
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.clinicalTemplates || db.clinicalTemplates.length === 0) {
+        db.clinicalTemplates = [...DEFAULT_CLINICAL_TEMPLATES];
+      }
+      let saved: ClinicalTemplate;
+      if (tpl.id) {
+        const idx = db.clinicalTemplates.findIndex((t) => t.id === tpl.id);
+        if (idx !== -1) {
+          saved = { ...db.clinicalTemplates[idx], ...tpl, updatedAt: new Date().toISOString() };
+          db.clinicalTemplates[idx] = saved;
+        } else {
+          saved = {
+            ...tpl,
+            id: tpl.id,
+            createdAt: new Date().toISOString(),
+          };
+          db.clinicalTemplates.unshift(saved);
+        }
+      } else {
+        saved = {
+          ...tpl,
+          id: `tpl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          createdAt: new Date().toISOString(),
+        };
+        db.clinicalTemplates.unshift(saved);
+      }
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: saved };
+    });
+  }
+
+  public static async archiveClinicalTemplate(id: string): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.clinicalTemplates) db.clinicalTemplates = [...DEFAULT_CLINICAL_TEMPLATES];
+      const idx = db.clinicalTemplates.findIndex((t) => t.id === id);
+      if (idx !== -1) {
+        db.clinicalTemplates[idx].archived = true;
+      }
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true };
+    });
+  }
+
+  public static async restoreDefaultClinicalTemplates(): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      db.clinicalTemplates = [...DEFAULT_CLINICAL_TEMPLATES];
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true };
+    });
+  }
+
+  // ==================== MEDICAL ATTACHMENTS & IMAGING ====================
+
+  public static getMedicalAttachments(patientId: string, consultationId?: string): MedicalAttachment[] {
+    const db = this.getDatabase();
+    const list = db.medicalAttachments || [];
+    return list
+      .filter((a) => {
+        if (a.patientId !== patientId) return false;
+        if (consultationId && a.consultationId !== consultationId) return false;
+        return true;
+      })
+      .sort((a, b) => (b.examinationDate || b.createdAt).localeCompare(a.examinationDate || a.createdAt));
+  }
+
+  public static async addMedicalAttachment(
+    attachment: Omit<MedicalAttachment, 'id' | 'createdAt'>
+  ): Promise<StorageOperationResult<MedicalAttachment>> {
+    return this.withWriteLock(async () => {
+      if (!attachment.patientId || !attachment.originalName) {
+        return { success: false, error: 'Fichier et patient requis.' };
+      }
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.medicalAttachments) db.medicalAttachments = [];
+      const newAtt: MedicalAttachment = {
+        ...attachment,
+        id: `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        createdAt: new Date().toISOString(),
+      };
+      db.medicalAttachments.unshift(newAtt);
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: newAtt };
+    });
+  }
+
+  public static async deleteMedicalAttachment(id: string): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.medicalAttachments) return { success: true };
+      db.medicalAttachments = db.medicalAttachments.filter((a) => a.id !== id);
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true };
+    });
+  }
+
+  // ==================== LAB CATALOGUE & PANELS ====================
+
+  public static getLabCatalogue(): LabAnalysisItem[] {
+    const db = this.getDatabase();
+    return db.labCatalogues && db.labCatalogues.length > 0 ? db.labCatalogues : DEFAULT_LAB_CATALOGUE;
+  }
+
+  public static async saveLabAnalysisItem(item: LabAnalysisItem): Promise<StorageOperationResult<LabAnalysisItem>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.labCatalogues || db.labCatalogues.length === 0) db.labCatalogues = [...DEFAULT_LAB_CATALOGUE];
+      const idx = db.labCatalogues.findIndex((l) => l.id === item.id);
+      if (idx !== -1) {
+        db.labCatalogues[idx] = item;
+      } else {
+        db.labCatalogues.push(item);
+      }
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: item };
+    });
+  }
+
+  public static getLabPanels(): LabPanel[] {
+    const db = this.getDatabase();
+    return db.labPanels && db.labPanels.length > 0 ? db.labPanels : DEFAULT_LAB_PANELS;
+  }
+
+  public static async saveLabPanel(panel: LabPanel): Promise<StorageOperationResult<LabPanel>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.labPanels || db.labPanels.length === 0) db.labPanels = [...DEFAULT_LAB_PANELS];
+      const idx = db.labPanels.findIndex((p) => p.id === panel.id);
+      if (idx !== -1) {
+        db.labPanels[idx] = panel;
+      } else {
+        db.labPanels.push(panel);
+      }
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: panel };
+    });
+  }
+
+  public static async deleteLabPanel(id: string): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.labPanels) return { success: true };
+      db.labPanels = db.labPanels.filter((p) => p.id !== id);
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true };
+    });
+  }
+
+  // ==================== DEBT PAYMENTS & TRANSACTION LEDGER ====================
+
+  public static async recordInvoicePayment(
+    billingRecordId: string,
+    payment: {
+      amount: number;
+      paymentMethod: BillingPaymentMethod;
+      notes?: string;
+      receivedBy?: string;
+      date?: string;
+    }
+  ): Promise<StorageOperationResult<{ billing: BillingRecord; transaction: PaymentTransaction }>> {
+    return this.withWriteLock(async () => {
+      if (!payment.amount || payment.amount <= 0) {
+        return { success: false, error: 'Le montant du versement doit être supérieur à zéro.' };
+      }
+      const db = this.cloneDatabase(this.getDatabase());
+      const idx = db.billingRecords.findIndex((b) => b.id === billingRecordId);
+      if (idx === -1) return { success: false, error: 'Facture médicale introuvable.' };
+
+      const bill = db.billingRecords[idx];
+      const maxPayable = bill.balanceDue;
+      if (payment.amount > maxPayable) {
+        return {
+          success: false,
+          error: `Le versement (${payment.amount} DA) dépasse le solde restant dû (${maxPayable} DA).`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const paymentDate = payment.date || now;
+      const count = (bill.paymentTransactions || []).length + 1;
+      const refSuffix = bill.reference.replace(/^FAC-/, '');
+      const receiptNumber = `REC-${refSuffix}-${String(count).padStart(2, '0')}`;
+
+      const newTx: PaymentTransaction = {
+        id: `tx-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        receiptNumber,
+        billingRecordId,
+        amount: payment.amount,
+        paymentMethod: payment.paymentMethod,
+        date: paymentDate,
+        notes: payment.notes,
+        receivedBy: payment.receivedBy || 'Cabinet Médical',
+        createdAt: now,
+      };
+
+      const newAmountPaid = (bill.amountPaid || 0) + payment.amount;
+      const newBalanceDue = Math.max(0, bill.totalAmount - newAmountPaid);
+      const newStatus: 'PAID' | 'PARTIAL' = newBalanceDue === 0 ? 'PAID' : 'PARTIAL';
+
+      const updatedBill: BillingRecord = {
+        ...bill,
+        amountPaid: newAmountPaid,
+        balanceDue: newBalanceDue,
+        status: newStatus,
+        paymentTransactions: [...(bill.paymentTransactions || []), newTx],
+      };
+      db.billingRecords[idx] = updatedBill;
+
+      // Synchronize consultation billing status if linked
+      if (bill.consultationId) {
+        const cIdx = db.consultations.findIndex((c) => c.id === bill.consultationId);
+        if (cIdx !== -1) {
+          db.consultations[cIdx].billingStatus = newStatus;
+        }
+      }
+
+      const saveRes = await this.saveDatabase(db);
+      if (!saveRes.success) return { success: false, error: saveRes.error };
+      return { success: true, data: { billing: updatedBill, transaction: newTx } };
     });
   }
 }

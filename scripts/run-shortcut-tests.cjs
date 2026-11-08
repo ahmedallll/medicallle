@@ -39,7 +39,7 @@ if (typeof global.window === 'undefined') {
 }
 
 async function run() {
-  console.log('⚡ Running TechDesk DZ Shortcut Registry Unit Tests...');
+  console.log('⚡ Running MediFlow DZ Shortcut Registry Unit Tests...');
   const { runShortcutRegistryTests } = await import('../src/tests/shortcutRegistry.test.ts');
   const result = runShortcutRegistryTests();
 

@@ -16,6 +16,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { ShortcutProvider, useShortcutContext } from './context/ShortcutContext';
 import { LicenseProvider, useLicense } from './context/LicenseContext';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
+import { CommandPaletteModal } from './components/common/CommandPaletteModal';
 
 // Medical Views
 import { DashboardView } from './components/dashboard/DashboardView';
@@ -253,6 +254,7 @@ function MainContent() {
 
   const [isTvModalOpen, setIsTvModalOpen] = useState(false);
   const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   const closeAllModals = useCallback(() => {
     setIsPatientModalOpen(false);
@@ -271,31 +273,13 @@ function MainContent() {
     setBillingPatientId(undefined);
     setIsTvModalOpen(false);
     setIsAiAssistantOpen(false);
+    setIsCommandPaletteOpen(false);
     setPendingQuickAction(null);
     setPatientModalNotice(undefined);
   }, []);
 
-  // Shortcut registrations
   const { registerManyShortcuts, isHelpModalOpen, setIsHelpModalOpen } = useShortcutContext();
-
-  useEffect(() => {
-    const unregister = registerManyShortcuts([
-      { id: 'f1', key: 'F1', label: 'Tableau de bord', category: 'navigation', action: () => setActiveModule('dashboard'), context: 'global' },
-      { id: 'f2', key: 'F2', label: 'Nouveau patient', category: 'general', action: () => handleOpenNewPatient(), context: 'global' },
-      { id: 'f3', key: 'F3', label: 'Nouvelle consultation', category: 'general', action: () => handleOpenNewConsultation(), context: 'global' },
-      { id: 'f4', key: 'F4', label: 'Planning / Rendez-vous', category: 'navigation', action: () => setActiveModule('appointments'), context: 'global' },
-      { id: 'f5', key: 'F5', label: 'File d\'attente', category: 'navigation', action: () => setActiveModule('waiting_room'), context: 'global' },
-      { id: 'f6', key: 'F6', label: 'Ordonnances', category: 'navigation', action: () => setActiveModule('prescriptions'), context: 'global' },
-      { id: 'f7', key: 'F7', label: 'Documents médicaux', category: 'navigation', action: () => setActiveModule('documents'), context: 'global' },
-      { id: 'f8', key: 'F8', label: 'Caisse & Facturation', category: 'navigation', action: () => setActiveModule('billing'), context: 'global' },
-      { id: 'f9', key: 'F9', label: 'Médicaments', category: 'navigation', action: () => setActiveModule('medications'), context: 'global' },
-      { id: 'f10', key: 'F10', label: 'Statistiques', category: 'navigation', action: () => setActiveModule('statistics'), context: 'global' },
-      { id: 'f11', key: 'F11', label: 'Écran TV Salle d\'attente', category: 'general', action: () => setIsTvModalOpen(true), context: 'global' },
-      { id: 'f12', key: 'F12', label: 'Paramètres du cabinet', category: 'navigation', action: () => setActiveModule('settings'), context: 'global' },
-      { id: 'help', key: '?', label: 'Aide Raccourcis', category: 'general', action: () => setIsHelpModalOpen(true), context: 'global', allowInInput: false },
-    ]);
-    return unregister;
-  }, [registerManyShortcuts, setIsHelpModalOpen]);
+  const { role } = useAuth();
 
   // Modal handlers
   const handleOpenNewPatient = useCallback(() => {
@@ -510,6 +494,277 @@ function MainContent() {
     }
   }, [handleOpenNewPatient, handleOpenNewConsultation, handleOpenNewAppointment, handleOpenNewPrescription, handleOpenNewDocument, handleOpenNewPayment, checkPatientsAndRun, closeAllModals]);
 
+  // Centralized MediFlow DZ Keyboard Shortcuts Registration
+  useEffect(() => {
+    const unregister = registerManyShortcuts([
+      // General Utility
+      {
+        id: 'general.command_palette',
+        key: 'Ctrl+K',
+        label: 'Palette de commandes',
+        category: 'general',
+        action: () => setIsCommandPaletteOpen(true),
+        context: 'global',
+      },
+      {
+        id: 'general.help',
+        key: 'F1',
+        label: 'Aide Raccourcis clavier',
+        category: 'general',
+        action: () => setIsHelpModalOpen(true),
+        context: 'global',
+        allowInInput: false,
+      },
+      {
+        id: 'help_question',
+        key: '?',
+        label: 'Aide Raccourcis clavier',
+        category: 'general',
+        action: () => setIsHelpModalOpen(true),
+        context: 'global',
+        allowInInput: false,
+      },
+      {
+        id: 'general.search_patients',
+        key: 'F2',
+        label: 'Recherche patient',
+        category: 'general',
+        action: () => {
+          const searchInput = document.getElementById('global-patient-search-input') as HTMLInputElement | null;
+          if (searchInput) {
+            searchInput.focus();
+            searchInput.select();
+          }
+        },
+        context: 'global',
+        allowInInput: false,
+      },
+
+      // Navigation Shortcuts (Ctrl + Alt + [Letter])
+      {
+        id: 'nav.dashboard',
+        key: 'Ctrl+Alt+D',
+        label: 'Tableau de bord',
+        category: 'navigation',
+        action: () => setActiveModule('dashboard'),
+        context: 'global',
+      },
+      {
+        id: 'nav.patients',
+        key: 'Ctrl+Alt+P',
+        label: 'Patients',
+        category: 'navigation',
+        action: () => setActiveModule('patients'),
+        context: 'global',
+      },
+      {
+        id: 'nav.consultations',
+        key: 'Ctrl+Alt+C',
+        label: 'Consultations',
+        category: 'navigation',
+        action: () => setActiveModule('consultations'),
+        context: 'global',
+      },
+      {
+        id: 'nav.appointments',
+        key: 'Ctrl+Alt+R',
+        label: 'Planning / Rendez-vous',
+        category: 'navigation',
+        action: () => setActiveModule('appointments'),
+        context: 'global',
+      },
+      {
+        id: 'nav.waiting_room',
+        key: 'Ctrl+Alt+W',
+        label: "File d'attente",
+        category: 'navigation',
+        action: () => setActiveModule('waiting_room'),
+        context: 'global',
+      },
+      {
+        id: 'nav.prescriptions',
+        key: 'Ctrl+Alt+O',
+        label: 'Ordonnances',
+        category: 'navigation',
+        action: () => {
+          if (role === 'SECRETARY') {
+            alert('L\'accès direct aux ordonnances est réservé aux médecins praticiens.');
+            return;
+          }
+          setActiveModule('prescriptions');
+        },
+        context: 'global',
+      },
+      {
+        id: 'nav.medications',
+        key: 'Ctrl+Alt+E',
+        label: 'Médicaments',
+        category: 'navigation',
+        action: () => setActiveModule('medications'),
+        context: 'global',
+      },
+      {
+        id: 'nav.documents',
+        key: 'Ctrl+Alt+M',
+        label: 'Documents médicaux',
+        category: 'navigation',
+        action: () => setActiveModule('documents'),
+        context: 'global',
+      },
+      {
+        id: 'nav.billing',
+        key: 'Ctrl+Alt+F',
+        label: 'Caisse & Facturation',
+        category: 'navigation',
+        action: () => setActiveModule('billing'),
+        context: 'global',
+      },
+      {
+        id: 'nav.statistics',
+        key: 'Ctrl+Alt+S',
+        label: 'Statistiques',
+        category: 'navigation',
+        action: () => setActiveModule('statistics'),
+        context: 'global',
+      },
+      {
+        id: 'nav.messages',
+        key: 'Ctrl+Alt+I',
+        label: 'Messages internes',
+        category: 'navigation',
+        action: () => setActiveModule('messages'),
+        context: 'global',
+      },
+      {
+        id: 'nav.archives',
+        key: 'Ctrl+Alt+A',
+        label: 'Archives',
+        category: 'navigation',
+        action: () => setActiveModule('archives'),
+        context: 'global',
+      },
+      {
+        id: 'nav.settings',
+        key: 'Ctrl+Alt+G',
+        label: 'Paramètres du cabinet',
+        category: 'navigation',
+        action: () => setActiveModule('settings'),
+        context: 'global',
+      },
+      {
+        id: 'nav.users',
+        key: 'Ctrl+Alt+U',
+        label: 'Gestion des utilisateurs',
+        category: 'navigation',
+        action: () => {
+          if (role !== 'ADMIN') {
+            alert('La gestion des comptes utilisateurs nécessite les droits Administrateur.');
+            return;
+          }
+          setActiveModule('users');
+        },
+        context: 'global',
+      },
+
+      // Contextual Creation Shortcuts:
+      // When Alt+N is pressed, execute creation based on current active module
+      {
+        id: 'action.contextual_create',
+        key: 'Alt+N',
+        label: 'Création rapide contextuelle',
+        category: 'actions',
+        action: () => {
+          if (activeModule === 'patients') {
+            handleOpenNewPatient();
+          } else if (activeModule === 'consultations') {
+            handleOpenNewConsultation();
+          } else if (activeModule === 'appointments') {
+            handleOpenNewAppointment();
+          } else if (activeModule === 'prescriptions') {
+            if (role === 'SECRETARY') {
+              alert('La création d\'ordonnance est réservée aux médecins praticiens.');
+              return;
+            }
+            handleOpenNewPrescription();
+          } else if (activeModule === 'documents') {
+            handleOpenNewDocument();
+          } else if (activeModule === 'billing') {
+            handleOpenNewPayment();
+          } else {
+            handleOpenNewPatient();
+          }
+        },
+        context: 'global',
+      },
+
+      // Direct creation shortcuts
+      {
+        id: 'action.new_patient',
+        key: 'Alt+P',
+        label: 'Nouveau patient',
+        category: 'actions',
+        action: () => handleOpenNewPatient(),
+        context: 'global',
+      },
+      {
+        id: 'action.new_consultation',
+        key: 'Alt+C',
+        label: 'Nouvelle consultation',
+        category: 'actions',
+        action: () => handleOpenNewConsultation(),
+        context: 'global',
+      },
+      {
+        id: 'action.new_appointment',
+        key: 'Alt+R',
+        label: 'Nouveau rendez-vous',
+        category: 'actions',
+        action: () => handleOpenNewAppointment(),
+        context: 'global',
+      },
+      {
+        id: 'action.new_prescription',
+        key: 'Alt+O',
+        label: 'Nouvelle ordonnance',
+        category: 'actions',
+        action: () => {
+          if (role === 'SECRETARY') {
+            alert('La rédaction d\'ordonnance nécessite le rôle Médecin.');
+            return;
+          }
+          handleOpenNewPrescription();
+        },
+        context: 'global',
+      },
+      {
+        id: 'action.call_next',
+        key: 'Ctrl+Alt+Space',
+        label: 'Appeler patient suivant',
+        category: 'actions',
+        action: async () => {
+          const res = await StorageRepository.callNextPatient();
+          if (res.success && res.data) {
+            setDataRefreshKey((k) => k + 1);
+          }
+        },
+        context: 'global',
+      },
+    ]);
+    return unregister;
+  }, [
+    registerManyShortcuts,
+    setIsHelpModalOpen,
+    setActiveModule,
+    handleOpenNewPatient,
+    handleOpenNewConsultation,
+    handleOpenNewAppointment,
+    handleOpenNewPrescription,
+    handleOpenNewDocument,
+    handleOpenNewPayment,
+    activeModule,
+    role,
+  ]);
+
   return (
     <div
       dir={dir}
@@ -531,6 +786,8 @@ function MainContent() {
         onOpenTvMode={() => setIsTvModalOpen(true)}
         onOpenAIAssistant={() => setIsAiAssistantOpen(true)}
         onSelectPatient={handleOpenPatientProfile}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        onOpenShortcutsHelp={() => setIsHelpModalOpen(true)}
       />
 
       {/* Main Workspace */}
@@ -712,6 +969,28 @@ function MainContent() {
       <KeyboardShortcutsModal
         isOpen={isHelpModalOpen}
         onClose={() => setIsHelpModalOpen(false)}
+        onOpenSettingsShortcuts={() => {
+          setActiveModule('settings');
+        }}
+      />
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        onNavigate={(mod) => {
+          setActiveModule(mod);
+          setIsCommandPaletteOpen(false);
+        }}
+        onOpenNewPatient={handleOpenNewPatient}
+        onOpenNewConsultation={handleOpenNewConsultation}
+        onOpenNewAppointment={handleOpenNewAppointment}
+        onOpenNewPrescription={handleOpenNewPrescription}
+        onOpenNewDocument={handleOpenNewDocument}
+        onOpenNewPayment={handleOpenNewPayment}
+        onOpenTvMode={() => setIsTvModalOpen(true)}
+        onOpenAIAssistant={() => setIsAiAssistantOpen(true)}
+        onOpenHelp={() => setIsHelpModalOpen(true)}
+        onSelectPatient={handleOpenPatientProfile}
       />
     </div>
   );

@@ -280,6 +280,19 @@ export interface MedicalDocument {
   daysOfRest?: number;
   doctorName?: string;
   customFields?: Record<string, any>;
+  selectedLabTestIds?: string[];
+  selectedLabPanelIds?: string[];
+  referralData?: {
+    letterType?: 'ORIGINAL' | 'COPY';
+    recipientName?: string;
+    recipientSpecialty?: string;
+    salutation?: string;
+    reason?: string;
+    clinicalSummary?: string;
+    observations?: string;
+    treatmentGiven?: string;
+    requestedOpinion?: string;
+  };
   createdAt: string;
   archived?: boolean;
   archivedAt?: string;
@@ -311,6 +324,18 @@ export type BillingPaymentMethod =
 export type PaymentMethod = BillingPaymentMethod | any;
 export type PaymentStatus = 'PAID' | 'PARTIAL' | 'UNPAID' | 'PENDING';
 
+export interface PaymentTransaction {
+  id: string;
+  receiptNumber: string; // e.g. "REC-2026-0042"
+  billingRecordId: string;
+  amount: number; // in DA
+  paymentMethod: BillingPaymentMethod;
+  date: string; // ISO
+  notes?: string;
+  receivedBy?: string;
+  createdAt: string;
+}
+
 export interface BillingRecord {
   id: string;
   reference: string; // e.g. "FAC-2026-0245"
@@ -331,6 +356,7 @@ export interface BillingRecord {
   discount?: number;
   paymentMethod: BillingPaymentMethod | any;
   status: 'PAID' | 'PARTIAL' | 'UNPAID' | 'PENDING';
+  paymentTransactions?: PaymentTransaction[];
   notes?: string;
   createdAt: string;
   archived?: boolean;
@@ -405,6 +431,129 @@ export interface ClinicSettings {
   licenseNumber?: string;
 }
 
+/** Structured Patient Medical History */
+export type PatientMedicalHistoryCategory = 'ANTECEDENT' | 'ALLERGIE' | 'PATHOLOGIE' | 'AUTRE';
+
+export interface HistoryModificationRecord {
+  id: string;
+  modifiedAt: string; // ISO
+  modifiedBy: string;
+  previousType?: string;
+  previousContent: string;
+  previousReaction?: string;
+  previousEventDate?: string;
+  note?: string;
+}
+
+export interface PatientMedicalHistoryEntry {
+  id: string;
+  patientId: string;
+  category: PatientMedicalHistoryCategory;
+  type: string;
+  content: string;
+  reaction?: string; // Optional for allergies
+  eventDate?: string; // e.g. YYYY-MM-DD or year
+  createdAt: string;
+  createdBy: string;
+  updatedAt?: string;
+  modifications?: HistoryModificationRecord[];
+}
+
+/** Standalone and Merged Patient Vital Signs */
+export interface PatientVitalEntry {
+  id: string;
+  patientId: string;
+  consultationId?: string;
+  date: string; // ISO or YYYY-MM-DDTHH:mm
+  systolicBp?: number;
+  diastolicBp?: number;
+  weight?: number;
+  height?: number;
+  bmi?: number;
+  temperature?: number;
+  heartRate?: number;
+  bloodSugar?: number;
+  spO2?: number;
+  notes?: string;
+  source: 'CONSULTATION' | 'STANDALONE';
+  createdAt: string;
+}
+
+/** Reusable Clinical and Report Templates */
+export type ClinicalTemplateCategory =
+  | 'EXAMEN_CLINIQUE'
+  | 'DIAGNOSTIC'
+  | 'CONSULTATION'
+  | 'SUIVI_MEDICAL'
+  | 'COMPTE_RENDU';
+
+export interface ClinicalTemplate {
+  id: string;
+  title: string;
+  category: ClinicalTemplateCategory;
+  content: string;
+  tags?: string[];
+  isDefault?: boolean;
+  archived?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+/** Categorized Lab Analysis Catalogue */
+export type LabCategory =
+  | 'HEMATOLOGIE'
+  | 'BIOCHIMIE'
+  | 'IMMUNOLOGIE'
+  | 'HORMONOLOGIE'
+  | 'MICROBIOLOGIE'
+  | 'AUTRE';
+
+export interface LabAnalysisItem {
+  id: string;
+  code?: string;
+  name: string;
+  category: LabCategory;
+  defaultUnit?: string;
+  normalRange?: string;
+  fastingRequired?: boolean;
+}
+
+export interface LabPanel {
+  id: string;
+  name: string;
+  description?: string;
+  testIds: string[];
+  isDefault?: boolean;
+}
+
+/** Medical Imaging & Document Attachments */
+export type ImagingModality =
+  | 'RADIOGRAPHIE'
+  | 'ECHOGRAPHIE'
+  | 'SCANNER_TDM'
+  | 'IRM'
+  | 'MAMMOGRAPHIE'
+  | 'ECG_TRACÉ'
+  | 'AUTRE';
+
+export interface MedicalAttachment {
+  id: string;
+  patientId: string;
+  consultationId?: string;
+  fileName: string;
+  originalName: string;
+  fileType: string; // e.g. "image/jpeg", "image/png", "application/pdf"
+  fileSize: number;
+  dataUrl?: string; // base64 or storage url
+  examinationDate: string; // YYYY-MM-DD
+  modality: ImagingModality;
+  anatomicalRegion: string;
+  description?: string;
+  reportText?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface DatabaseSchema {
   patients: Patient[];
   consultations: Consultation[];
@@ -418,5 +567,11 @@ export interface DatabaseSchema {
   internalMessages: InternalMessage[];
   users: UserAccount[];
   settings: ClinicSettings;
+  patientMedicalHistories?: PatientMedicalHistoryEntry[];
+  patientVitalEntries?: PatientVitalEntry[];
+  clinicalTemplates?: ClinicalTemplate[];
+  medicalAttachments?: MedicalAttachment[];
+  labCatalogues?: LabAnalysisItem[];
+  labPanels?: LabPanel[];
   isCorruptedFallback?: boolean;
 }
