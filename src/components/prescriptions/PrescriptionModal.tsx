@@ -20,11 +20,15 @@ import {
   Loader2,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { MedicineCatalogueService } from '../../services/medicineCatalogueService';
 import { Prescription, PrescriptionItem, Patient, NationalMedicineItem, Gender } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDate, calculateAge } from '../../utils/formatters';
 import { useShortcutContext } from '../../context/ShortcutContext';
+import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
+import { PrescriptionWatermark } from './PrescriptionWatermark';
+import { OrdonnanceDocument } from './OrdonnanceDocument';
 
 interface PrescriptionModalProps {
   isOpen: boolean;
@@ -46,7 +50,22 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
   const { t, language } = useTranslation();
   const { pushModalContext } = useShortcutContext();
 
-  const settings = StorageRepository.getSettings();
+  const [currentSettings, setCurrentSettings] = useState(() => StorageRepository.getSettings());
+  const [currentLogo, setCurrentLogo] = useState<string | undefined>(() => {
+    return CabinetLogoService.getCurrentLogo() || StorageRepository.getSettings().logo;
+  });
+  const settings = currentSettings;
+
+  // React to logo updates or removals from Settings without reload
+  useEffect(() => {
+    const handleLogoChange = (e: any) => {
+      const updatedLogo = e.detail?.logoUrl !== undefined ? e.detail.logoUrl : CabinetLogoService.getCurrentLogo();
+      setCurrentLogo(updatedLogo);
+      setCurrentSettings(StorageRepository.getSettings());
+    };
+    window.addEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+    return () => window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+  }, []);
 
   // Active patient list
   const [patientList, setPatientList] = useState<Patient[]>([]);
@@ -126,6 +145,10 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
     const currentPatients = StorageRepository.getPatients();
     setPatientList(currentPatients);
+
+    const freshSettings = StorageRepository.getSettings();
+    setCurrentSettings(freshSettings);
+    setCurrentLogo(CabinetLogoService.getCurrentLogo() || freshSettings.logo);
 
     if (prescriptionToEdit) {
       setPatientId(prescriptionToEdit.patientId);
@@ -445,17 +468,17 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
           onClose();
         }
       }}
-      className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:overflow-visible"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="prescription-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden my-auto animate-in fade-in duration-150 relative z-[1001] pointer-events-auto"
+        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden my-auto animate-in fade-in duration-150 relative z-[1001] pointer-events-auto print:max-w-none print:max-h-none print:shadow-none print:border-none print:rounded-none print:m-0 print:p-0 print:bg-white print:overflow-visible"
       >
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40 print:hidden">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
               <FileSignature className="w-5 h-5" />
@@ -1053,91 +1076,20 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
               </div>
             </>
           ) : (
-            /* Printable Algerian A5 Prescription Preview */
-            <div className="flex flex-col items-center">
-              <div className="w-full max-w-lg bg-white text-slate-900 p-8 rounded-xl shadow-lg border border-slate-300 font-sans print:shadow-none print:border-none print:w-full">
-                {/* Header */}
-                <div className="border-b-2 border-blue-600 pb-3 text-center">
-                  <h1 className="text-lg font-bold uppercase tracking-wide text-blue-900">
-                    {settings.clinicName || 'Cabinet Médical'}
-                  </h1>
-                  <h2 className="text-sm font-semibold text-slate-800">
-                    {settings.doctorName || 'Dr. Praticien'}
-                  </h2>
-                  <p className="text-xs text-slate-600">
-                    {settings.specialty || 'Médecine Générale'}
-                  </p>
-                  <p className="text-2xs text-slate-500 mt-1">
-                    {settings.address} • Tél: {settings.phone}
-                  </p>
-                </div>
+            /* Printable Algerian Ordonnance Preview (Redesigned) */
+            <div className="flex flex-col items-center w-full">
+              <OrdonnanceDocument
+                settings={currentSettings}
+                logoUrl={currentLogo}
+                patient={selectedPatient}
+                prescriptionDate={date}
+                reference={prescriptionToEdit?.reference || 'ORD-PREVIEW'}
+                items={items}
+                notes={notes}
+                language={language}
+              />
 
-                {/* Patient metadata */}
-                <div className="my-4 flex items-center justify-between text-xs border-b border-slate-200 pb-2">
-                  <div>
-                    <span className="font-semibold text-slate-600">Patient: </span>
-                    <span className="font-bold text-slate-900">
-                      {selectedPatient ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}` : '—'}
-                    </span>
-                    {selectedPatient && (
-                      <span className="ml-2 text-slate-600">({calculateAge(selectedPatient.birthDate)} ans)</span>
-                    )}
-                  </div>
-                  <div>
-                    <span className="font-semibold text-slate-600">Le: </span>
-                    <span className="font-bold text-slate-900">{formatDate(date, language)}</span>
-                  </div>
-                </div>
-
-                {/* Title */}
-                <div className="text-center my-4">
-                  <span className="text-sm font-bold uppercase tracking-widest text-slate-800 border-b-2 border-slate-800 pb-0.5">
-                    Ordonnance Médicale
-                  </span>
-                </div>
-
-                {/* Items */}
-                <div className="my-6 space-y-4 min-h-[220px]">
-                  {items.map((item, index) => (
-                    <div key={item.id} className="text-xs">
-                      <div className="font-bold text-slate-900 flex items-center justify-between">
-                        <span>
-                          {index + 1}. {item.medicationName} {item.dosage || ''}
-                        </span>
-                        {item.quantity && <span className="font-normal text-slate-600">{item.quantity}</span>}
-                      </div>
-                      <div className="pl-4 text-slate-800 italic font-medium">
-                        - {item.frequency} {item.duration ? `pendant ${item.duration}` : ''}
-                      </div>
-                      {item.instructions && (
-                        <div className="pl-4 text-2xs text-slate-500">
-                          ({item.instructions})
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {notes && (
-                  <div className="mt-4 p-2 bg-slate-50 rounded text-2xs text-slate-700 italic border-l-2 border-blue-500">
-                    Conseils: {notes}
-                  </div>
-                )}
-
-                {/* Footer Signature */}
-                <div className="mt-8 pt-4 border-t border-slate-200 flex items-end justify-between text-2xs text-slate-500">
-                  <div>
-                    <p>Ne pas renouveler sans avis médical.</p>
-                    <p className="font-mono text-3xs text-slate-400 mt-1">Réf: {prescriptionToEdit?.reference || 'ORD-PREVIEW'}</p>
-                  </div>
-                  <div className="text-center pr-4">
-                    <p className="font-semibold text-slate-700 mb-8">Cachet et Signature</p>
-                    <div className="w-28 border-b border-dashed border-slate-400"></div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-4 flex gap-2">
+              <div className="mt-4 flex gap-2 print:hidden">
                 <button
                   type="button"
                   onClick={handlePrint}
@@ -1152,7 +1104,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
+        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40 print:hidden">
           <button
             type="button"
             onClick={onClose}

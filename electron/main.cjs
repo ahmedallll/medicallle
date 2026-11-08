@@ -1331,6 +1331,67 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('cabinet-logo:save', async (_event, { base64Data, originalName }) => {
+    try {
+      if (!base64Data || typeof base64Data !== 'string') {
+        return { success: false, error: 'Données d\'image invalides.' };
+      }
+      const userDataDir = app.getPath('userData');
+      const brandingDir = path.join(userDataDir, 'branding');
+      if (!fs.existsSync(brandingDir)) {
+        fs.mkdirSync(brandingDir, { recursive: true });
+      }
+
+      // Determine extension securely
+      let ext = '.png';
+      if (originalName) {
+        const rawExt = path.extname(originalName).toLowerCase();
+        if (['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(rawExt)) {
+          ext = rawExt;
+        }
+      }
+      if (base64Data.startsWith('data:image/svg+xml')) ext = '.svg';
+      else if (base64Data.startsWith('data:image/webp')) ext = '.webp';
+      else if (base64Data.startsWith('data:image/jpeg') || base64Data.startsWith('data:image/jpg')) ext = '.jpg';
+      else if (base64Data.startsWith('data:image/png')) ext = '.png';
+
+      const filename = `cabinet_logo_${Date.now()}_${Math.floor(Math.random() * 10000)}${ext}`;
+      const targetPath = path.join(brandingDir, filename);
+
+      const base64Clean = base64Data.replace(/^data:image\/[\w+.-]+;base64,/, '');
+      const buffer = Buffer.from(base64Clean, 'base64');
+      fs.writeFileSync(targetPath, buffer);
+
+      const fileUrl = `file://${targetPath.replace(/\\/g, '/')}`;
+      return {
+        success: true,
+        path: fileUrl,
+        relativePath: `branding/${filename}`,
+      };
+    } catch (err) {
+      return { success: false, error: err?.message || String(err) };
+    }
+  });
+
+  ipcMain.handle('cabinet-logo:delete', async (_event, logoPath) => {
+    try {
+      if (!logoPath || logoPath.startsWith('data:')) return { success: true };
+      const userDataDir = app.getPath('userData');
+      let fullPath = logoPath;
+      if (logoPath.startsWith('file://')) {
+        fullPath = logoPath.replace('file://', '');
+      } else if (!path.isAbsolute(logoPath)) {
+        fullPath = path.join(userDataDir, logoPath);
+      }
+      if (fs.existsSync(fullPath)) {
+        fs.unlinkSync(fullPath);
+      }
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err?.message || String(err) };
+    }
+  });
+
   // Licensing Helpers & IPC Registration
   const WORKER_LICENSE_API = 'https://techdesk-license-api.ahmedmeraimi685.workers.dev';
   const OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000; // 24 hours

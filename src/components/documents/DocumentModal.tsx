@@ -12,6 +12,7 @@ import { StorageRepository } from '../../services/storage';
 import { MedicalDocument, MedicalDocumentType } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDate, calculateAge, getDocumentTypeLabel } from '../../utils/formatters';
+import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
 
 interface DocumentModalProps {
   isOpen: boolean;
@@ -337,21 +338,8 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
             /* Printable A4 Document Preview */
             <div className="flex flex-col items-center">
               <div className="w-full max-w-2xl bg-white text-slate-900 p-12 rounded-xl shadow-xl border border-slate-300 font-serif print:shadow-none print:border-none print:w-full print:p-0">
-                {/* Official Medical Header */}
-                <div className="border-b-2 border-slate-900 pb-4 text-center">
-                  <h1 className="text-xl font-bold uppercase tracking-wider text-slate-900 font-sans">
-                    {settings.clinicName || 'Cabinet Médical'}
-                  </h1>
-                  <h2 className="text-base font-semibold text-blue-900 mt-1 font-sans">
-                    Dr. {settings.doctorName}
-                  </h2>
-                  <p className="text-xs text-slate-600 font-sans">
-                    {settings.specialty}
-                  </p>
-                  <p className="text-2xs text-slate-500 mt-1 font-sans">
-                    {settings.address} • Tél: {settings.phone}
-                  </p>
-                </div>
+                {/* Unified Medical Document Header with Cabinet Logo */}
+                <MedicalDocumentHeader settings={settings} variant="standard" accentColor="slate" />
 
                 {/* City and Date */}
                 <div className="text-right my-6 text-xs font-sans text-slate-700">

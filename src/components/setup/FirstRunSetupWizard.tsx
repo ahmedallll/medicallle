@@ -1,13 +1,36 @@
 /**
  * MediFlow DZ — First-Run Setup Wizard
- * Professional, fully responsive 3-step initialization wizard for newly installed clinics.
+ * Professional, fully responsive 4-step initialization wizard for newly installed clinics.
+ * Step 1: Informations Cabinet
+ * Step 2: Logo du cabinet (Optional with upload, preview, replace, delete, aspect ratio preservation)
+ * Step 3: Compte Administrateur
+ * Step 4: Confirmation & Initialisation
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { MediFlowLogo } from '../common/MediFlowLogo';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { AuthService } from '../../services/authService';
-import { Building2, UserCheck, ShieldCheck, ArrowRight, ArrowLeft, CheckCircle2, AlertCircle, Lock, Mail, Phone, MapPin, Stethoscope, BadgeCheck } from 'lucide-react';
+import { CabinetLogoService } from '../../services/cabinetLogoService';
+import {
+  Building2,
+  UserCheck,
+  ShieldCheck,
+  ArrowRight,
+  ArrowLeft,
+  CheckCircle2,
+  AlertCircle,
+  Lock,
+  Mail,
+  Phone,
+  MapPin,
+  Stethoscope,
+  BadgeCheck,
+  Image as ImageIcon,
+  Upload,
+  Trash2,
+  FileText,
+} from 'lucide-react';
 
 interface FirstRunSetupWizardProps {
   onSetupCompleted: () => void;
@@ -30,7 +53,7 @@ const ALGERIAN_WILAYAS = [
 
 export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardProps) {
   const { t } = useTranslation();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -44,7 +67,12 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
   const [email, setEmail] = useState('');
   const [orderNumber, setOrderNumber] = useState('');
 
-  // Step 2: Administrator Account
+  // Step 2: Cabinet Logo
+  const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
+  const [logoFileName, setLogoFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Step 3: Administrator Account
   const [username, setUsername] = useState('');
   const [adminFullName, setAdminFullName] = useState('');
   const [password, setPassword] = useState('');
@@ -67,14 +95,14 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
     return true;
   };
 
-  const validateStep2 = (): boolean => {
+  const validateStep3 = (): boolean => {
     setError(null);
     if (!username.trim()) {
-      setError('Veuillez saisir le nom d\'utilisateur administrateur.');
+      setError("Veuillez saisir le nom d'utilisateur administrateur.");
       return false;
     }
     if (!adminFullName.trim()) {
-      setError('Veuillez saisir le nom complet de l\'administrateur.');
+      setError("Veuillez saisir le nom complet de l'administrateur.");
       return false;
     }
     if (!password || password.length < 10) {
@@ -88,11 +116,36 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
     return true;
   };
 
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validation = await CabinetLogoService.validateLogoFile(file);
+    if (!validation.valid || !validation.dataUrl) {
+      setError(validation.error || "Fichier image non valide.");
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    setLogoDataUrl(validation.dataUrl);
+    setLogoFileName(file.name);
+  };
+
+  const handleRemoveLogo = () => {
+    setLogoDataUrl(null);
+    setLogoFileName(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const handleNextStep = () => {
     if (step === 1 && validateStep1()) {
       setStep(2);
-    } else if (step === 2 && validateStep2()) {
+    } else if (step === 2) {
+      setError(null);
       setStep(3);
+    } else if (step === 3 && validateStep3()) {
+      setStep(4);
     }
   };
 
@@ -100,6 +153,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
     setError(null);
     if (step === 2) setStep(1);
     if (step === 3) setStep(2);
+    if (step === 4) setStep(3);
   };
 
   const handleFinalSubmit = async () => {
@@ -107,6 +161,14 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
     setIsSubmitting(true);
 
     try {
+      let savedLogoPath: string | undefined = undefined;
+      if (logoDataUrl) {
+        const logoSaveRes = await CabinetLogoService.saveCabinetLogo(logoDataUrl, logoFileName || 'logo.png');
+        if (logoSaveRes.success && logoSaveRes.logoUrl) {
+          savedLogoPath = logoSaveRes.logoUrl;
+        }
+      }
+
       const res = await AuthService.setupInitialCabinet({
         clinic: {
           clinicName: clinicName.trim(),
@@ -117,6 +179,7 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
           email: email.trim(),
           address: address.trim(),
           wilaya,
+          logo: savedLogoPath,
         },
         admin: {
           username: username.trim(),
@@ -152,13 +215,13 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
 
       {/* Main Form Container */}
       <main className="w-full max-w-4xl mx-auto my-6 flex-1 flex flex-col justify-center">
-        {/* Progress Stepper Bar */}
+        {/* Progress Stepper Bar (4 Steps) */}
         <div className="mb-8">
           <div className="flex items-center justify-between max-w-2xl mx-auto">
             {/* Step 1 Indicator */}
             <div className="flex flex-col items-center">
               <div
-                className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-all ${
+                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all ${
                   step >= 1
                     ? 'btn-brand-primary shadow-md shadow-blue-500/20 ring-4 ring-blue-100 dark:ring-blue-950'
                     : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
@@ -166,15 +229,15 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
               >
                 1
               </div>
-              <span className="text-xs font-medium mt-2 text-slate-700 dark:text-slate-300">Informations Cabinet</span>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Cabinet</span>
             </div>
 
-            <div className={`flex-1 h-1 mx-2 sm:mx-4 rounded transition-colors ${step >= 2 ? 'bg-gradient-to-r from-[#1265F4] to-[#087FCB]' : 'bg-slate-200 dark:bg-slate-800'}`} />
+            <div className={`flex-1 h-1 mx-2 rounded transition-colors ${step >= 2 ? 'bg-gradient-to-r from-[#1265F4] to-[#087FCB]' : 'bg-slate-200 dark:bg-slate-800'}`} />
 
-            {/* Step 2 Indicator */}
+            {/* Step 2 Indicator (Logo) */}
             <div className="flex flex-col items-center">
               <div
-                className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-all ${
+                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all ${
                   step >= 2
                     ? 'btn-brand-primary shadow-md shadow-blue-500/20 ring-4 ring-blue-100 dark:ring-blue-950'
                     : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
@@ -182,23 +245,39 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
               >
                 2
               </div>
-              <span className="text-xs font-medium mt-2 text-slate-700 dark:text-slate-300">Compte Administrateur</span>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Logo</span>
             </div>
 
-            <div className={`flex-1 h-1 mx-2 sm:mx-4 rounded transition-colors ${step >= 3 ? 'bg-gradient-to-r from-[#087FCB] to-[#10B981]' : 'bg-slate-200 dark:bg-slate-800'}`} />
+            <div className={`flex-1 h-1 mx-2 rounded transition-colors ${step >= 3 ? 'bg-gradient-to-r from-[#087FCB] to-[#08B89B]' : 'bg-slate-200 dark:bg-slate-800'}`} />
 
-            {/* Step 3 Indicator */}
+            {/* Step 3 Indicator (Admin) */}
             <div className="flex flex-col items-center">
               <div
-                className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-all ${
-                  step === 3
+                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all ${
+                  step >= 3
                     ? 'btn-brand-primary shadow-md shadow-blue-500/20 ring-4 ring-blue-100 dark:ring-blue-950'
                     : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
                 }`}
               >
                 3
               </div>
-              <span className="text-xs font-medium mt-2 text-slate-700 dark:text-slate-300">Confirmation</span>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Admin</span>
+            </div>
+
+            <div className={`flex-1 h-1 mx-2 rounded transition-colors ${step >= 4 ? 'bg-gradient-to-r from-[#08B89B] to-[#10B981]' : 'bg-slate-200 dark:bg-slate-800'}`} />
+
+            {/* Step 4 Indicator (Confirm) */}
+            <div className="flex flex-col items-center">
+              <div
+                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all ${
+                  step === 4
+                    ? 'btn-brand-primary shadow-md shadow-blue-500/20 ring-4 ring-blue-100 dark:ring-blue-950'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                }`}
+              >
+                4
+              </div>
+              <span className="text-[11px] font-medium mt-1.5 text-slate-700 dark:text-slate-300 text-center">Confirmation</span>
             </div>
           </div>
         </div>
@@ -346,15 +425,167 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
             </div>
           )}
 
-          {/* STEP 2: ADMINISTRATOR ACCOUNT */}
+          {/* STEP 2: CABINET LOGO */}
           {step === 2 && (
+            <div className="space-y-6">
+              <div className="flex items-center gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                <div className="p-2.5 bg-blue-50 dark:bg-blue-950 rounded-xl text-blue-600 dark:text-blue-400">
+                  <ImageIcon className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 2 : {t('logo.title', 'Logo du cabinet')}</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t('logo.setupDescription', 'Personnalisez vos ordonnances et documents médicaux avec le logo officiel de votre cabinet.')}
+                  </p>
+                </div>
+              </div>
+
+              {/* Hidden file input */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png, image/jpeg, image/jpg, image/webp, image/svg+xml"
+                onChange={handleLogoFileChange}
+                className="hidden"
+              />
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                {/* Upload & Action Area */}
+                <div className="space-y-4">
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[190px] ${
+                      logoDataUrl
+                        ? 'border-blue-300 bg-blue-50/40 dark:bg-blue-950/20 dark:border-blue-900'
+                        : 'border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 bg-slate-50/50 dark:bg-slate-800/40'
+                    }`}
+                  >
+                    {logoDataUrl ? (
+                      <div className="space-y-3 w-full flex flex-col items-center">
+                        <div className="p-3 bg-white dark:bg-slate-900 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800 inline-flex items-center justify-center max-h-32 max-w-full">
+                          <img
+                            src={logoDataUrl}
+                            alt="Aperçu du logo"
+                            className="max-h-24 max-w-[220px] object-contain"
+                          />
+                        </div>
+                        <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate max-w-xs">
+                          {logoFileName || 'Logo sélectionné'}
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="w-12 h-12 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-3">
+                          <Upload className="w-6 h-6" />
+                        </div>
+                        <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                          {t('logo.choose', 'Choisir un logo')}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Glissez-déposez ou cliquez pour parcourir
+                        </p>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Buttons: Replace / Remove */}
+                  {logoDataUrl && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="flex-1 py-2 px-3 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-blue-600" />
+                        <span>{t('logo.change', 'Changer le logo')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleRemoveLogo}
+                        className="py-2 px-3 text-xs font-semibold rounded-xl border border-rose-200 dark:border-rose-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{t('logo.remove', 'Supprimer')}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Format & Aspect Ratio Guidelines */}
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700/80 text-2xs space-y-1 text-slate-600 dark:text-slate-400">
+                    <p className="font-semibold text-slate-800 dark:text-slate-200">
+                      {t('logo.supportedFormats', 'Formats acceptés : PNG, JPG, JPEG, WEBP, SVG (Max. 5 Mo).')}
+                    </p>
+                    <p>
+                      {t('logo.aspectRatioNote', 'Les logos carrés, horizontaux ou verticaux sont acceptés avec conservation parfaite des proportions.')}
+                    </p>
+                    <p className="italic text-slate-500 pt-0.5">
+                      Cette étape est facultative. Vous pourrez modifier le logo à tout moment depuis les Paramètres.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Print Preview Demonstration */}
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    <FileText className="w-4 h-4 text-blue-600" />
+                    <span>{t('logo.previewPrint', 'Aperçu sur document imprimé')}</span>
+                  </div>
+
+                  <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-xs text-xs font-sans space-y-3">
+                    <div className="border-b-2 border-blue-600 pb-3 flex items-center justify-between gap-3">
+                      <div className="shrink-0">
+                        {logoDataUrl ? (
+                          <img
+                            src={logoDataUrl}
+                            alt="Logo preview"
+                            className="max-h-12 max-w-[90px] object-contain rounded-xs"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center">
+                            <Building2 className="w-5 h-5" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-end flex-1">
+                        <div className="font-bold uppercase tracking-wider text-slate-900 dark:text-white text-xs">
+                          {clinicName.trim() || 'Cabinet Médical Al-Shifa'}
+                        </div>
+                        <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
+                          {doctorName.trim() ? `Dr. ${doctorName.replace(/^Dr\.?\s*/i, '')}` : 'Dr. Praticien'}
+                        </div>
+                        <div className="text-2xs text-slate-500">
+                          {specialty || 'Médecine Générale'}
+                        </div>
+                        <div className="text-3xs text-slate-400 mt-0.5">
+                          {address || '12 Rue Didouche Mourad, Alger'} • Tél: {phone || '0550 12 34 56'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-center py-2 text-2xs uppercase tracking-widest font-bold text-slate-700 dark:text-slate-300 border-b border-dashed border-slate-200 dark:border-slate-800">
+                      Ordonnance Médicale
+                    </div>
+
+                    <div className="space-y-1 text-2xs text-slate-400 italic">
+                      <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded w-3/4"></div>
+                      <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded w-1/2"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: ADMINISTRATOR ACCOUNT */}
+          {step === 3 && (
             <div className="space-y-6">
               <div className="flex items-center gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div className="p-2.5 bg-blue-50 dark:bg-blue-950 rounded-xl text-blue-600 dark:text-blue-400">
                   <ShieldCheck className="w-6 h-6" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 2 : Création du Compte Administrateur</h2>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 3 : Création du Compte Administrateur</h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Définissez vos identifiants pour sécuriser l'accès à l'application.</p>
                 </div>
               </div>
@@ -428,26 +659,40 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
             </div>
           )}
 
-          {/* STEP 3: CONFIRMATION */}
-          {step === 3 && (
+          {/* STEP 4: CONFIRMATION */}
+          {step === 4 && (
             <div className="space-y-6">
               <div className="flex items-center gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950 rounded-xl text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 3 : Confirmation des Paramètres</h2>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 4 : Confirmation des Paramètres</h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Vérifiez vos informations avant d'initialiser le cabinet.</p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Clinic Summary */}
+                {/* Clinic Summary with Logo */}
                 <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700/80 space-y-2 text-xs">
-                  <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2 mb-3">
-                    <Building2 className="w-4 h-4 text-blue-600" />
-                    <span>Coordonnées du Cabinet</span>
+                  <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2">
+                      <Building2 className="w-4 h-4 text-blue-600" />
+                      <span>Coordonnées du Cabinet</span>
+                    </div>
+                    {logoDataUrl && (
+                      <span className="text-2xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-200">
+                        Logo configuré
+                      </span>
+                    )}
                   </div>
+
+                  {logoDataUrl && (
+                    <div className="mb-2 p-2 bg-white dark:bg-slate-900 rounded-lg inline-block border border-slate-200 dark:border-slate-700">
+                      <img src={logoDataUrl} alt="Logo" className="h-10 w-auto object-contain" />
+                    </div>
+                  )}
+
                   <div><span className="text-slate-500">Nom du cabinet:</span> <strong className="text-slate-800 dark:text-slate-200">{clinicName}</strong></div>
                   <div><span className="text-slate-500">Médecin praticien:</span> <strong className="text-slate-800 dark:text-slate-200">{doctorName}</strong></div>
                   <div><span className="text-slate-500">Spécialité:</span> <span className="text-slate-800 dark:text-slate-200">{specialty}</span></div>
@@ -480,14 +725,37 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                 type="button"
                 onClick={handlePreviousStep}
                 disabled={isSubmitting}
-                className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-2 transition-colors"
+                className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Retour</span>
               </button>
             ) : <div />}
 
-            {step < 3 ? (
+            {step === 2 && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRemoveLogo();
+                    setStep(3);
+                  }}
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                >
+                  {t('logo.ignoreForNow', 'Ignorer pour le moment')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  className="px-6 py-2.5 text-xs font-bold text-white btn-brand-primary rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
+                >
+                  <span>{t('logo.continue', 'Continuer')}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {step !== 2 && step < 4 && (
               <button
                 type="button"
                 onClick={handleNextStep}
@@ -496,7 +764,9 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
                 <span>Étape suivante</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
-            ) : (
+            )}
+
+            {step === 4 && (
               <button
                 type="button"
                 onClick={handleFinalSubmit}

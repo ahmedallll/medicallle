@@ -81,6 +81,8 @@ export interface ElectronAPI {
   setUsbScannerContext?: (context: 'pos' | 'products' | 'auto') => Promise<{ success: boolean; activeContext?: string; error?: string }>;
   saveProductImage?: (base64Data: string, originalName: string) => Promise<{ success: boolean; path?: string; relativePath?: string; error?: string }>;
   deleteProductImage?: (imagePath: string) => Promise<{ success: boolean; error?: string }>;
+  saveCabinetLogo?: (base64Data: string, originalName: string) => Promise<{ success: boolean; path?: string; relativePath?: string; error?: string }>;
+  deleteCabinetLogo?: (logoPath: string) => Promise<{ success: boolean; error?: string }>;
   printLabels?: (payload: { html: string; labelDimension: string; options?: any }) => Promise<{ success: boolean; cancelled?: boolean; error?: string; note?: string }>;
   exportLabelsPdf?: (payload: { html: string; labelDimension: string; defaultFilename?: string }) => Promise<{ success: boolean; filePath?: string; cancelled?: boolean; error?: string }>;
   printReceiptDirect?: (payload: {

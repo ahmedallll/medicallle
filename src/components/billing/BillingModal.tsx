@@ -14,6 +14,7 @@ import { StorageRepository } from '../../services/storage';
 import { BillingRecord, MedicalAct, PaymentMethod, PaymentStatus } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDZD, formatDate, calculateAge } from '../../utils/formatters';
+import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
 
 interface BillingModalProps {
   isOpen: boolean;
@@ -478,11 +479,8 @@ export const BillingModal: React.FC<BillingModalProps> = ({
             /* Printable Receipt */
             <div className="flex flex-col items-center">
               <div className="w-full max-w-md bg-white text-slate-900 p-6 rounded-xl shadow-lg border border-slate-300 font-sans print:shadow-none print:border-none print:w-full">
-                <div className="text-center border-b border-slate-300 pb-3">
-                  <h1 className="text-sm font-bold uppercase tracking-wider">{settings.clinicName || 'Cabinet Médical'}</h1>
-                  <p className="text-xs font-semibold text-slate-700">Dr. {settings.doctorName}</p>
-                  <p className="text-2xs text-slate-500">{settings.address} • Tél: {settings.phone}</p>
-                </div>
+                {/* Unified Medical Document Header with Cabinet Logo */}
+                <MedicalDocumentHeader settings={settings} variant="receipt" />
 
                 <div className="my-3 text-xs flex justify-between border-b border-slate-200 pb-2">
                   <div>

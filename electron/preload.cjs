@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setUsbScannerContext: (context) => ipcRenderer.invoke('usb-scanner:context', context),
   saveProductImage: (base64Data, originalName) => ipcRenderer.invoke('product-image:save', { base64Data, originalName }),
   deleteProductImage: (imagePath) => ipcRenderer.invoke('product-image:delete', imagePath),
+  saveCabinetLogo: (base64Data, originalName) => ipcRenderer.invoke('cabinet-logo:save', { base64Data, originalName }),
+  deleteCabinetLogo: (logoPath) => ipcRenderer.invoke('cabinet-logo:delete', logoPath),
   printLabels: (options) => ipcRenderer.invoke('app:print-labels', options),
   exportLabelsPdf: (options) => ipcRenderer.invoke('app:export-labels-pdf', options),
   printReceiptDirect: (payload) => ipcRenderer.invoke('app:print-receipt-direct', payload),

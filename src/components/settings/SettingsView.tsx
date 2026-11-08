@@ -22,11 +22,13 @@ import {
   Building2,
   Info,
   Archive,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
 import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { MedicineCatalogueService, CatalogueStats } from '../../services/medicineCatalogueService';
+import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { ClinicSettings, MedicalAct } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -64,6 +66,62 @@ export const SettingsView: React.FC = () => {
   const [actToArchive, setActToArchive] = useState<MedicalAct | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoSuccessMessage, setLogoSuccessMessage] = useState<string | null>(null);
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setErrorMessage(null);
+    setLogoSuccessMessage(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setLogoUploading(true);
+    try {
+      const validation = await CabinetLogoService.validateLogoFile(file);
+      if (!validation.valid || !validation.dataUrl) {
+        setErrorMessage(validation.error || "Fichier image non valide.");
+        if (logoInputRef.current) logoInputRef.current.value = '';
+        return;
+      }
+
+      const saveRes = await CabinetLogoService.saveCabinetLogo(validation.dataUrl, file.name);
+      if (saveRes.success && saveRes.logoUrl) {
+        setSettings((prev) => ({ ...prev, logo: saveRes.logoUrl }));
+        setLogoSuccessMessage(t('logo.uploadSuccess', 'Logo enregistré avec succès.'));
+        setTimeout(() => setLogoSuccessMessage(null), 3000);
+      } else {
+        setErrorMessage(saveRes.error || "Échec de l'enregistrement du logo.");
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Erreur inattendue lors de l'enregistrement du logo.");
+    } finally {
+      setLogoUploading(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    if (!window.confirm(t('logo.confirmRemove', 'Voulez-vous vraiment supprimer le logo du cabinet ? Le logo par défaut sera restauré.'))) {
+      return;
+    }
+
+    setLogoUploading(true);
+    try {
+      const res = await CabinetLogoService.removeCabinetLogo();
+      if (res.success) {
+        setSettings((prev) => ({ ...prev, logo: undefined }));
+        setLogoSuccessMessage(t('logo.removeSuccess', 'Logo supprimé avec succès.'));
+        setTimeout(() => setLogoSuccessMessage(null), 3000);
+      } else {
+        setErrorMessage(res.error || 'Erreur lors de la suppression du logo.');
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Erreur inattendue.');
+    } finally {
+      setLogoUploading(false);
+    }
+  };
 
   const handleSaveSettings = () => {
     try {
@@ -473,6 +531,138 @@ export const SettingsView: React.FC = () => {
                 onChange={(e) => setSettings({ ...settings, address: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               />
+            </div>
+          </div>
+
+          {/* Section: Identité visuelle du cabinet (Logo Management) */}
+          <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2 mb-1">
+              <ImageIcon className="w-4 h-4 text-blue-600" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                {t('logo.visualIdentity', 'Identité visuelle du cabinet')}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+              {t('logo.visualIdentityDesc', "Gérez le logo officiel du cabinet affiché dans l'application et sur l'ensemble des documents imprimés.")}
+            </p>
+
+            {/* Hidden file input */}
+            <input
+              ref={logoInputRef}
+              type="file"
+              accept="image/png, image/jpeg, image/jpg, image/webp, image/svg+xml"
+              onChange={handleLogoUpload}
+              className="hidden"
+            />
+
+            {logoSuccessMessage && (
+              <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{logoSuccessMessage}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              {/* Logo Management Box */}
+              <div className="p-5 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-4">
+                <div className="flex flex-col sm:flex-row items-center gap-5">
+                  <div className="w-28 h-28 shrink-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs flex items-center justify-center p-2 overflow-hidden">
+                    {settings.logo ? (
+                      <img
+                        src={settings.logo}
+                        alt="Logo Cabinet"
+                        className="max-h-full max-w-full object-contain"
+                        onError={(e) => {
+                          (e.target as HTMLElement).style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
+                        <Building2 className="w-8 h-8 mb-1" />
+                        <span className="text-[10px] font-medium text-center">Aucun logo</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2 text-center sm:text-start">
+                    <div className="flex flex-wrap items-center gap-2 justify-center sm:justify-start">
+                      <button
+                        type="button"
+                        onClick={() => logoInputRef.current?.click()}
+                        disabled={logoUploading}
+                        className="px-3.5 py-2 text-xs font-bold rounded-xl text-white btn-brand-primary shadow-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{settings.logo ? t('logo.change', 'Changer le logo') : t('logo.choose', 'Choisir un logo')}</span>
+                      </button>
+
+                      {settings.logo && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveLogo}
+                          disabled={logoUploading}
+                          className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-rose-200 dark:border-rose-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t('logo.remove', 'Supprimer le logo')}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-2xs text-slate-500 dark:text-slate-400">
+                      {t('logo.supportedFormats', 'Formats acceptés : PNG, JPG, JPEG, WEBP, SVG (Max. 5 Mo).')}
+                    </p>
+                    <p className="text-3xs text-slate-400 dark:text-slate-500">
+                      {t('logo.aspectRatioNote', 'Les logos carrés, horizontaux ou verticaux sont acceptés avec conservation parfaite des proportions.')}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Print Preview of Cabinet Header */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <FileText className="w-3.5 h-3.5 text-blue-600" />
+                  <span>{t('logo.previewPrint', 'Aperçu sur document imprimé')}</span>
+                </div>
+
+                <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs font-sans text-xs space-y-3">
+                  <div className="border-b-2 border-blue-600 pb-3 flex items-center justify-between gap-3">
+                    <div className="shrink-0">
+                      {settings.logo ? (
+                        <img
+                          src={settings.logo}
+                          alt="Logo Preview"
+                          className="max-h-12 max-w-[90px] object-contain rounded-xs"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center">
+                          <Building2 className="w-5 h-5" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-end flex-1">
+                      <div className="font-bold uppercase tracking-wider text-slate-900 dark:text-white text-xs">
+                        {settings.clinicName || 'Cabinet Médical Al-Shifa'}
+                      </div>
+                      <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
+                        Dr. {settings.doctorName.replace(/^Dr\.?\s*/i, '') || 'Praticien'}
+                      </div>
+                      <div className="text-2xs text-slate-500">
+                        {settings.specialty || 'Médecine Générale'}
+                      </div>
+                      <div className="text-3xs text-slate-400 mt-0.5">
+                        {[settings.address, settings.phone && `Tél: ${settings.phone}`].filter(Boolean).join(' • ')}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-center py-1 text-2xs uppercase tracking-widest font-bold text-slate-700 dark:text-slate-300 border-b border-dashed border-slate-200 dark:border-slate-800">
+                    Ordonnance Médicale
+                  </div>
+                  <div className="h-4 bg-slate-50 dark:bg-slate-800 rounded w-full opacity-60"></div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Search,
   UserPlus,
@@ -10,8 +10,10 @@ import {
   Moon,
   Bot,
   Sparkles,
+  Building2,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
+import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useLicense } from '../../context/LicenseContext';
@@ -42,8 +44,17 @@ export const TopBar: React.FC<TopBarProps> = ({
   const { t, language, setLanguage, dir } = useTranslation();
   const { theme, toggleTheme } = useTheme();
   const { licenseData } = useLicense();
+  const [currentLogo, setCurrentLogo] = useState<string | undefined>(() => CabinetLogoService.getCurrentLogo());
   const db = StorageRepository.getDatabase();
   const settings = db.settings;
+
+  useEffect(() => {
+    const handleLogoChange = (e: any) => {
+      setCurrentLogo(e.detail?.logoUrl || CabinetLogoService.getCurrentLogo());
+    };
+    window.addEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+    return () => window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Array<{
@@ -235,17 +246,28 @@ export const TopBar: React.FC<TopBarProps> = ({
             {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
           </button>
 
-          {/* Doctor / Clinic Badge */}
-          <div className="hidden lg:flex items-center gap-2 ps-2 border-s border-slate-200 dark:border-slate-800">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1265F4] to-[#10B981] text-white font-bold flex items-center justify-center text-xs shadow-xs">
-              {settings.doctorName ? settings.doctorName.replace('Dr.', '').trim().slice(0, 2).toUpperCase() : 'MD'}
-            </div>
+          {/* Doctor / Clinic Badge with Cabinet Logo */}
+          <div className="hidden lg:flex items-center gap-2.5 ps-2 border-s border-slate-200 dark:border-slate-800">
+            {currentLogo ? (
+              <div className="h-8 max-w-[80px] p-0.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 shadow-2xs flex items-center justify-center overflow-hidden shrink-0">
+                <img
+                  src={currentLogo}
+                  alt="Logo Cabinet"
+                  className="max-h-full max-w-full object-contain"
+                  onError={() => setCurrentLogo(undefined)}
+                />
+              </div>
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1265F4] to-[#10B981] text-white font-bold flex items-center justify-center text-xs shadow-xs shrink-0">
+                {settings.doctorName ? settings.doctorName.replace('Dr.', '').trim().slice(0, 2).toUpperCase() : 'MD'}
+              </div>
+            )}
             <div className="text-start">
-              <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                {settings.doctorName || 'Médecin non configuré'}
+              <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight flex items-center gap-1.5">
+                <span>{settings.clinicName || settings.doctorName || 'Cabinet Médical'}</span>
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 capitalize">
-                {todayFormatted}
+                {settings.doctorName ? `Dr. ${settings.doctorName.replace(/^Dr\.?\s*/i, '')}` : todayFormatted}
               </div>
             </div>
           </div>

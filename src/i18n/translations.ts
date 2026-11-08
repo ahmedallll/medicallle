@@ -431,6 +431,23 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'ai.uncertainNotice': 'Certains champs incertains sont surlignés. Veuillez vérifier avant validation.',
     'ai.confirmModalText': 'Vous êtes sur le point d\'importer {count} enregistrement(s) dans le module {module}.',
     'ai.openModule': 'Ouvrir le module',
+
+    // Cabinet Logo & Branding
+    'logo.title': 'Logo du cabinet',
+    'logo.setupDescription': 'Personnalisez vos ordonnances et documents médicaux avec le logo officiel de votre cabinet.',
+    'logo.choose': 'Choisir un logo',
+    'logo.change': 'Changer le logo',
+    'logo.remove': 'Supprimer le logo',
+    'logo.confirmRemove': 'Voulez-vous vraiment supprimer le logo du cabinet ? Le logo par défaut sera restauré.',
+    'logo.previewPrint': 'Aperçu sur document imprimé',
+    'logo.supportedFormats': 'Formats acceptés : PNG, JPG, JPEG, WEBP, SVG (Max. 5 Mo).',
+    'logo.aspectRatioNote': 'Les logos carrés, horizontaux ou verticaux sont acceptés avec conservation parfaite des proportions.',
+    'logo.ignoreForNow': 'Ignorer pour le moment',
+    'logo.continue': 'Continuer',
+    'logo.visualIdentity': 'Identité visuelle du cabinet',
+    'logo.visualIdentityDesc': 'Gérez le logo officiel du cabinet affiché dans l\'application et sur l\'ensemble des documents imprimés.',
+    'logo.uploadSuccess': 'Logo enregistré avec succès.',
+    'logo.removeSuccess': 'Logo supprimé avec succès.',
   },
 
   ar: {
@@ -863,5 +880,22 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'ai.uncertainNotice': 'بعض الحقول غير واضحة بالكامل ومميزة باللون البرتقالي. يرجى مراجعتها.',
     'ai.confirmModalText': 'أنت على وشك استيراد {count} سجل(ات) إلى وحدة {module}.',
     'ai.openModule': 'فتح الوحدة',
+
+    // Cabinet Logo & Branding
+    'logo.title': 'شعار العيادة',
+    'logo.setupDescription': 'خصص وصفاتك الطبية ووثائقك الرسمية بشعار عيادتك المعتمد.',
+    'logo.choose': 'اختيار شعار',
+    'logo.change': 'تغيير الشعار',
+    'logo.remove': 'حذف الشعار',
+    'logo.confirmRemove': 'هل أنت متأكد من رغبتك في حذف شعار العيادة؟ سيتم استعادة الشعار الافتراضي.',
+    'logo.previewPrint': 'معاينة على الوثائق المطبوعة',
+    'logo.supportedFormats': 'الصيغ المقبولة: PNG, JPG, JPEG, WEBP, SVG (أقصى حجم 5 ميغابايت).',
+    'logo.aspectRatioNote': 'يتم دعم الشعارات المربعة، الأفقية والعمودية مع الحفاظ التام على أبعادها دون أي تشويه.',
+    'logo.ignoreForNow': 'تخطي في الوقت الحالي',
+    'logo.continue': 'متابعة',
+    'logo.visualIdentity': 'الهوية البصرية للعيادة',
+    'logo.visualIdentityDesc': 'إدارة الشعار الرسمي للعيادة المعروض في البرنامج وعلى جميع الوثائق المطبوعة.',
+    'logo.uploadSuccess': 'تم حفظ الشعار بنجاح.',
+    'logo.removeSuccess': 'تم حذف الشعار بنجاح.',
   },
 };

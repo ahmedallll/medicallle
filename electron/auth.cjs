@@ -101,6 +101,7 @@ function setupInitialCabinetAndAdmin(payload) {
         receiptFooter: 'Cabinet Médical — Suivi et consultations sur rendez-vous.',
         currencySymbol: 'DA',
         language: 'fr',
+        logo: clinic.logo?.trim() || undefined,
         soundAlertsEnabled: true,
         workingHours: {
           start: '08:30',

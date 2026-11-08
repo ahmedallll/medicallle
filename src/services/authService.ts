@@ -31,6 +31,7 @@ export interface CabinetSetupPayload {
     email?: string;
     address?: string;
     wilaya?: string;
+    logo?: string;
   };
   admin: {
     username: string;

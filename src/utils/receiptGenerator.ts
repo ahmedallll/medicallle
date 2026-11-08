@@ -49,8 +49,13 @@ export function generateMedicalReceiptHtml(
       </head>
       <body>
         <div class="header">
+          ${
+            settings.logo
+              ? `<div style="text-align: center; margin-bottom: 6px;"><img src="${settings.logo}" alt="Logo" style="max-height: 48px; max-width: 140px; object-fit: contain;" /></div>`
+              : ''
+          }
           <div class="title">${settings.clinicName || 'Cabinet Médical'}</div>
-          <div class="doctor">Dr. ${settings.doctorName}</div>
+          <div class="doctor">Dr. ${settings.doctorName.replace(/^Dr\.?\s*/i, '')}</div>
           <div class="details">${settings.specialty} • ${settings.phone}</div>
           <div class="details">${settings.address}</div>
         </div>

@@ -18,9 +18,11 @@ import {
   ChevronRight,
   Info,
   Archive,
+  Building2,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
+import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { MediFlowLogo } from './MediFlowLogo';
 
@@ -112,6 +114,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
+  const [currentLogo, setCurrentLogo] = React.useState<string | undefined>(() =>
+    CabinetLogoService.getCurrentLogo()
+  );
+
+  React.useEffect(() => {
+    const handleLogoChange = (e: any) => {
+      setCurrentLogo(e.detail?.logoUrl || CabinetLogoService.getCurrentLogo());
+    };
+    window.addEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+    return () => window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+  }, []);
+
   return (
     <aside
       dir={dir}
@@ -121,7 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       {/* Brand Header */}
       <div
-        className="h-16 px-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0"
+        className="px-3.5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center shrink-0 gap-2"
       >
         <button
           onClick={() => onSelectModule('dashboard')}
@@ -129,6 +143,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <MediFlowLogo isCollapsed={isCollapsed} size="sm" />
         </button>
+
+        {/* Dedicated Clinic Logo & Name in Sidebar */}
+        {!isCollapsed && (
+          <div className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
+            {currentLogo ? (
+              <div className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
+                <img
+                  src={currentLogo}
+                  alt="Logo Cabinet"
+                  className="max-h-full max-w-full object-contain"
+                  onError={() => setCurrentLogo(undefined)}
+                />
+              </div>
+            ) : (
+              <div className="w-7 h-7 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <Building2 className="w-4 h-4" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate leading-tight">
+                {db.settings.clinicName || 'Cabinet Médical'}
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                {db.settings.doctorName ? `Dr. ${db.settings.doctorName.replace(/^Dr\.?\s*/i, '')}` : 'Médecin'}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Navigation Menu */}
