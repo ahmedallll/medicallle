@@ -154,6 +154,7 @@ function setupInitialCabinetAndAdmin(payload) {
 
   try {
     const setupTx = db.transaction(() => {
+      const now = new Date().toISOString();
       // 1. Save clinic settings
       const settingsObj = {
         clinicName: clinic.clinicName.trim(),
@@ -183,9 +184,40 @@ function setupInitialCabinetAndAdmin(payload) {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
       `).run(JSON.stringify(settingsObj));
 
+      // 1.b. Save Clinic in clinics table
+      const clinicId = `cln-${Date.now()}`;
+      let activeLicenseKey = payload?.licenseKey || payload?.clinic?.licenseKey || payload?.licenseData?.licenseKey || 'MEDI-CLINIC-KEY';
+      if (!payload?.licenseKey && !payload?.clinic?.licenseKey) {
+        try {
+          const licRow = db.prepare("SELECT value FROM settings WHERE key = 'license_config'").get();
+          if (licRow) activeLicenseKey = JSON.parse(licRow.value).licenseKey || activeLicenseKey;
+        } catch {}
+      }
+
+      db.prepare(`
+        INSERT INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(license_key) DO UPDATE SET
+          clinic_name = excluded.clinic_name,
+          doctor_name = excluded.doctor_name,
+          updated_at = excluded.updated_at,
+          data = excluded.data
+      `).run(clinicId, activeLicenseKey, clinic.clinicName.trim(), clinic.doctorName.trim(), admin.username.trim().toLowerCase(), now, now, JSON.stringify(settingsObj));
+
+      // 1.c. Register initial device
+      const initialDeviceId = payload?.deviceId || 'DEV-ADMIN-1';
+      const initialDeviceName = payload?.deviceName || 'Poste Administrateur Principal';
+      db.prepare(`
+        INSERT INTO devices (id, clinic_id, device_id, user_id, device_name, registered_at, last_activity_at, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)
+        ON CONFLICT(clinic_id, device_id) DO UPDATE SET
+          user_id = excluded.user_id,
+          last_activity_at = excluded.last_activity_at,
+          status = 'active'
+      `).run(`dev-${Date.now()}`, clinicId, initialDeviceId, admin.username.trim().toLowerCase(), initialDeviceName, now, now, now);
+
       // 2. Create Admin user
       const adminId = `usr-admin-${Date.now()}`;
-      const now = new Date().toISOString();
       const usernameClean = admin.username.trim().toLowerCase();
       const displayNameClean = admin.fullName?.trim() || admin.username.trim();
 
@@ -1287,8 +1319,169 @@ function getSecurityAuditLogs(requestingToken, limit = 50) {
 
     return { success: true, logs };
   } catch (err) {
-    return { success: false, error: err.message };
+    return { success: false, error: err?.message || String(err) };
   }
+}
+
+/**
+ * Get clinic info by license key
+ */
+function getClinicByLicenseKey(licenseKey) {
+  return database.getClinicByLicenseKey(licenseKey);
+}
+
+/**
+ * Authorize an employee or admin device against an existing clinic's accounts
+ */
+function authorizeClinicDevice({ licenseKey, deviceId, username, password, deviceName }) {
+  const db = database.getDbInstance();
+  if (!db) {
+    return { success: false, error: 'Base de données SQLite non disponible.' };
+  }
+
+  const cleanKey = String(licenseKey || '').trim().toUpperCase();
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanDevId = String(deviceId || '').trim();
+  const devName = String(deviceName || 'Poste Médical').trim();
+
+  if (!cleanKey) {
+    return { success: false, error: 'Clé de licence manquante.' };
+  }
+  if (!cleanUser || !password) {
+    return { success: false, error: 'Identifiant et mot de passe requis.' };
+  }
+  if (!cleanDevId) {
+    return { success: false, error: 'Identifiant de l\'appareil manquant.' };
+  }
+
+  // 1. Verify Clinic association
+  const clinic = database.getClinicByLicenseKey(cleanKey);
+  if (!clinic) {
+    return { success: false, error: 'Aucune clinique associée à cette clé de licence.' };
+  }
+
+  // 2. Check if device is revoked
+  if (database.isDeviceRevoked(cleanDevId, clinic.id)) {
+    return {
+      success: false,
+      isRevoked: true,
+      error: 'Cet appareil a été révoqué par l\'administrateur de la clinique.',
+    };
+  }
+
+  // 3. Authenticate User against Clinic's accounts
+  const userRow = db.prepare('SELECT * FROM users WHERE LOWER(username) = ?').get(cleanUser);
+  if (!userRow) {
+    return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
+  }
+
+  if (userRow.is_active === 0) {
+    return { success: false, error: 'Ce compte utilisateur est désactivé.' };
+  }
+
+  const credRow = db.prepare('SELECT * FROM user_credentials WHERE user_id = ?').get(userRow.id);
+  if (!credRow) {
+    return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
+  }
+
+  const checkHash = hashPassword(password, credRow.salt);
+  if (!safeCompareHashes(checkHash, credRow.password_hash)) {
+    return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
+  }
+
+  // 4. Authorize / Register Device
+  database.upsertClinicDevice({
+    clinicId: clinic.id,
+    deviceId: cleanDevId,
+    userId: userRow.id,
+    deviceName: devName,
+    status: 'active',
+  });
+
+  // 5. Create Session
+  const now = new Date().toISOString();
+  const sessionToken = `sess_${crypto.randomBytes(32).toString('hex')}`;
+  db.prepare(`
+    INSERT INTO auth_sessions (token, user_id, username, role, display_name, created_at, last_activity_at, is_locked)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(sessionToken, userRow.id, userRow.username, userRow.role, userRow.display_name, now, now);
+
+  logSecurityAuditEvent(
+    'DEVICE_AUTHORIZED',
+    userRow.id,
+    userRow.id,
+    `Appareil autorisé "${devName}" (${cleanDevId}) pour la clinique ${clinic.clinicName}`
+  );
+
+  let userObj = {
+    id: userRow.id,
+    username: userRow.username,
+    displayName: userRow.display_name,
+    role: userRow.role,
+    isActive: userRow.is_active === 1,
+    createdAt: userRow.created_at,
+  };
+  try {
+    if (userRow.data) userObj = { ...userObj, ...JSON.parse(userRow.data) };
+  } catch {}
+
+  const sessionObj = {
+    token: sessionToken,
+    userId: userRow.id,
+    username: userRow.username,
+    displayName: userRow.display_name,
+    role: userRow.role,
+    isLocked: false,
+    lastActivityAt: now,
+  };
+
+  return {
+    success: true,
+    token: sessionToken,
+    session: sessionObj,
+    user: userObj,
+    clinic: {
+      id: clinic.id,
+      clinicName: clinic.clinicName,
+      doctorName: clinic.doctorName,
+    },
+    databaseData: database.getDatabase().data,
+  };
+}
+
+/**
+ * Get registered devices for clinic (Admin only)
+ */
+function getClinicDevices(token) {
+  const val = validateSession(token);
+  if (!val.valid || val.session?.role !== 'ADMIN') {
+    return { success: false, error: 'Accès non autorisé. Seul un administrateur peut gérer les appareils.' };
+  }
+  const devices = database.getClinicDevices();
+  return { success: true, devices };
+}
+
+/**
+ * Revoke an authorized clinic device (Admin only)
+ */
+function revokeClinicDevice(token, deviceId) {
+  const val = validateSession(token);
+  if (!val.valid || val.session?.role !== 'ADMIN') {
+    return { success: false, error: 'Accès non autorisé. Seul un administrateur peut révoquer des appareils.' };
+  }
+  const cleanDevId = String(deviceId || '').trim();
+  if (!cleanDevId) {
+    return { success: false, error: 'Identifiant d\'appareil manquant.' };
+  }
+
+  database.revokeClinicDevice(cleanDevId);
+  logSecurityAuditEvent(
+    'DEVICE_REVOKED',
+    val.session.userId,
+    null,
+    `Appareil révoqué: ${cleanDevId}`
+  );
+  return { success: true };
 }
 
 module.exports = {
@@ -1318,5 +1511,10 @@ module.exports = {
   hashPassword,
   generateSalt,
   safeCompareHashes,
+  // Multi-Device & Clinic Licensing
+  getClinicByLicenseKey,
+  authorizeClinicDevice,
+  getClinicDevices,
+  revokeClinicDevice,
 };
 

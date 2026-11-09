@@ -32,12 +32,16 @@ export interface CabinetSetupPayload {
     address?: string;
     wilaya?: string;
     logo?: string;
+    licenseKey?: string;
   };
   admin: {
     username: string;
     fullName: string;
     password: string;
   };
+  licenseKey?: string;
+  deviceId?: string;
+  deviceName?: string;
 }
 
 export interface AuthOperationResult<T = void> {
@@ -58,6 +62,9 @@ export interface AuthOperationResult<T = void> {
   isConfigured?: boolean;
   hasActiveCode?: boolean;
   createdAt?: string | null;
+  isRevoked?: boolean;
+  clinic?: any;
+  databaseData?: any;
 }
 
 const WEB_AUTH_STORAGE_KEY = 'mediflow_web_auth_session_v1';
@@ -790,6 +797,164 @@ export class AuthService {
     try {
       const logs = JSON.parse(localStorage.getItem(WEB_AUTH_AUDIT_LOG_KEY) || '[]');
       return { success: true, logs: logs.slice(0, limit) };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // ==================== MULTI-DEVICE CLINIC LICENSING ====================
+
+  /**
+   * Authorize an employee or doctor device on an existing clinic using clinic licence key and user credentials
+   */
+  public static async authorizeClinicDevice(payload: {
+    licenseKey: string;
+    username: string;
+    password: string;
+    deviceId?: string;
+    deviceName?: string;
+  }): Promise<AuthOperationResult> {
+    const devId = payload.deviceId || (await (window as any).electronAPI?.getDeviceId?.())?.deviceId || localStorage.getItem('techdesk_web_device_id') || `DEV-${Date.now()}`;
+
+    if (this.isElectron) {
+      return (window as any).electronAPI.authorizeClinicDevice({
+        ...payload,
+        deviceId: devId,
+      });
+    }
+
+    // Web Fallback Implementation
+    try {
+      const cleanKey = String(payload.licenseKey || '').trim().toUpperCase();
+      const cleanUser = String(payload.username || '').trim().toLowerCase();
+      const cleanPass = payload.password;
+
+      // Check if device was revoked in web storage
+      const revoked = JSON.parse(localStorage.getItem('techdesk_web_revoked_devices') || '[]');
+      if (revoked.includes(devId)) {
+        return {
+          success: false,
+          isRevoked: true,
+          error: "Cet appareil a été révoqué par l'administrateur de la clinique.",
+        };
+      }
+
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      const credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
+      const match = credentials.find((c) => c.username === cleanUser);
+
+      if (!match || match.password !== cleanPass) {
+        return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
+      }
+
+      if (match.isActive === false) {
+        return { success: false, error: 'Ce compte utilisateur est désactivé.' };
+      }
+
+      const now = new Date().toISOString();
+      const userObj: UserAccount = {
+        id: match.userId || `usr-${Date.now()}`,
+        username: match.username,
+        displayName: match.displayName || match.username,
+        role: match.role || 'SECRETARY',
+        isActive: true,
+        createdAt: match.createdAt || now,
+      };
+
+      const session: UserSession = {
+        token: `sess_web_${Date.now()}`,
+        userId: userObj.id,
+        username: userObj.username,
+        displayName: userObj.displayName,
+        role: userObj.role,
+        isLocked: false,
+        lastActivityAt: now,
+      };
+
+      // Register device in web storage
+      const devices = JSON.parse(localStorage.getItem('techdesk_web_devices') || '[]');
+      const devIdx = devices.findIndex((d: any) => d.deviceId === devId);
+      const devObj = {
+        id: `dev-${Date.now()}`,
+        clinicId: 'cln-web-1',
+        deviceId: devId,
+        userId: userObj.id,
+        deviceName: payload.deviceName || 'Poste Médical Web',
+        registeredAt: now,
+        lastActivityAt: now,
+        status: 'active',
+        createdAt: now,
+      };
+      if (devIdx !== -1) {
+        devices[devIdx] = { ...devices[devIdx], ...devObj };
+      } else {
+        devices.push(devObj);
+      }
+      localStorage.setItem('techdesk_web_devices', JSON.stringify(devices));
+
+      // Save active license
+      const licenseData = {
+        deviceId: devId,
+        licenseKey: cleanKey,
+        licenseType: 'lifetime' as const,
+        status: 'active',
+        activatedAt: now,
+        expiresAt: null,
+        lastVerifiedAt: Date.now(),
+      };
+      localStorage.setItem('techdesk_web_license_config', JSON.stringify(licenseData));
+
+      return {
+        success: true,
+        session,
+        user: userObj,
+        clinic: {
+          id: 'cln-web-1',
+          clinicName: 'Cabinet Médical',
+          doctorName: 'Médecin',
+        },
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erreur lors de l\'authentification de l\'appareil.' };
+    }
+  }
+
+  /**
+   * Get list of authorized devices (Admin only)
+   */
+  public static async getClinicDevices(token: string): Promise<{ success: boolean; devices?: any[]; error?: string }> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.getClinicDevices(token);
+    }
+
+    try {
+      const devices = JSON.parse(localStorage.getItem('techdesk_web_devices') || '[]');
+      return { success: true, devices };
+    } catch (err: any) {
+      return { success: false, error: err.message, devices: [] };
+    }
+  }
+
+  /**
+   * Revoke a clinic device (Admin only)
+   */
+  public static async revokeClinicDevice(token: string, deviceId: string): Promise<AuthOperationResult> {
+    if (this.isElectron) {
+      return (window as any).electronAPI.revokeClinicDevice(token, deviceId);
+    }
+
+    try {
+      const revoked = JSON.parse(localStorage.getItem('techdesk_web_revoked_devices') || '[]');
+      if (!revoked.includes(deviceId)) {
+        revoked.push(deviceId);
+      }
+      localStorage.setItem('techdesk_web_revoked_devices', JSON.stringify(revoked));
+
+      const devices = JSON.parse(localStorage.getItem('techdesk_web_devices') || '[]');
+      const updated = devices.map((d: any) => (d.deviceId === deviceId ? { ...d, status: 'revoked' } : d));
+      localStorage.setItem('techdesk_web_devices', JSON.stringify(updated));
+
+      return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
     }

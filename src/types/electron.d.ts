@@ -36,6 +36,26 @@ export interface LicenseData {
   lastVerifiedAt: number;
 }
 
+export interface ClinicDevice {
+  id: string;
+  clinicId: string;
+  deviceId: string;
+  userId?: string | null;
+  deviceName: string;
+  registeredAt: string;
+  lastActivityAt: string;
+  status: 'active' | 'revoked';
+  createdAt: string;
+}
+
+export interface ClinicInfo {
+  id: string;
+  licenseKey: string;
+  clinicName: string;
+  doctorName: string;
+  ownerAdminId?: string;
+}
+
 export interface LicenseVerifyResult {
   valid: boolean;
   licenseType?: 'trial' | 'lifetime';
@@ -45,7 +65,13 @@ export interface LicenseVerifyResult {
   error?: string;
   isOfflineGrace?: boolean;
   isOfflineGraceExpired?: boolean;
+  isRevoked?: boolean;
   licenseData?: LicenseData;
+  isExistingClinic?: boolean;
+  isNewClinic?: boolean;
+  requiresClinicSetup?: boolean;
+  requiresEmployeeLogin?: boolean;
+  clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName: string };
 }
 
 export interface ElectronAPI {
@@ -103,8 +129,27 @@ export interface ElectronAPI {
   getStoredLicense?: () => Promise<{ success: boolean; licenseData: LicenseData | null }>;
   saveStoredLicense?: (data: Partial<LicenseData>) => Promise<{ success: boolean; licenseData?: LicenseData; error?: string }>;
   clearStoredLicense?: () => Promise<{ success: boolean; error?: string }>;
-  activateLicense?: (payload: { licenseKey: string }) => Promise<LicenseVerifyResult>;
+  activateLicense?: (payload: { licenseKey: string; deviceName?: string }) => Promise<LicenseVerifyResult>;
   verifyLicense?: () => Promise<LicenseVerifyResult>;
+  authorizeClinicDevice?: (payload: {
+    licenseKey: string;
+    deviceId: string;
+    username: string;
+    password: string;
+    deviceName?: string;
+  }) => Promise<{
+    success: boolean;
+    token?: string;
+    session?: any;
+    user?: any;
+    clinic?: any;
+    databaseData?: any;
+    isRevoked?: boolean;
+    error?: string;
+  }>;
+  getClinicDevices?: (token: string) => Promise<{ success: boolean; devices?: ClinicDevice[]; error?: string }>;
+  revokeClinicDevice?: (token: string, deviceId: string) => Promise<{ success: boolean; error?: string }>;
+  getClinicInfo?: (licenseKey: string) => Promise<{ success: boolean; clinic?: ClinicInfo | null; error?: string }>;
 
   // Authentication & Password Recovery methods
   checkSetupStatus?: () => Promise<{ isInitialized: boolean; isSetupComplete: boolean; userCount: number; credCount?: number }>;

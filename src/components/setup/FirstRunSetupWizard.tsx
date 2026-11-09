@@ -13,6 +13,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import { AuthService } from '../../services/authService';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { StorageRepository } from '../../services/storage';
+import { useLicense } from '../../context/LicenseContext';
 import {
   Building2,
   UserCheck,
@@ -39,6 +40,8 @@ import {
 
 interface FirstRunSetupWizardProps {
   onSetupCompleted: () => void;
+  licenseKey?: string;
+  deviceId?: string;
 }
 
 const ALGERIAN_WILAYAS = [
@@ -56,8 +59,11 @@ const ALGERIAN_WILAYAS = [
   '56 - Djanet', '57 - In Salah', '58 - In Guezzam'
 ];
 
-export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardProps) {
+export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseKey, deviceId: propDeviceId }: FirstRunSetupWizardProps) {
   const { t, language, dir } = useTranslation();
+  const { licenseData, deviceId: contextDeviceId } = useLicense();
+  const effectiveLicenseKey = propLicenseKey || licenseData?.licenseKey || '';
+  const effectiveDeviceId = propDeviceId || contextDeviceId || '';
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -188,12 +194,16 @@ export function FirstRunSetupWizard({ onSetupCompleted }: FirstRunSetupWizardPro
           address: address.trim(),
           wilaya,
           logo: savedLogoPath,
+          licenseKey: effectiveLicenseKey,
         },
         admin: {
           username: username.trim(),
           fullName: adminFullName.trim(),
           password,
         },
+        licenseKey: effectiveLicenseKey,
+        deviceId: effectiveDeviceId,
+        deviceName: 'Poste Principal (Admin)',
       });
 
       if (res.success) {

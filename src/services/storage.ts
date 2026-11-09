@@ -2236,4 +2236,26 @@ export class StorageRepository {
       return { success: true, data: { billing: updatedBill, transaction: newTx } };
     });
   }
+
+  /**
+   * Refreshes the in-memory database cache from SQLite / backing storage.
+   * Useful when another device or process commits data to the shared clinic store.
+   */
+  public static async refreshDatabaseFromStorage(): Promise<DatabaseSchema> {
+    if (this.isElectron) {
+      try {
+        const getRes = await (window as any).electronAPI.getDatabase();
+        if (getRes.success && getRes.data) {
+          this.cachedDb = getRes.data;
+          return this.cloneDatabase(getRes.data);
+        }
+      } catch (err) {
+        console.warn('Failed to refresh database from Electron storage', err);
+      }
+    }
+    const db = this.getDatabaseInternal();
+    this.cachedDb = db;
+    return this.cloneDatabase(db);
+  }
 }
+

@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { StorageRepository } from './services/storage';
+import { AuthService } from './services/authService';
 import { Patient, Consultation } from './types';
 import { TopBar } from './components/common/TopBar';
 import { Sidebar } from './components/common/Sidebar';
@@ -69,9 +70,19 @@ export default function App() {
 }
 
 function AppBootGate() {
-  const { isVerifying, isValid, deviceId, activateKey, verifyError, isActivating } = useLicense();
+  const {
+    isVerifying,
+    isValid,
+    licenseData,
+    deviceId,
+    activateKey,
+    verifyError,
+    isActivating,
+    existingClinicActivation,
+    clearExistingClinicActivation,
+  } = useLicense();
   const { setLanguage } = useTranslation();
-  const { isSetupComplete, isCheckingSetup, isAuthenticated, isLocked, refreshSetupStatus } = useAuth();
+  const { isSetupComplete, isCheckingSetup, isAuthenticated, isLocked, refreshSetupStatus, login } = useAuth();
 
   const [isStorageReady, setIsStorageReady] = useState(false);
   const [initStep, setInitStep] = useState<'initializing' | 'loading' | 'ready'>('initializing');
@@ -145,7 +156,8 @@ function AppBootGate() {
   const isPreviewMode = import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === 'true' || import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === '1';
   const effectiveIsValid = isPreviewMode ? false : isValid;
 
-  if (!effectiveIsValid) {
+  // Show splash / activation when license is invalid OR when existing clinic employee login is requested
+  if (!effectiveIsValid || Boolean(existingClinicActivation)) {
     return (
       <StartupSplashScreen
         statusStep={'ready'}
@@ -154,6 +166,28 @@ function AppBootGate() {
         isActivating={isActivating}
         licenseError={verifyError}
         deviceId={deviceId}
+        existingClinicActivation={existingClinicActivation}
+        onCancelExistingClinicActivation={() => clearExistingClinicActivation()}
+        onAuthorizeClinicDevice={async ({ username, password }) => {
+          const res = await AuthService.authorizeClinicDevice({
+            licenseKey: existingClinicActivation?.licenseKey || '',
+            username,
+            password,
+            deviceId,
+          });
+          if (res.success) {
+            if (res.databaseData) {
+              StorageRepository.saveDatabase(res.databaseData);
+            }
+            await refreshSetupStatus();
+            if (res.session) {
+              await login(username, password);
+            }
+            clearExistingClinicActivation();
+            return { success: true };
+          }
+          return { success: false, error: res.error };
+        }}
         onActivate={async (key) => {
           if (isPreviewMode) {
             await new Promise((r) => setTimeout(r, 800));
@@ -166,7 +200,13 @@ function AppBootGate() {
   }
 
   if (!isSetupComplete) {
-    return <FirstRunSetupWizard onSetupCompleted={() => refreshSetupStatus()} />;
+    return (
+      <FirstRunSetupWizard
+        onSetupCompleted={() => refreshSetupStatus()}
+        licenseKey={licenseData?.licenseKey}
+        deviceId={deviceId}
+      />
+    );
   }
 
   if (!isAuthenticated) {

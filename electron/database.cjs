@@ -593,6 +593,71 @@ function runMigrations(db) {
       console.error('Migration V9 failed:', err);
     }
   }
+
+  // Migration V10: Clinic-Based Licensing & Multi-Device Authorization
+  if (!appliedVersions.has(10)) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS clinics (
+          id TEXT PRIMARY KEY,
+          license_key TEXT UNIQUE NOT NULL,
+          clinic_name TEXT NOT NULL,
+          doctor_name TEXT NOT NULL,
+          owner_admin_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_clinics_key ON clinics(license_key);
+
+        CREATE TABLE IF NOT EXISTS devices (
+          id TEXT PRIMARY KEY,
+          clinic_id TEXT NOT NULL,
+          device_id TEXT NOT NULL,
+          user_id TEXT,
+          device_name TEXT NOT NULL,
+          registered_at TEXT NOT NULL,
+          last_activity_at TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          created_at TEXT NOT NULL,
+          UNIQUE(clinic_id, device_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_devices_clinic ON devices(clinic_id);
+        CREATE INDEX IF NOT EXISTS idx_devices_device ON devices(device_id);
+        CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status);
+      `);
+
+      // Seed current clinic into clinics table if existing settings and admin exist
+      const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+      const adminUserRow = db.prepare("SELECT id FROM users WHERE role = 'ADMIN' LIMIT 1").get();
+      if (settingsRow && settingsRow.value && adminUserRow) {
+        try {
+          const s = JSON.parse(settingsRow.value);
+          if (s.clinicName && s.clinicName.trim()) {
+            const clinicId = 'cln-initial-' + (adminUserRow.id.replace('usr-admin-', '') || '1');
+            const now = new Date().toISOString();
+            const existingLicRow = db.prepare("SELECT value FROM settings WHERE key = 'license_config'").get();
+            let licKey = 'MEDI-CLINIC-KEY';
+            if (existingLicRow) {
+              try { licKey = JSON.parse(existingLicRow.value).licenseKey || licKey; } catch {}
+            }
+            db.prepare(`
+              INSERT OR IGNORE INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(clinicId, licKey, s.clinicName, s.doctorName || 'Praticien', adminUserRow.id, now, now, JSON.stringify(s));
+          }
+        } catch {}
+      }
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (10, datetime('now'));
+      `);
+      console.log('[Migration V10] Clinic-based licensing & multi-device authorization schema applied successfully.');
+    } catch (err) {
+      console.error('Migration V10 failed:', err);
+    }
+  }
 }
 
 function removeAccents(str) {
@@ -1188,7 +1253,7 @@ function saveDatabase(dbData) {
           reference: p.reference,
           first_name: p.firstName,
           last_name: p.lastName,
-          birth_date: p.birthDate,
+          birth_date: p.birthDate || p.dateOfBirth || '1990-01-01',
           gender: p.gender,
           phone: p.phone,
           email: p.email || null,
@@ -1219,11 +1284,11 @@ function saveDatabase(dbData) {
           id: c.id,
           reference: c.reference,
           patient_id: c.patientId,
-          patient_name: c.patientName,
+          patient_name: c.patientName || 'Patient',
           date: c.date,
-          reason: c.reason,
+          reason: c.reason || c.chiefComplaint || 'Consultation générale',
           diagnosis: c.diagnosis,
-          status: c.status,
+          status: c.status || 'COMPLETED',
           fee: c.fee || 0,
           billing_status: c.billingStatus || 'UNPAID',
           created_at: c.createdAt,
@@ -1962,6 +2027,203 @@ function getArchivedRecords(moduleName = null) {
   }
 }
 
+/**
+ * Get clinic associated with a given license key
+ */
+function getClinicByLicenseKey(licenseKey) {
+  if (!dbInstance) return null;
+  const cleanKey = String(licenseKey || '').trim().toUpperCase();
+  if (!cleanKey) return null;
+  try {
+    const row = dbInstance.prepare('SELECT * FROM clinics WHERE UPPER(license_key) = ?').get(cleanKey);
+    if (!row) return null;
+    let dataObj = {};
+    try { dataObj = JSON.parse(row.data); } catch {}
+    return {
+      id: row.id,
+      licenseKey: row.license_key,
+      clinicName: row.clinic_name,
+      doctorName: row.doctor_name,
+      ownerAdminId: row.owner_admin_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      ...dataObj,
+    };
+  } catch (e) {
+    console.error('[Database] getClinicByLicenseKey error:', e);
+    return null;
+  }
+}
+
+/**
+ * Save or update clinic record
+ */
+function saveClinicRecord(clinic) {
+  if (!dbInstance) return { success: false, error: 'Database not available' };
+  try {
+    const now = new Date().toISOString();
+    const id = clinic.id || `cln-${Date.now()}`;
+    const licenseKey = String(clinic.licenseKey || '').trim().toUpperCase();
+    const clinicName = String(clinic.clinicName || '').trim();
+    const doctorName = String(clinic.doctorName || '').trim();
+    const ownerAdminId = clinic.ownerAdminId || 'usr-admin-1';
+
+    dbInstance.prepare(`
+      INSERT INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(license_key) DO UPDATE SET
+        clinic_name = excluded.clinic_name,
+        doctor_name = excluded.doctor_name,
+        updated_at = excluded.updated_at,
+        data = excluded.data
+    `).run(id, licenseKey, clinicName, doctorName, ownerAdminId, clinic.createdAt || now, now, JSON.stringify(clinic));
+
+    return { success: true, clinicId: id };
+  } catch (e) {
+    console.error('[Database] saveClinicRecord error:', e);
+    return { success: false, error: e.message };
+  }
+}
+
+/**
+ * Get devices for a clinic
+ */
+function getClinicDevices(clinicId) {
+  if (!dbInstance) return [];
+  try {
+    const rows = clinicId
+      ? dbInstance.prepare('SELECT * FROM devices WHERE clinic_id = ? ORDER BY last_activity_at DESC').all(clinicId)
+      : dbInstance.prepare('SELECT * FROM devices ORDER BY last_activity_at DESC').all();
+
+    return rows.map((r) => ({
+      id: r.id,
+      clinicId: r.clinic_id,
+      deviceId: r.device_id,
+      userId: r.user_id,
+      deviceName: r.device_name,
+      registeredAt: r.registered_at,
+      lastActivityAt: r.last_activity_at,
+      status: r.status,
+      createdAt: r.created_at,
+    }));
+  } catch (e) {
+    console.error('[Database] getClinicDevices error:', e);
+    return [];
+  }
+}
+
+/**
+ * Upsert device authorization for a clinic
+ */
+function upsertClinicDevice(device) {
+  if (!dbInstance) return { success: false, error: 'Database not available' };
+  try {
+    const now = new Date().toISOString();
+    const id = device.id || `dev-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const clinicId = device.clinicId;
+    const deviceId = String(device.deviceId || '').trim();
+    const deviceName = String(device.deviceName || 'Poste Médical').trim();
+    const userId = device.userId || null;
+    const status = device.status || 'active';
+
+    dbInstance.prepare(`
+      INSERT INTO devices (id, clinic_id, device_id, user_id, device_name, registered_at, last_activity_at, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(clinic_id, device_id) DO UPDATE SET
+        user_id = COALESCE(excluded.user_id, devices.user_id),
+        device_name = excluded.device_name,
+        last_activity_at = excluded.last_activity_at,
+        status = excluded.status
+    `).run(id, clinicId, deviceId, userId, deviceName, device.registeredAt || now, now, status, device.createdAt || now);
+
+    return { success: true, id };
+  } catch (e) {
+    console.error('[Database] upsertClinicDevice error:', e);
+    return { success: false, error: e.message };
+  }
+}
+
+/**
+ * Revoke device
+ */
+function revokeClinicDevice(deviceId, clinicId = null) {
+  if (!dbInstance) return { success: false, error: 'Database not available' };
+  try {
+    const now = new Date().toISOString();
+    if (clinicId) {
+      dbInstance.prepare(`
+        UPDATE devices SET status = 'revoked', last_activity_at = ?
+        WHERE device_id = ? AND clinic_id = ?
+      `).run(now, deviceId, clinicId);
+    } else {
+      dbInstance.prepare(`
+        UPDATE devices SET status = 'revoked', last_activity_at = ?
+        WHERE device_id = ?
+      `).run(now, deviceId);
+    }
+    return { success: true };
+  } catch (e) {
+    console.error('[Database] revokeClinicDevice error:', e);
+    return { success: false, error: e.message };
+  }
+}
+
+/**
+ * Check if device is revoked
+ */
+function isDeviceRevoked(deviceId, clinicId = null) {
+  if (!dbInstance) return false;
+  try {
+    const row = clinicId
+      ? dbInstance.prepare("SELECT status FROM devices WHERE device_id = ? AND clinic_id = ?").get(deviceId, clinicId)
+      : dbInstance.prepare("SELECT status FROM devices WHERE device_id = ?").get(deviceId);
+    return Boolean(row && row.status === 'revoked');
+  } catch (e) {
+    return false;
+  }
+}
+
+function deleteLocalRecord(moduleOrTable, recordId) {
+  if (!dbInstance) return { success: false, error: 'Database not initialized' };
+  const table = MODULE_TO_TABLE[moduleOrTable] || moduleOrTable;
+  try {
+    dbInstance.prepare(`DELETE FROM ${table} WHERE id = ?`).run(recordId);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function purgeRecordsFromLocalDb(deletedRecords = []) {
+  if (!dbInstance || !Array.isArray(deletedRecords) || deletedRecords.length === 0) {
+    return { success: true, count: 0 };
+  }
+
+  let count = 0;
+  const tx = dbInstance.transaction(() => {
+    for (const del of deletedRecords) {
+      if (del && (del.recordId || del.id)) {
+        const rId = del.recordId || del.id;
+        const tName = del.tableName || del.module || '';
+        const table = MODULE_TO_TABLE[tName] || tName;
+        if (table) {
+          try {
+            const res = dbInstance.prepare(`DELETE FROM ${table} WHERE id = ?`).run(rId);
+            count += res.changes;
+          } catch {}
+        }
+      }
+    }
+  });
+
+  try {
+    tx();
+    return { success: true, count };
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -1981,4 +2243,12 @@ module.exports = {
   restoreRecord,
   permanentlyDeleteRecord,
   getArchivedRecords,
+  getClinicByLicenseKey,
+  saveClinicRecord,
+  getClinicDevices,
+  upsertClinicDevice,
+  revokeClinicDevice,
+  isDeviceRevoked,
+  deleteLocalRecord,
+  purgeRecordsFromLocalDb,
 };

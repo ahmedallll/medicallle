@@ -79,6 +79,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   clearStoredLicense: () => ipcRenderer.invoke('license:clear-stored'),
   activateLicense: (payload) => ipcRenderer.invoke('license:activate', payload),
   verifyLicense: () => ipcRenderer.invoke('license:verify'),
+  authorizeClinicDevice: (payload) => ipcRenderer.invoke('clinic:authorize-device', payload),
+  getClinicDevices: (token) => ipcRenderer.invoke('clinic:get-devices', token),
+  revokeClinicDevice: (token, deviceId) => ipcRenderer.invoke('clinic:revoke-device', { token, deviceId }),
+  getClinicInfo: (licenseKey) => ipcRenderer.invoke('clinic:get-info', licenseKey),
   courierGetCredentialStatus: (provider) =>
     ipcRenderer.invoke('courier:get-credential-status', provider),
   courierSaveCredentials: (provider, credentials) =>

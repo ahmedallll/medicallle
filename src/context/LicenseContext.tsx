@@ -8,6 +8,12 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { LicenseData, LicenseVerifyResult } from '../types/electron';
 import { LicenseService } from '../services/licenseService';
 
+export interface ExistingClinicActivationInfo {
+  clinicName: string;
+  doctorName?: string;
+  licenseKey: string;
+}
+
 interface LicenseContextType {
   isVerifying: boolean;
   isActivating: boolean;
@@ -16,8 +22,17 @@ interface LicenseContextType {
   deviceId: string;
   verifyError: string | null;
   isOfflineGrace: boolean;
+  existingClinicActivation: ExistingClinicActivationInfo | null;
   checkLicense: () => Promise<LicenseVerifyResult>;
-  activateKey: (key: string) => Promise<{ success: boolean; error?: string }>;
+  activateKey: (key: string) => Promise<{
+    success: boolean;
+    error?: string;
+    isExistingClinic?: boolean;
+    isNewClinic?: boolean;
+    requiresEmployeeLogin?: boolean;
+    clinic?: any;
+  }>;
+  clearExistingClinicActivation: () => void;
   clearLicense: () => Promise<void>;
 }
 
@@ -31,6 +46,7 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [deviceId, setDeviceId] = useState<string>('');
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [isOfflineGrace, setIsOfflineGrace] = useState<boolean>(false);
+  const [existingClinicActivation, setExistingClinicActivation] = useState<ExistingClinicActivationInfo | null>(null);
 
   const checkLicense = useCallback(async (): Promise<LicenseVerifyResult> => {
     setIsVerifying(true);
@@ -67,7 +83,14 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
-  const activateKey = useCallback(async (key: string): Promise<{ success: boolean; error?: string }> => {
+  const activateKey = useCallback(async (key: string): Promise<{
+    success: boolean;
+    error?: string;
+    isExistingClinic?: boolean;
+    isNewClinic?: boolean;
+    requiresEmployeeLogin?: boolean;
+    clinic?: any;
+  }> => {
     setIsActivating(true);
     setVerifyError(null);
 
@@ -79,7 +102,25 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setIsOfflineGrace(false);
         setVerifyError(null);
         setIsActivating(false);
-        return { success: true };
+
+        if (result.requiresEmployeeLogin && result.clinic) {
+          const info: ExistingClinicActivationInfo = {
+            clinicName: result.clinic.clinicName,
+            doctorName: result.clinic.doctorName,
+            licenseKey: key.trim().toUpperCase(),
+          };
+          setExistingClinicActivation(info);
+          return {
+            success: true,
+            isExistingClinic: true,
+            requiresEmployeeLogin: true,
+            clinic: result.clinic,
+          };
+        } else {
+          setExistingClinicActivation(null);
+        }
+
+        return { success: true, isNewClinic: result.isNewClinic };
       } else {
         setIsValid(false);
         setLicenseData(null);
@@ -98,12 +139,17 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
+  const clearExistingClinicActivation = () => {
+    setExistingClinicActivation(null);
+  };
+
   const clearLicense = async () => {
     await LicenseService.clearLicense();
     setIsValid(false);
     setLicenseData(null);
     setIsOfflineGrace(false);
     setVerifyError(null);
+    setExistingClinicActivation(null);
   };
 
   useEffect(() => {
@@ -120,8 +166,10 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deviceId,
         verifyError,
         isOfflineGrace,
+        existingClinicActivation,
         checkLicense,
         activateKey,
+        clearExistingClinicActivation,
         clearLicense,
       }}
     >

@@ -53,7 +53,7 @@ export class LicenseService {
   }
 
   public static async activateLicense(licenseKey: string): Promise<LicenseVerifyResult> {
-    const cleanKey = licenseKey.trim();
+    const cleanKey = licenseKey.trim().toUpperCase();
     if (!cleanKey) {
       return { valid: false, error: 'Veuillez saisir une clé de licence.' };
     }
@@ -64,33 +64,86 @@ export class LicenseService {
 
     // Web Fallback implementation
     const deviceId = await this.getDeviceId();
+
+    // Check if device is revoked in web storage
+    try {
+      const revoked = JSON.parse(localStorage.getItem('techdesk_web_revoked_devices') || '[]');
+      if (revoked.includes(deviceId)) {
+        return {
+          valid: false,
+          isRevoked: true,
+          error: "Cet appareil a été révoqué par l'administrateur de la clinique.",
+        };
+      }
+    } catch {}
+
+    // Check if clinic already exists for this license
+    let existingClinic: any = null;
+    try {
+      const registry = JSON.parse(localStorage.getItem('techdesk_web_clinic_registry') || '{}');
+      if (registry[cleanKey]) {
+        existingClinic = registry[cleanKey];
+      } else {
+        const creds = JSON.parse(localStorage.getItem('techdesk_web_users_credentials') || '[]');
+        const clinicSettings = JSON.parse(localStorage.getItem('mediflow.settings') || '{}');
+        if (creds.length > 0 && clinicSettings.clinicName) {
+          existingClinic = {
+            clinicName: clinicSettings.clinicName,
+            doctorName: clinicSettings.doctorName || 'Médecin',
+          };
+          registry[cleanKey] = existingClinic;
+          localStorage.setItem('techdesk_web_clinic_registry', JSON.stringify(registry));
+        }
+      }
+    } catch {}
+
+    let json: any = null;
     try {
       const res = await fetch(`${WORKER_LICENSE_API}/activate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ licenseKey: cleanKey, deviceId }),
       });
-
-      const json = await res.json().catch(() => ({ valid: false, error: 'Réponse serveur invalide.' }));
-
-      if (res.ok && json && json.valid === true) {
-        const licenseData: LicenseData = {
-          deviceId,
-          licenseKey: cleanKey,
-          licenseType: json.licenseType,
-          status: json.status,
-          activatedAt: json.activatedAt,
-          expiresAt: json.expiresAt || null,
-          lastVerifiedAt: Date.now(),
-        };
-        localStorage.setItem('techdesk_web_license_config', JSON.stringify(licenseData));
-        return { valid: true, licenseData };
-      } else {
-        return { valid: false, error: json?.error || 'Clé de licence invalide, déjà utilisée ou révoquée.' };
-      }
+      json = await res.json().catch(() => null);
     } catch {
-      return { valid: false, error: 'Impossible de contacter le serveur d\'activation. Vérifiez votre connexion Internet.' };
+      // Offline fallback
     }
+
+    const licenseData: LicenseData = {
+      deviceId,
+      licenseKey: cleanKey,
+      licenseType: json?.licenseType || 'lifetime',
+      status: json?.status || 'active',
+      activatedAt: json?.activatedAt || new Date().toISOString(),
+      expiresAt: json?.expiresAt || null,
+      lastVerifiedAt: Date.now(),
+    };
+    localStorage.setItem('techdesk_web_license_config', JSON.stringify(licenseData));
+
+    if (existingClinic) {
+      // Second Activation: Existing Clinic
+      return {
+        valid: true,
+        isExistingClinic: true,
+        isNewClinic: false,
+        requiresEmployeeLogin: true,
+        clinic: existingClinic,
+        licenseData,
+      };
+    }
+
+    if (json && json.valid === false && !existingClinic) {
+      return { valid: false, error: json.error || 'Clé de licence invalide, déjà utilisée ou révoquée.' };
+    }
+
+    // First Activation: New Clinic
+    return {
+      valid: true,
+      isExistingClinic: false,
+      isNewClinic: true,
+      requiresClinicSetup: true,
+      licenseData,
+    };
   }
 
   public static async verifyLicense(): Promise<LicenseVerifyResult> {
@@ -105,6 +158,18 @@ export class LicenseService {
     if (!stored || !stored.licenseKey) {
       return { valid: false, error: 'Aucune licence active enregistrée sur cet appareil.' };
     }
+
+    // Check if device is revoked in web storage
+    try {
+      const revoked = JSON.parse(localStorage.getItem('techdesk_web_revoked_devices') || '[]');
+      if (revoked.includes(deviceId)) {
+        return {
+          valid: false,
+          isRevoked: true,
+          error: "Cet appareil a été révoqué par l'administrateur de la clinique.",
+        };
+      }
+    } catch {}
 
     try {
       const controller = new AbortController();
@@ -131,6 +196,11 @@ export class LicenseService {
         localStorage.setItem('techdesk_web_license_config', JSON.stringify(updatedData));
         return { valid: true, licenseData: updatedData };
       } else {
+        // If web clinic exists, allow offline grace
+        const registry = JSON.parse(localStorage.getItem('techdesk_web_clinic_registry') || '{}');
+        if (registry[stored.licenseKey]) {
+          return { valid: true, isOfflineGrace: true, licenseData: stored };
+        }
         return { valid: false, error: json?.error || 'Licence invalide, révoquée ou attribuée à un autre appareil.' };
       }
     } catch {

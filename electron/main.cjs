@@ -447,6 +447,28 @@ function registerIpcHandlers() {
     return courier.fetchZRExpressHubs(creds.tenantId, creds.apiKey);
   });
 
+  // Centralized Clinic Backend & Synchronization Engine
+  const centralBackend = require('./centralBackend.cjs');
+  const { ClinicSyncClient } = require('./clinicSyncClient.cjs');
+  const authoritativeCentralDbPath = centralBackend.getDefaultCentralDbPath();
+  const centralBackendInstance = centralBackend.getCentralBackendInstance(authoritativeCentralDbPath);
+
+  let activeClientSessionToken = null;
+  let appSyncClient = null;
+
+  function getAppSyncClient() {
+    if (!appSyncClient) {
+      const devId = getOrCreateDeviceId();
+      appSyncClient = new ClinicSyncClient({
+        backendUrl: process.env.MEDIFLOW_CENTRAL_BACKEND_URL || null,
+        inProcessBackend: process.env.MEDIFLOW_CENTRAL_BACKEND_URL ? null : centralBackendInstance,
+        localDatabase: database,
+        deviceId: devId,
+      });
+    }
+    return appSyncClient;
+  }
+
   ipcMain.handle('db:init', async () => {
     try {
       const dbPath = getDatabasePath();
@@ -458,6 +480,12 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('db:get', async () => {
+    try {
+      const client = getAppSyncClient();
+      if (activeClientSessionToken) {
+        await client.syncDown(activeClientSessionToken).catch(() => {});
+      }
+    } catch {}
     return database.getDatabase();
   });
 
@@ -485,7 +513,20 @@ function registerIpcHandlers() {
         }
       }
     }
-    return database.saveDatabase(payload);
+    const saveRes = database.saveDatabase(payload);
+    if (saveRes.success) {
+      try {
+        const client = getAppSyncClient();
+        if (activeClientSessionToken) {
+          client.syncUp(activeClientSessionToken).catch((err) => {
+            console.warn('[SyncUp] Background sync warning:', err.message);
+          });
+        }
+      } catch (e) {
+        console.warn('[SyncUp] Sync error:', e.message);
+      }
+    }
+    return saveRes;
   });
 
   // Auth IPC Handlers
@@ -494,18 +535,94 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:setup-cabinet', async (_event, payload) => {
-    return auth.setupInitialCabinetAndAdmin(payload);
+    try {
+      const client = getAppSyncClient();
+      const localDataRes = database.getDatabase();
+      const existingData = localDataRes?.data || null;
+
+      const res = await client.setupInitialClinic({
+        ...payload,
+        existingData,
+      });
+
+      if (res.success) {
+        activeClientSessionToken = res.sessionToken;
+        auth.setupInitialCabinetAndAdmin(payload);
+        if (payload.licenseKey || res.clinic?.licenseKey) {
+          saveLicenseConfig({
+            licenseKey: payload.licenseKey || res.clinic?.licenseKey,
+            licenseType: 'lifetime',
+            status: 'active',
+            activatedAt: new Date().toISOString(),
+            expiresAt: null,
+            lastVerifiedAt: Date.now(),
+          });
+        }
+      }
+      return res;
+    } catch (err) {
+      console.warn('[auth:setup-cabinet] Central setup fallback to local auth:', err.message);
+      return auth.setupInitialCabinetAndAdmin(payload);
+    }
   });
 
   ipcMain.handle('auth:login', async (_event, { username, password }) => {
-    return auth.loginUser(username, password);
+    try {
+      const client = getAppSyncClient();
+      const stored = readStoredLicenseConfig();
+      const licenseKey = stored?.licenseKey || null;
+      const devId = getOrCreateDeviceId();
+
+      if (licenseKey) {
+        const res = await client.authorizeDevice({
+          licenseKey,
+          deviceId: devId,
+          username,
+          password,
+        });
+
+        if (res.success) {
+          activeClientSessionToken = res.token;
+          return {
+            success: true,
+            token: res.token,
+            session: res.session,
+            user: res.user,
+            clinic: res.clinic,
+          };
+        }
+
+        if (res.isRevoked) {
+          return { success: false, isRevoked: true, error: res.error };
+        }
+      }
+
+      return auth.loginUser(username, password);
+    } catch (err) {
+      return auth.loginUser(username, password);
+    }
   });
 
   ipcMain.handle('auth:validate-session', async (_event, token) => {
-    return auth.validateSession(token);
+    try {
+      const client = getAppSyncClient();
+      const effectiveToken = token || activeClientSessionToken;
+      if (!effectiveToken) return { valid: false };
+
+      const res = await client.validateSession(effectiveToken);
+      if (res && res.valid) {
+        activeClientSessionToken = effectiveToken;
+        client.syncDown(effectiveToken).catch(() => {});
+        return res;
+      }
+      return auth.validateSession(token);
+    } catch {
+      return auth.validateSession(token);
+    }
   });
 
   ipcMain.handle('auth:logout', async (_event, token) => {
+    activeClientSessionToken = null;
     return auth.logoutSession(token);
   });
 
@@ -518,7 +635,17 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:create-user', async (_event, { token, user, password }) => {
-    return auth.createUserAccount(token, user, password);
+    try {
+      const client = getAppSyncClient();
+      const effectiveToken = token || activeClientSessionToken;
+      const res = await client.createUser(effectiveToken, user, password);
+      if (res.success) {
+        auth.createUserAccount(effectiveToken, user, password);
+      }
+      return res;
+    } catch (err) {
+      return auth.createUserAccount(token, user, password);
+    }
   });
 
   ipcMain.handle('auth:change-password', async (_event, payload) => {
@@ -530,7 +657,17 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:toggle-user-active', async (_event, { token, userId, isActive }) => {
-    return auth.toggleUserActiveStatus(token, userId, isActive);
+    try {
+      const client = getAppSyncClient();
+      const effectiveToken = token || activeClientSessionToken;
+      const res = await client.toggleUserActive(effectiveToken, userId, isActive);
+      if (res.success) {
+        auth.toggleUserActiveStatus(effectiveToken, userId, isActive);
+      }
+      return res;
+    } catch (err) {
+      return auth.toggleUserActiveStatus(token, userId, isActive);
+    }
   });
 
   // Password Recovery & Audit IPC Handlers
@@ -612,7 +749,20 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('db:permanent-delete-record', async (_event, { module, id, userRole }) => {
-    return database.permanentlyDeleteRecord(module, id, userRole || 'ADMIN');
+    const res = database.permanentlyDeleteRecord(module, id, userRole || 'ADMIN');
+    if (res.success) {
+      try {
+        const client = getAppSyncClient();
+        if (activeClientSessionToken) {
+          await client.deleteRecord(activeClientSessionToken, module, id).catch((err) => {
+            console.warn('[DeleteRecord] Central tombstone warning:', err.message);
+          });
+        }
+      } catch (e) {
+        console.warn('[DeleteRecord] Error:', e.message);
+      }
+    }
+    return res;
   });
 
   ipcMain.handle('db:can-delete-record', async (_event, { module, id }) => {
@@ -1587,36 +1737,36 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('license:activate', async (_event, { licenseKey }) => {
+  ipcMain.handle('license:activate', async (_event, { licenseKey, deviceName }) => {
     try {
       const deviceId = getOrCreateDeviceId();
-      if (!licenseKey || !licenseKey.trim()) {
+      const cleanKey = String(licenseKey || '').trim().toUpperCase();
+      if (!cleanKey) {
         return { valid: false, error: 'Veuillez saisir une clé de licence.' };
       }
 
-      const res = await fetch(`${WORKER_LICENSE_API}/activate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ licenseKey: licenseKey.trim(), deviceId }),
-      });
-
-      const json = await res.json().catch(() => ({ valid: false, error: 'Format de réponse serveur invalide.' }));
-
-      if (res.ok && json && json.valid === true) {
-        const stored = saveLicenseConfig({
-          licenseKey: licenseKey.trim(),
-          licenseType: json.licenseType,
-          status: json.status,
-          activatedAt: json.activatedAt,
-          expiresAt: json.expiresAt || null,
-          lastVerifiedAt: Date.now(),
-        });
-        return { valid: true, licenseData: stored, response: json };
-      } else {
-        return { valid: false, error: json?.error || 'Clé de licence invalide, déjà activée ou révoquée.' };
+      // Check if device is revoked
+      if (database.isDeviceRevoked(deviceId)) {
+        return {
+          valid: false,
+          isRevoked: true,
+          error: 'Cet appareil a été révoqué par l\'administrateur de la clinique.',
+        };
       }
+
+      const client = getAppSyncClient();
+      const res = await client.activateLicense(cleanKey, deviceName);
+      if (!res || !res.valid) {
+        return { valid: false, error: res?.error || 'Échec de validation de la licence.' };
+      }
+
+      if (res.licenseData) {
+        saveLicenseConfig(res.licenseData);
+      }
+
+      return res;
     } catch (err) {
-      return { valid: false, error: 'Impossible de contacter le serveur d\'activation. Vérifiez votre connexion Internet.' };
+      return { valid: false, error: err?.message || 'Erreur lors de l\'activation de la licence.' };
     }
   });
 
@@ -1626,6 +1776,14 @@ function registerIpcHandlers() {
 
     if (!stored || !stored.licenseKey) {
       return { valid: false, error: 'Aucune licence active enregistrée sur cet appareil.' };
+    }
+
+    if (database.isDeviceRevoked(deviceId)) {
+      return {
+        valid: false,
+        isRevoked: true,
+        error: 'Cet appareil a été révoqué par l\'administrateur de la clinique.',
+      };
     }
 
     try {
@@ -1652,10 +1810,13 @@ function registerIpcHandlers() {
         });
         return { valid: true, licenseData: updated, response: json };
       } else {
-        return { valid: false, error: json?.error || 'Licence invalide, révoquée ou attribuée à un autre appareil.' };
+        const existingClinic = database.getClinicByLicenseKey(stored.licenseKey);
+        if (existingClinic) {
+          return { valid: true, isOfflineGrace: true, licenseData: stored };
+        }
+        return { valid: false, error: json?.error || 'Licence invalide ou révoquée.' };
       }
     } catch (netErr) {
-      // Offline / Network Failure handling (respecting server-reported expiration and non-expiring lifetime licenses)
       if (stored.licenseType !== 'lifetime' && stored.expiresAt) {
         const expiryMs = parseExpiryTimestamp(stored.expiresAt);
         if (expiryMs !== null && Date.now() > expiryMs) {
@@ -1674,6 +1835,62 @@ function registerIpcHandlers() {
         };
       }
     }
+  });
+
+  // Clinic Multi-Device IPC Handlers
+  ipcMain.handle('clinic:authorize-device', async (_event, payload) => {
+    try {
+      const devId = payload.deviceId || getOrCreateDeviceId();
+      const client = getAppSyncClient();
+      const res = await client.authorizeDevice({ ...payload, deviceId: devId });
+      if (res.success) {
+        activeClientSessionToken = res.token;
+        if (payload.licenseKey || res.clinic?.licenseKey) {
+          saveLicenseConfig({
+            licenseKey: payload.licenseKey || res.clinic?.licenseKey,
+            licenseType: 'lifetime',
+            status: 'active',
+            activatedAt: new Date().toISOString(),
+            expiresAt: null,
+            lastVerifiedAt: Date.now(),
+          });
+        }
+      }
+      return res;
+    } catch (err) {
+      const devId = payload.deviceId || getOrCreateDeviceId();
+      return auth.authorizeClinicDevice({ ...payload, deviceId: devId });
+    }
+  });
+
+  ipcMain.handle('clinic:get-devices', async (_event, token) => {
+    try {
+      const client = getAppSyncClient();
+      const effectiveToken = token || activeClientSessionToken;
+      return await client.getDevices(effectiveToken);
+    } catch {
+      return auth.getClinicDevices(token);
+    }
+  });
+
+  ipcMain.handle('clinic:revoke-device', async (_event, { token, deviceId }) => {
+    try {
+      const client = getAppSyncClient();
+      const effectiveToken = token || activeClientSessionToken;
+      return await client.revokeDevice(effectiveToken, deviceId);
+    } catch {
+      return auth.revokeClinicDevice(token, deviceId);
+    }
+  });
+
+  ipcMain.handle('clinic:get-info', async (_event, licenseKey) => {
+    try {
+      const backend = centralBackend.getCentralBackendInstance(authoritativeCentralDbPath);
+      const clinic = backend.getClinicByLicenseKey(licenseKey);
+      if (clinic) return { success: true, clinic };
+    } catch {}
+    const clinic = auth.getClinicByLicenseKey(licenseKey);
+    return { success: true, clinic };
   });
 }
 
@@ -1733,6 +1950,17 @@ function setupElectronScannerServer(preferredPort = 3000, attempt = 0) {
       }
       next();
     };
+
+    // Mount Centralized Clinic Backend Router
+    try {
+      const centralBackend = require('./centralBackend.cjs');
+      const centralDbPath = centralBackend.getDefaultCentralDbPath();
+      const backendInstance = centralBackend.getCentralBackendInstance(centralDbPath);
+      expressApp.use('/api/central', backendInstance.createExpressRouter());
+      console.log('[Central Backend] Authoritative clinic API mounted at /api/central');
+    } catch (cbErr) {
+      console.warn('[Central Backend] Could not mount central backend router:', cbErr?.message || cbErr);
+    }
 
     // --- MOBILE REMOTE ENDPOINTS ---
 
