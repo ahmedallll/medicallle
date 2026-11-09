@@ -959,4 +959,19 @@ export class AuthService {
       return { success: false, error: err.message };
     }
   }
+
+  /**
+   * Get clinic central backend connection status
+   */
+  public static async getClinicConnectionStatus(): Promise<{ connected: boolean; mode: string; backendUrl: string | null; isPackaged: boolean; error?: string | null }> {
+    if (this.isElectron && typeof (window as any).electronAPI?.getClinicConnectionStatus === 'function') {
+      return (window as any).electronAPI.getClinicConnectionStatus();
+    }
+    return {
+      connected: true,
+      mode: 'web-browser',
+      backendUrl: null,
+      isPackaged: false,
+    };
+  }
 }

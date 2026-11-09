@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getClinicDevices: (token) => ipcRenderer.invoke('clinic:get-devices', token),
   revokeClinicDevice: (token, deviceId) => ipcRenderer.invoke('clinic:revoke-device', { token, deviceId }),
   getClinicInfo: (licenseKey) => ipcRenderer.invoke('clinic:get-info', licenseKey),
+  getClinicConnectionStatus: () => ipcRenderer.invoke('clinic:get-connection-status'),
   courierGetCredentialStatus: (provider) =>
     ipcRenderer.invoke('courier:get-credential-status', provider),
   courierSaveCredentials: (provider, credentials) =>

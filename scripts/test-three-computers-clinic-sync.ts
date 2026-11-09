@@ -4,6 +4,8 @@ import os from 'os';
 import Database from 'better-sqlite3';
 import { createRequire } from 'module';
 
+process.env.MEDIFLOW_IS_TEST_ENV = '1';
+
 const require = createRequire(import.meta.url);
 const { startCentralBackendHttpServer } = require('../electron/centralBackend.cjs');
 const { ClinicSyncClient } = require('../electron/clinicSyncClient.cjs');
@@ -435,6 +437,49 @@ async function run() {
   // Computer C and Computer A remain active and unrestricted
   const verifyDevC = await clientC.syncDown(docToken);
   assert(verifyDevC.success === true, 'Computer C continues to sync normally');
+
+  // -------------------------------------------------------------
+  // Phase 9: Security Checks — Invalid Licences & Outage Behavior
+  // -------------------------------------------------------------
+  console.log('\n--- Phase 9: Licence Validation Security & Fail-Closed Outage Test ---');
+
+  // Test 9.1: Invalid licence rejection
+  const invalidLicRes = await clientA.activateLicense('INVALID-FAKE-KEY-999', 'Fake Computer');
+  assert(invalidLicRes.valid === false || invalidLicRes.success === false, 'Invalid licence key is firmly rejected');
+
+  // Test 9.2: Duplicate clinic creation rejection with same licence
+  const dupSetupRes = await clientA.setupInitialClinic({
+    licenseKey: LICENSE_KEY,
+    deviceId: 'HARDWARE-ID-COMPUTER-A-ADMIN',
+    clinic: { clinicName: 'Cabinet Doublon', doctorName: 'Dr. Doublon', licenseKey: LICENSE_KEY },
+    admin: { username: 'admin_doublon', password: 'AdminPassword2026!' },
+  });
+  assert(dupSetupRes.success === false, 'Duplicate clinic registration with claimed licence is rejected');
+  assert(dupSetupRes.error?.includes('déjà associée'), 'Error explicitly cites licence already associated with clinic');
+
+  // Test 9.3: Outage test — client pointing to dead/closed server must fail closed, NOT authenticate locally
+  console.log('\n--- Testing Server Outage (Fail-Closed Enforcement) ---');
+  const deadServerClient = new ClinicSyncClient({
+    backendUrl: 'http://127.0.0.1:19999/api/central', // Dead port
+    localDatabase: localDbA,
+    deviceId: 'HARDWARE-ID-COMPUTER-A-ADMIN',
+  });
+
+  let outageCaughtError = false;
+  let outageErrorMessage = '';
+  try {
+    await deadServerClient.authorizeDevice({
+      licenseKey: LICENSE_KEY,
+      deviceId: 'HARDWARE-ID-COMPUTER-A-ADMIN',
+      username: 'admin_benali',
+      password: 'AdminPassword2026!',
+    });
+  } catch (err: any) {
+    outageCaughtError = true;
+    outageErrorMessage = err.message;
+  }
+  assert(outageCaughtError === true, 'Server outage raises connection error and does NOT silently succeed');
+  assert(outageErrorMessage.includes('Connexion au serveur central échouée'), 'Outage error explains clinic server cannot be reached');
 
   // -------------------------------------------------------------
   // Phase 9: Clean Up

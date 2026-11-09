@@ -150,6 +150,7 @@ export interface ElectronAPI {
   getClinicDevices?: (token: string) => Promise<{ success: boolean; devices?: ClinicDevice[]; error?: string }>;
   revokeClinicDevice?: (token: string, deviceId: string) => Promise<{ success: boolean; error?: string }>;
   getClinicInfo?: (licenseKey: string) => Promise<{ success: boolean; clinic?: ClinicInfo | null; error?: string }>;
+  getClinicConnectionStatus?: () => Promise<{ connected: boolean; mode: string; backendUrl: string | null; isPackaged: boolean; error?: string | null }>;
 
   // Authentication & Password Recovery methods
   checkSetupStatus?: () => Promise<{ isInitialized: boolean; isSetupComplete: boolean; userCount: number; credCount?: number }>;

@@ -41,6 +41,7 @@ const auth = require('./auth.cjs');
 const backup = require('./backup.cjs');
 const { autoUpdater } = require('electron-updater');
 const updateConfig = require('./update-config.cjs');
+const centralConfig = require('./central-config.cjs');
 
 let mainWindow = null;
 
@@ -450,8 +451,18 @@ function registerIpcHandlers() {
   // Centralized Clinic Backend & Synchronization Engine
   const centralBackend = require('./centralBackend.cjs');
   const { ClinicSyncClient } = require('./clinicSyncClient.cjs');
+
+  const isPackagedBuild = Boolean(app.isPackaged);
+  const isTestEnvironment = process.env.NODE_ENV === 'test' || process.env.VITEST || process.env.MEDIFLOW_IS_TEST_ENV === '1';
+
+  // In packaged builds, resolve authoritative remote central backend URL
+  // If an environment variable is explicitly provided, use it. Otherwise use configured production URL.
+  const configuredCentralUrl = process.env.MEDIFLOW_CENTRAL_BACKEND_URL || (isPackagedBuild ? centralConfig.getProductionBackendUrl(app) : null);
+
+  // In test / development without MEDIFLOW_CENTRAL_BACKEND_URL, an in-process backend instance can be used.
+  // In production builds, inProcessBackend is null: production MUST communicate with the central server.
   const authoritativeCentralDbPath = centralBackend.getDefaultCentralDbPath();
-  const centralBackendInstance = centralBackend.getCentralBackendInstance(authoritativeCentralDbPath);
+  const centralBackendInstance = (isPackagedBuild && configuredCentralUrl) ? null : centralBackend.getCentralBackendInstance(authoritativeCentralDbPath);
 
   let activeClientSessionToken = null;
   let appSyncClient = null;
@@ -459,9 +470,10 @@ function registerIpcHandlers() {
   function getAppSyncClient() {
     if (!appSyncClient) {
       const devId = getOrCreateDeviceId();
+      const effectiveBackendUrl = configuredCentralUrl;
       appSyncClient = new ClinicSyncClient({
-        backendUrl: process.env.MEDIFLOW_CENTRAL_BACKEND_URL || null,
-        inProcessBackend: process.env.MEDIFLOW_CENTRAL_BACKEND_URL ? null : centralBackendInstance,
+        backendUrl: effectiveBackendUrl || null,
+        inProcessBackend: effectiveBackendUrl ? null : centralBackendInstance,
         localDatabase: database,
         deviceId: devId,
       });
@@ -535,17 +547,17 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:setup-cabinet', async (_event, payload) => {
-    try {
-      const client = getAppSyncClient();
-      const localDataRes = database.getDatabase();
-      const existingData = localDataRes?.data || null;
+    const client = getAppSyncClient();
+    const localDataRes = database.getDatabase();
+    const existingData = localDataRes?.data || null;
 
+    try {
       const res = await client.setupInitialClinic({
         ...payload,
         existingData,
       });
 
-      if (res.success) {
+      if (res && res.success) {
         activeClientSessionToken = res.sessionToken;
         auth.setupInitialCabinetAndAdmin(payload);
         if (payload.licenseKey || res.clinic?.licenseKey) {
@@ -558,22 +570,32 @@ function registerIpcHandlers() {
             lastVerifiedAt: Date.now(),
           });
         }
+        return res;
       }
-      return res;
+
+      // If central rejected (e.g. duplicate clinic or validation error), fail cleanly without fallback
+      return res || { success: false, error: 'Impossible d\'enregistrer la clinique auprès du serveur central.' };
     } catch (err) {
-      console.warn('[auth:setup-cabinet] Central setup fallback to local auth:', err.message);
+      console.error('[auth:setup-cabinet] Central server connection failure:', err.message);
+      // In production, never fall back to creating an isolated local clinic
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central de la clinique est inaccessible (${err.message || 'Erreur de connexion'}). L'installation ne peut pas continuer hors-ligne.`,
+        };
+      }
       return auth.setupInitialCabinetAndAdmin(payload);
     }
   });
 
   ipcMain.handle('auth:login', async (_event, { username, password }) => {
-    try {
-      const client = getAppSyncClient();
-      const stored = readStoredLicenseConfig();
-      const licenseKey = stored?.licenseKey || null;
-      const devId = getOrCreateDeviceId();
+    const client = getAppSyncClient();
+    const stored = readStoredLicenseConfig();
+    const licenseKey = stored?.licenseKey || null;
+    const devId = getOrCreateDeviceId();
 
-      if (licenseKey) {
+    if (licenseKey) {
+      try {
         const res = await client.authorizeDevice({
           licenseKey,
           deviceId: devId,
@@ -581,7 +603,7 @@ function registerIpcHandlers() {
           password,
         });
 
-        if (res.success) {
+        if (res && res.success) {
           activeClientSessionToken = res.token;
           return {
             success: true,
@@ -592,15 +614,32 @@ function registerIpcHandlers() {
           };
         }
 
-        if (res.isRevoked) {
-          return { success: false, isRevoked: true, error: res.error };
+        if (res && res.isRevoked) {
+          return { success: false, isRevoked: true, error: res.error || 'Cet appareil a été révoqué.' };
+        }
+
+        if (res && res.error) {
+          return { success: false, error: res.error };
+        }
+      } catch (err) {
+        console.error('[auth:login] Central server connection failure:', err.message);
+        if (isPackagedBuild || configuredCentralUrl) {
+          return {
+            success: false,
+            error: `Connexion au serveur central de la clinique impossible (${err.message || 'Serveur injoignable'}). Veuillez vérifier la connexion au serveur central.`,
+          };
         }
       }
-
-      return auth.loginUser(username, password);
-    } catch (err) {
-      return auth.loginUser(username, password);
     }
+
+    if (isPackagedBuild || configuredCentralUrl) {
+      return {
+        success: false,
+        error: 'Aucune licence active ou serveur central inaccessible. Authentification locale désactivée en production.',
+      };
+    }
+
+    return auth.loginUser(username, password);
   });
 
   ipcMain.handle('auth:validate-session', async (_event, token) => {
@@ -635,15 +674,23 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:create-user', async (_event, { token, user, password }) => {
+    const client = getAppSyncClient();
+    const effectiveToken = token || activeClientSessionToken;
     try {
-      const client = getAppSyncClient();
-      const effectiveToken = token || activeClientSessionToken;
       const res = await client.createUser(effectiveToken, user, password);
-      if (res.success) {
+      if (res && res.success) {
         auth.createUserAccount(effectiveToken, user, password);
+        return res;
       }
-      return res;
+      return res || { success: false, error: 'Impossible de créer le compte utilisateur sur le serveur central.' };
     } catch (err) {
+      console.error('[auth:create-user] Central user creation failure:', err.message);
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central de la clinique est inaccessible (${err.message || 'Serveur injoignable'}). Impossible de créer un compte utilisateur hors-ligne.`,
+        };
+      }
       return auth.createUserAccount(token, user, password);
     }
   });
@@ -657,15 +704,23 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:toggle-user-active', async (_event, { token, userId, isActive }) => {
+    const client = getAppSyncClient();
+    const effectiveToken = token || activeClientSessionToken;
     try {
-      const client = getAppSyncClient();
-      const effectiveToken = token || activeClientSessionToken;
       const res = await client.toggleUserActive(effectiveToken, userId, isActive);
-      if (res.success) {
+      if (res && res.success) {
         auth.toggleUserActiveStatus(effectiveToken, userId, isActive);
+        return res;
       }
-      return res;
+      return res || { success: false, error: 'Impossible de modifier le statut utilisateur sur le serveur central.' };
     } catch (err) {
+      console.error('[auth:toggle-user-active] Central status modification failure:', err.message);
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central de la clinique est inaccessible (${err.message || 'Serveur injoignable'}). Impossible de modifier le statut utilisateur hors-ligne.`,
+        };
+      }
       return auth.toggleUserActiveStatus(token, userId, isActive);
     }
   });
@@ -1843,7 +1898,7 @@ function registerIpcHandlers() {
       const devId = payload.deviceId || getOrCreateDeviceId();
       const client = getAppSyncClient();
       const res = await client.authorizeDevice({ ...payload, deviceId: devId });
-      if (res.success) {
+      if (res && res.success) {
         activeClientSessionToken = res.token;
         if (payload.licenseKey || res.clinic?.licenseKey) {
           saveLicenseConfig({
@@ -1855,9 +1910,17 @@ function registerIpcHandlers() {
             lastVerifiedAt: Date.now(),
           });
         }
+        return res;
       }
-      return res;
+      return res || { success: false, error: 'Échec de l\'autorisation de l\'appareil auprès du serveur central.' };
     } catch (err) {
+      console.error('[clinic:authorize-device] Central device authorization failure:', err.message);
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central de la clinique est inaccessible (${err.message || 'Serveur injoignable'}). Impossible d'autoriser l'appareil hors-ligne.`,
+        };
+      }
       const devId = payload.deviceId || getOrCreateDeviceId();
       return auth.authorizeClinicDevice({ ...payload, deviceId: devId });
     }
@@ -1868,7 +1931,10 @@ function registerIpcHandlers() {
       const client = getAppSyncClient();
       const effectiveToken = token || activeClientSessionToken;
       return await client.getDevices(effectiveToken);
-    } catch {
+    } catch (err) {
+      if (isPackagedBuild || configuredCentralUrl) {
+        return { success: false, error: `Serveur central inaccessible: ${err.message}` };
+      }
       return auth.getClinicDevices(token);
     }
   });
@@ -1878,7 +1944,10 @@ function registerIpcHandlers() {
       const client = getAppSyncClient();
       const effectiveToken = token || activeClientSessionToken;
       return await client.revokeDevice(effectiveToken, deviceId);
-    } catch {
+    } catch (err) {
+      if (isPackagedBuild || configuredCentralUrl) {
+        return { success: false, error: `Serveur central inaccessible: ${err.message}` };
+      }
       return auth.revokeClinicDevice(token, deviceId);
     }
   });
@@ -1891,6 +1960,53 @@ function registerIpcHandlers() {
     } catch {}
     const clinic = auth.getClinicByLicenseKey(licenseKey);
     return { success: true, clinic };
+  });
+
+  ipcMain.handle('clinic:get-connection-status', async () => {
+    const client = getAppSyncClient();
+    const effectiveUrl = client.backendUrl || configuredCentralUrl || null;
+    const isRemote = Boolean(effectiveUrl);
+
+    try {
+      if (client.inProcessBackend) {
+        return {
+          connected: true,
+          mode: 'in-process',
+          backendUrl: 'in-process (local/test)',
+          isPackaged: isPackagedBuild,
+        };
+      }
+
+      if (!effectiveUrl) {
+        return {
+          connected: false,
+          mode: 'unconfigured',
+          backendUrl: null,
+          isPackaged: isPackagedBuild,
+          error: 'Aucune URL de backend centralisé configurée.',
+        };
+      }
+
+      // Quick ping test to validate connectivity
+      const parsedUrl = new URL(effectiveUrl.replace(/\/$/, '') + '/validate-session');
+      const testRes = await client.makeRequest('/validate-session', 'POST', { token: 'ping_check' }).catch((e) => ({ error: e.message }));
+      
+      return {
+        connected: !testRes?.error || testRes.error !== 'Connexion au serveur central échouée',
+        mode: 'remote',
+        backendUrl: effectiveUrl,
+        isPackaged: isPackagedBuild,
+        error: testRes?.error && testRes.error.includes('Connexion au serveur central échouée') ? testRes.error : null,
+      };
+    } catch (err) {
+      return {
+        connected: false,
+        mode: isRemote ? 'remote' : 'in-process',
+        backendUrl: effectiveUrl,
+        isPackaged: isPackagedBuild,
+        error: err.message || 'Serveur central injoignable',
+      };
+    }
   });
 }
 

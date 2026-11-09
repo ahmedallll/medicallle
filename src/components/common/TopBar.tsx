@@ -12,6 +12,8 @@ import {
   LogOut,
   Lock,
   Bot,
+  Cloud,
+  CloudOff,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
@@ -19,6 +21,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useLicense } from '../../context/LicenseContext';
 import { useAuth } from '../../context/AuthContext';
+import { AuthService } from '../../services/authService';
 import { LicenseCountdownBadge } from './LicenseCountdownBadge';
 import { calculateAge } from '../../utils/formatters';
 import { LanguageFlag } from './FlagIcons';
@@ -75,6 +78,41 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, []);
 
+  const [connectionStatus, setConnectionStatus] = useState<{
+    connected: boolean;
+    mode: string;
+    backendUrl: string | null;
+    isPackaged: boolean;
+    error?: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const checkConnection = async () => {
+      try {
+        const status = await AuthService.getClinicConnectionStatus();
+        if (isMounted) setConnectionStatus(status);
+      } catch (err: any) {
+        if (isMounted) {
+          setConnectionStatus({
+            connected: false,
+            mode: 'remote',
+            backendUrl: null,
+            isPackaged: false,
+            error: err.message,
+          });
+        }
+      }
+    };
+
+    checkConnection();
+    const interval = setInterval(checkConnection, 15000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, []);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Array<{
     id: string;
@@ -128,9 +166,39 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <div dir={dir} className="z-30 sticky top-0 shrink-0 select-none">
       <header className="h-16 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 shadow-xs">
-        {/* Left: License countdown timer badge */}
+        {/* Left: License countdown timer badge & Central Backend status */}
         <div className="flex items-center gap-2.5 min-w-0 shrink-0">
           {licenseData && <LicenseCountdownBadge licenseData={licenseData} />}
+          {connectionStatus && (
+            <div
+              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                connectionStatus.connected
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
+                  : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
+              }`}
+              title={
+                connectionStatus.connected
+                  ? `Serveur Central Connecté (${connectionStatus.backendUrl || 'in-process'})`
+                  : `Serveur Central Inaccessible: ${connectionStatus.error || 'Erreur de connexion'}`
+              }
+            >
+              {connectionStatus.connected ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span className="truncate max-w-[120px] font-mono">
+                    {connectionStatus.mode === 'in-process' ? 'Serveur Local' : 'Serveur Central'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                  <CloudOff className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                  <span className="font-mono">Déconnecté</span>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Center: Live Patient Search & Command Palette */}

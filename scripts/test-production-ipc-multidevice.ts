@@ -17,6 +17,8 @@ import fs from 'fs';
 import os from 'os';
 import { createRequire } from 'module';
 
+process.env.MEDIFLOW_IS_TEST_ENV = '1';
+
 const require = createRequire(import.meta.url);
 const { CentralBackend, startCentralBackendHttpServer } = require('../electron/centralBackend.cjs');
 const { ClinicSyncClient } = require('../electron/clinicSyncClient.cjs');

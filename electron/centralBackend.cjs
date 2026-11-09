@@ -28,21 +28,33 @@ function getDefaultCentralDbPath() {
 }
 
 async function verifyLicenseWithRemoteWorker(licenseKey, deviceId) {
-  if (process.env.NODE_ENV === 'test' || process.env.VITEST || String(licenseKey || '').startsWith('MEDI-') || String(licenseKey || '').startsWith('TEST-')) {
+  // Only allow test bypass in automated unit/integration test suites
+  const isTestEnvironment = process.env.NODE_ENV === 'test' || process.env.VITEST || process.env.MEDIFLOW_IS_TEST_ENV === '1';
+  if (isTestEnvironment && (String(licenseKey || '').startsWith('MEDI-') || String(licenseKey || '').startsWith('TEST-'))) {
     return { valid: true, licenseType: 'lifetime', status: 'active' };
   }
+
   const WORKER_LICENSE_API = process.env.MEDIFLOW_WORKER_API || 'https://techdesk-license-api.ahmedmeraimi685.workers.dev';
   try {
     const res = await fetch(`${WORKER_LICENSE_API}/activate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ licenseKey, deviceId }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(6000),
     });
     const json = await res.json().catch(() => null);
+    if (!json || typeof json.valid !== 'boolean') {
+      // Fail closed when license service response is invalid
+      return { valid: false, error: 'Service de licence inaccessible ou réponse invalide. Veuillez vérifier votre connexion Internet.' };
+    }
     return json;
-  } catch {
-    return null;
+  } catch (err) {
+    // Fail closed when remote licensing service cannot be reached
+    return {
+      valid: false,
+      isUnavailable: true,
+      error: 'Le serveur de validation des licences est temporairement inaccessible. Une connexion active est requise pour l\'activation initiale.',
+    };
   }
 }
 
@@ -207,11 +219,11 @@ class CentralBackend {
     if (!clinic) {
       // First activation: verify license with remote worker
       const remoteRes = await verifyLicenseWithRemoteWorker(cleanKey, deviceId);
-      if (remoteRes && remoteRes.valid === false) {
+      if (!remoteRes || remoteRes.valid !== true) {
         return {
           success: false,
           valid: false,
-          error: remoteRes.error || 'Clé de licence invalide ou non reconnue par le serveur.',
+          error: remoteRes?.error || 'Licence invalide, non reconnue ou service de licence inaccessible.',
         };
       }
 
