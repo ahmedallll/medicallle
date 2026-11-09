@@ -1,4 +1,5 @@
 import React from 'react';
+import logoImg from '../../assets/logo.webp';
 
 interface MediFlowLogoProps {
   isCollapsed?: boolean;
@@ -14,7 +15,7 @@ export const MediFlowLogo: React.FC<MediFlowLogoProps> = ({
     return (
       <div className={`flex items-center justify-center w-full select-none ${className}`}>
         <img
-          src="/logo.webp"
+          src={logoImg}
           alt="MediFlow DZ"
           className="w-9 h-9 object-contain"
         />
@@ -25,7 +26,7 @@ export const MediFlowLogo: React.FC<MediFlowLogoProps> = ({
   return (
     <div className={`flex items-center justify-center w-full select-none ${className}`}>
       <img
-        src="/logo.webp"
+        src={logoImg}
         alt="MediFlow DZ"
         className="h-12 w-auto max-w-[200px] object-contain mx-auto transform scale-110"
       />
