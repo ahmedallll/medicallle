@@ -96,33 +96,18 @@ export const AboutLicenseView: React.FC = () => {
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
+        <div className="text-xs">
+          <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
             <span className="text-slate-500 text-2xs font-semibold uppercase">{t('license.typeLabel', 'Type de licence')}</span>
-            <p className="font-bold text-slate-900 dark:text-white mt-0.5 uppercase font-mono">
+            <p className="font-bold text-slate-900 dark:text-white mt-1 uppercase font-mono text-sm">
               {licenseData?.licenseType ? `${t('license.typePrefix', 'Type:')} ${licenseData.licenseType}` : (isValid ? t('license.typeStandardActive', 'Standard Active') : t('license.typeNotActivated', 'Non activée'))}
             </p>
             {licenseData?.expiresAt && (
-              <p className="text-3xs text-amber-600 dark:text-amber-400 font-medium mt-1">
+              <p className="text-2xs text-amber-600 dark:text-amber-400 font-medium mt-1.5">
                 {t('license.expiresOn', 'Expire le :')} {new Date(licenseData.expiresAt).toLocaleDateString('fr-FR')}
               </p>
             )}
-            <span className="text-3xs text-emerald-600 font-semibold block mt-1">{t('license.offlineGuaranteed', 'Fonctionnement hors-ligne garanti (grâce 24h)')}</span>
-          </div>
-
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
-            <span className="text-slate-500 text-2xs font-semibold uppercase">{t('license.hardwareIdLabel', 'Identifiant Machine (Hardware ID)')}</span>
-            <div className="flex items-center justify-between mt-0.5">
-              <span className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate">{deviceId || t('common.loading', 'Chargement...')}</span>
-              <button
-                type="button"
-                onClick={handleCopyId}
-                className="text-blue-600 hover:text-blue-700 p-1 text-2xs font-semibold shrink-0 cursor-pointer"
-              >
-                {copied ? t('license.copied', 'Copié !') : <Copy className="w-3.5 h-3.5" />}
-              </button>
-            </div>
-            <span className="text-3xs text-slate-400">{t('license.hardwareIdHelp', "Nécessaire pour l'activation et le support technique")}</span>
+            <span className="text-2xs text-emerald-600 font-semibold block mt-1.5">{t('license.offlineGuaranteed', 'Fonctionnement hors-ligne garanti (grâce 24h)')}</span>
           </div>
         </div>
       </div>

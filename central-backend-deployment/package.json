@@ -1,0 +1,16 @@
+{
+  "name": "mediflow-dz-central-backend",
+  "version": "1.0.0",
+  "description": "Production Centralized Backend Service for MediFlow DZ Multi-Device Medical Clinics",
+  "main": "server.cjs",
+  "scripts": {
+    "start": "node server.cjs"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

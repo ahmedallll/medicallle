@@ -196,12 +196,9 @@ export class LicenseService {
         localStorage.setItem('techdesk_web_license_config', JSON.stringify(updatedData));
         return { valid: true, licenseData: updatedData };
       } else {
-        // If web clinic exists, allow offline grace
-        const registry = JSON.parse(localStorage.getItem('techdesk_web_clinic_registry') || '{}');
-        if (registry[stored.licenseKey]) {
-          return { valid: true, isOfflineGrace: true, licenseData: stored };
-        }
-        return { valid: false, error: json?.error || 'Licence invalide, révoquée ou attribuée à un autre appareil.' };
+        // Remote service returned an invalid response (e.g. revoked or expired licence).
+        // Authoritative rejection: do NOT grant offline grace when server explicitly rejected!
+        return { valid: false, error: json?.error || 'Licence invalide, révoquée ou expirée.' };
       }
     } catch {
       // Offline grace period evaluation & server-reported expiration check using parseExpiryTimestamp

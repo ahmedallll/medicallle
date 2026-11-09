@@ -622,9 +622,23 @@ function runMigrations(db) {
           created_at TEXT NOT NULL,
           UNIQUE(clinic_id, device_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_devices_clinic ON devices(clinic_id);
-        CREATE INDEX IF NOT EXISTS idx_devices_device ON devices(device_id);
-        CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status);
+        CREATE TABLE IF NOT EXISTS pending_sync_queue (
+          id TEXT PRIMARY KEY,
+          payload_json TEXT NOT NULL,
+          attempt_count INTEGER DEFAULT 0,
+          last_attempt_at TEXT,
+          last_error TEXT,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS pending_deletions (
+          id TEXT PRIMARY KEY,
+          table_name TEXT NOT NULL,
+          record_id TEXT NOT NULL,
+          deleted_at TEXT NOT NULL,
+          synced_to_central INTEGER DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_pending_del_synced ON pending_deletions(synced_to_central);
       `);
 
       // Seed current clinic into clinics table if existing settings and admin exist
@@ -1250,20 +1264,20 @@ function saveDatabase(dbData) {
       for (const p of payload.patients) {
         insertPatient.run({
           id: p.id,
-          reference: p.reference,
-          first_name: p.firstName,
-          last_name: p.lastName,
-          birth_date: p.birthDate || p.dateOfBirth || '1990-01-01',
-          gender: p.gender,
-          phone: p.phone,
+          reference: p.reference || p.ref || ('REF-' + (p.id || Date.now())),
+          first_name: p.firstName || p.first_name || '',
+          last_name: p.lastName || p.last_name || '',
+          birth_date: p.birthDate || p.dateOfBirth || p.birth_date || '1990-01-01',
+          gender: p.gender || 'M',
+          phone: p.phone || '',
           email: p.email || null,
           address: p.address || null,
           emergency_contact: p.emergencyContact || null,
           blood_group: p.bloodGroup || null,
           allergies: JSON.stringify(p.allergies || []),
           chronic_diseases: JSON.stringify(p.chronicDiseases || []),
-          created_at: p.createdAt,
-          updated_at: p.updatedAt,
+          created_at: p.createdAt || p.created_at || new Date().toISOString(),
+          updated_at: p.updatedAt || p.updated_at || new Date().toISOString(),
           data: JSON.stringify(p),
         });
       }
@@ -2188,6 +2202,13 @@ function deleteLocalRecord(moduleOrTable, recordId) {
   const table = MODULE_TO_TABLE[moduleOrTable] || moduleOrTable;
   try {
     dbInstance.prepare(`DELETE FROM ${table} WHERE id = ?`).run(recordId);
+    try {
+      const delId = `del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      dbInstance.prepare(`
+        INSERT INTO pending_deletions (id, table_name, record_id, deleted_at, synced_to_central)
+        VALUES (?, ?, ?, ?, 0)
+      `).run(delId, String(moduleOrTable), String(recordId), new Date().toISOString());
+    } catch {}
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -2224,6 +2245,65 @@ function purgeRecordsFromLocalDb(deletedRecords = []) {
   }
 }
 
+function queuePendingSync(payload) {
+  if (!dbInstance || !payload) return false;
+  try {
+    const id = `psync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    dbInstance.prepare(`
+      INSERT INTO pending_sync_queue (id, payload_json, attempt_count, created_at)
+      VALUES (?, ?, 0, ?)
+    `).run(id, JSON.stringify(payload), new Date().toISOString());
+    return true;
+  } catch (e) {
+    console.warn('[PendingSync] Failed to queue sync item:', e.message);
+    return false;
+  }
+}
+
+function getPendingSyncQueue() {
+  if (!dbInstance) return [];
+  try {
+    return dbInstance.prepare('SELECT * FROM pending_sync_queue ORDER BY created_at ASC').all();
+  } catch {
+    return [];
+  }
+}
+
+function removePendingSyncItem(id) {
+  if (!dbInstance || !id) return false;
+  try {
+    dbInstance.prepare('DELETE FROM pending_sync_queue WHERE id = ?').run(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getPendingDeletions() {
+  if (!dbInstance) return [];
+  try {
+    return dbInstance.prepare('SELECT id, table_name as tableName, record_id as recordId, deleted_at as deletedAt FROM pending_deletions WHERE synced_to_central = 0').all();
+  } catch {
+    return [];
+  }
+}
+
+function markPendingDeletionsSynced(ids = []) {
+  if (!dbInstance || !Array.isArray(ids) || ids.length === 0) return false;
+  try {
+    const tx = dbInstance.transaction(() => {
+      const stmt = dbInstance.prepare('UPDATE pending_deletions SET synced_to_central = 1 WHERE id = ?');
+      for (const id of ids) {
+        stmt.run(id);
+      }
+    });
+    tx();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -2251,4 +2331,9 @@ module.exports = {
   isDeviceRevoked,
   deleteLocalRecord,
   purgeRecordsFromLocalDb,
+  queuePendingSync,
+  getPendingSyncQueue,
+  removePendingSyncItem,
+  getPendingDeletions,
+  markPendingDeletionsSynced,
 };

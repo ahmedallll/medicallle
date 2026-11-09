@@ -220,6 +220,7 @@ async function runTest() {
       fullName: 'Dr. Ahmed Benali',
       password: 'AdminPassword2026!',
     },
+    setupAuthorizationToken: actResA.setupAuthorizationToken,
     existingData: localDbA.getDatabase().data,
   });
 

@@ -31,7 +31,7 @@ class ClinicSyncClient {
         case '/data':
           return this.inProcessBackend.getClinicData(token);
         case '/data/sync':
-          return this.inProcessBackend.syncClinicData(token, body?.databaseData || body);
+          return this.inProcessBackend.syncClinicData(token, body?.databaseData || body, body?.deletedRecords || []);
         case '/devices':
           return this.inProcessBackend.getClinicDevices(token);
         case '/devices/revoke':
@@ -42,8 +42,18 @@ class ClinicSyncClient {
           return this.inProcessBackend.toggleUserActiveStatus(token, body?.userId, body?.isActive);
         case '/validate-session':
           return this.inProcessBackend.validateSession(token || body?.token);
-        case '/records/delete':
-          return this.inProcessBackend.deleteRecord(token, body?.tableName, body?.recordId);
+        case '/health':
+          return { status: 'ok', time: new Date().toISOString() };
+        case '/users/delete':
+          return this.inProcessBackend.deleteUserAccount(token, body?.userId);
+        case '/users/change-password':
+          return this.inProcessBackend.changeUserPassword(token, body);
+        case '/users/admin-reset-password':
+          return this.inProcessBackend.adminResetEmployeePassword(token, body);
+        case '/users/forced-password-change':
+          return this.inProcessBackend.completeForcedPasswordChange(body);
+        case '/logout':
+          return this.inProcessBackend.logoutSession(token);
         default:
           throw new Error(`Endpoint in-process inconnu: ${endpoint}`);
       }
@@ -221,6 +231,34 @@ class ClinicSyncClient {
 
   async revokeDevice(token, deviceId) {
     return this.makeRequest('/devices/revoke', 'POST', { deviceId }, token || this.currentSession?.token);
+  }
+
+  async checkHealth() {
+    return this.makeRequest('/health', 'GET');
+  }
+
+  async deleteUser(token, userId) {
+    const res = await this.makeRequest('/users/delete', 'POST', { userId }, token || this.currentSession?.token);
+    if (res.success) {
+      await this.syncDown(token || this.currentSession?.token);
+    }
+    return res;
+  }
+
+  async changePassword(token, payload) {
+    return this.makeRequest('/users/change-password', 'POST', payload, token || this.currentSession?.token);
+  }
+
+  async adminResetPassword(token, payload) {
+    return this.makeRequest('/users/admin-reset-password', 'POST', payload, token || this.currentSession?.token);
+  }
+
+  async completeForcedPasswordChange(payload) {
+    return this.makeRequest('/users/forced-password-change', 'POST', payload, payload.token || this.currentSession?.token);
+  }
+
+  async logout(token) {
+    return this.makeRequest('/logout', 'POST', { token }, token || this.currentSession?.token);
   }
 }
 

@@ -207,11 +207,11 @@ function getDatabasePath() {
 function getApplicationIconPath() {
   const candidatePaths = [
     path.join(__dirname, '../public/logoo.ico'),
-    path.join(app.getAppPath(), 'public/logoo.ico'),
-    path.join(process.resourcesPath, 'public/logoo.ico'),
-    path.join(process.resourcesPath, 'logoo.ico'),
+    typeof app.getAppPath === 'function' ? path.join(app.getAppPath(), 'public/logoo.ico') : null,
+    process.resourcesPath ? path.join(process.resourcesPath, 'public/logoo.ico') : null,
+    process.resourcesPath ? path.join(process.resourcesPath, 'logoo.ico') : null,
     path.join(process.cwd(), 'public/logoo.ico'),
-  ];
+  ].filter(Boolean);
 
   for (const candidatePath of candidatePaths) {
     if (fs.existsSync(candidatePath)) {
@@ -457,23 +457,26 @@ function registerIpcHandlers() {
 
   // In packaged builds, resolve authoritative remote central backend URL
   // If an environment variable is explicitly provided, use it. Otherwise use configured production URL.
-  const configuredCentralUrl = process.env.MEDIFLOW_CENTRAL_BACKEND_URL || (isPackagedBuild ? centralConfig.getProductionBackendUrl(app) : null);
+  const configuredCentralUrl = process.env.MEDIFLOW_CENTRAL_BACKEND_URL || (isPackagedBuild ? centralConfig.getProductionBackendUrl(app) : (process.env.USE_REMOTE_BACKEND ? centralConfig.getProductionBackendUrl(app) : null));
 
-  // In test / development without MEDIFLOW_CENTRAL_BACKEND_URL, an in-process backend instance can be used.
-  // In production builds, inProcessBackend is null: production MUST communicate with the central server.
+  // The packaged application must NEVER use a separate local database as its central backend.
+  // In packaged builds, inProcessBackend is null: production MUST communicate with the central server.
   const authoritativeCentralDbPath = centralBackend.getDefaultCentralDbPath();
-  const centralBackendInstance = (isPackagedBuild && configuredCentralUrl) ? null : centralBackend.getCentralBackendInstance(authoritativeCentralDbPath);
+  const centralBackendInstance = isPackagedBuild ? null : (configuredCentralUrl ? null : centralBackend.getCentralBackendInstance(authoritativeCentralDbPath));
 
   let activeClientSessionToken = null;
+  let activeSetupAuthorizationToken = null;
   let appSyncClient = null;
 
   function getAppSyncClient() {
     if (!appSyncClient) {
       const devId = getOrCreateDeviceId();
-      const effectiveBackendUrl = configuredCentralUrl;
+      const effectiveBackendUrl = isPackagedBuild
+        ? (configuredCentralUrl || centralConfig.getProductionBackendUrl(app))
+        : (configuredCentralUrl || null);
       appSyncClient = new ClinicSyncClient({
         backendUrl: effectiveBackendUrl || null,
-        inProcessBackend: effectiveBackendUrl ? null : centralBackendInstance,
+        inProcessBackend: isPackagedBuild ? null : (effectiveBackendUrl ? null : centralBackendInstance),
         localDatabase: database,
         deviceId: devId,
       });
@@ -492,13 +495,50 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('db:get', async () => {
+    let syncStatus = 'local';
+    let syncError = null;
+
     try {
       const client = getAppSyncClient();
       if (activeClientSessionToken) {
-        await client.syncDown(activeClientSessionToken).catch(() => {});
+        // Drain any pending sync queue items first
+        if (typeof database.getPendingSyncQueue === 'function') {
+          const pending = database.getPendingSyncQueue();
+          if (pending && pending.length > 0) {
+            const pendingDels = database.getPendingDeletions ? database.getPendingDeletions() : [];
+            for (const item of pending) {
+              try {
+                const upRes = await client.syncUp(activeClientSessionToken, pendingDels);
+                if (upRes && upRes.success) {
+                  database.removePendingSyncItem(item.id);
+                  if (pendingDels.length > 0 && typeof database.markPendingDeletionsSynced === 'function') {
+                    database.markPendingDeletionsSynced(pendingDels.map(d => d.id));
+                  }
+                }
+              } catch {}
+            }
+          }
+        }
+
+        const downRes = await client.syncDown(activeClientSessionToken);
+        if (downRes && downRes.success) {
+          syncStatus = 'synced';
+        } else {
+          syncStatus = 'failed';
+          syncError = downRes?.error || 'Erreur lors du téléchargement des données centrales';
+        }
       }
-    } catch {}
-    return database.getDatabase();
+    } catch (err) {
+      syncStatus = 'unreachable';
+      syncError = err.message;
+    }
+
+    const localDb = database.getDatabase();
+    return {
+      ...localDb,
+      syncStatus,
+      syncError,
+    };
   });
 
   ipcMain.handle('db:save', async (_event, payload) => {
@@ -525,20 +565,63 @@ function registerIpcHandlers() {
         }
       }
     }
+
     const saveRes = database.saveDatabase(payload);
-    if (saveRes.success) {
-      try {
-        const client = getAppSyncClient();
-        if (activeClientSessionToken) {
-          client.syncUp(activeClientSessionToken).catch((err) => {
-            console.warn('[SyncUp] Background sync warning:', err.message);
-          });
-        }
-      } catch (e) {
-        console.warn('[SyncUp] Sync error:', e.message);
-      }
+    if (!saveRes.success) {
+      return saveRes;
     }
-    return saveRes;
+
+    const client = getAppSyncClient();
+    const effectiveToken = activeClientSessionToken;
+
+    if (!effectiveToken) {
+      if (isPackagedBuild) {
+        return {
+          success: false,
+          error: 'Session non authentifiée auprès du serveur central. Veuillez vous reconnecter.',
+        };
+      }
+      return { success: true, localOnly: true, syncStatus: 'unauthenticated' };
+    }
+
+    const pendingDels = database.getPendingDeletions ? database.getPendingDeletions() : [];
+
+    try {
+      const syncRes = await client.syncUp(effectiveToken, pendingDels);
+      if (syncRes && syncRes.success) {
+        if (pendingDels.length > 0 && typeof database.markPendingDeletionsSynced === 'function') {
+          database.markPendingDeletionsSynced(pendingDels.map(d => d.id));
+        }
+        return {
+          success: true,
+          synchronized: true,
+          centralVersion: syncRes.version,
+          syncStatus: 'synced',
+        };
+      } else {
+        // Central server rejected sync (e.g. RBAC error, revoked device)
+        return {
+          success: false,
+          syncStatus: 'rejected',
+          error: syncRes?.error || 'Synchronisation rejetée par le serveur central.',
+          isRevoked: Boolean(syncRes?.isRevoked),
+        };
+      }
+    } catch (netErr) {
+      // Outage: queue in persistent queue for reliable recovery, warn user truthfully
+      if (typeof database.queuePendingSync === 'function') {
+        database.queuePendingSync(payload);
+      }
+      console.warn('[db:save] Central backend unreachable. Queued in pending_sync_queue:', netErr.message);
+
+      return {
+        success: true,
+        synchronized: false,
+        pendingSync: true,
+        syncStatus: 'offline_queued',
+        warning: `Données enregistrées localement. Le serveur central est temporairement inaccessible (${netErr.message}). Les modifications sont mises en attente de synchronisation.`,
+      };
+    }
   });
 
   // Auth IPC Handlers
@@ -552,28 +635,34 @@ function registerIpcHandlers() {
     const existingData = localDataRes?.data || null;
 
     try {
+      const effectiveSetupToken = payload.setupAuthorizationToken || activeSetupAuthorizationToken;
       const res = await client.setupInitialClinic({
         ...payload,
+        setupAuthorizationToken: effectiveSetupToken,
         existingData,
       });
 
       if (res && res.success) {
         activeClientSessionToken = res.sessionToken;
+        activeSetupAuthorizationToken = null;
+        if (res.databaseData) {
+          database.saveDatabase(res.databaseData);
+        }
         auth.setupInitialCabinetAndAdmin(payload);
-        if (payload.licenseKey || res.clinic?.licenseKey) {
-          saveLicenseConfig({
+        if (payload.licenseKey || res.clinic?.licenseKey || res.licenseData) {
+          saveLicenseConfig(res.licenseData || {
             licenseKey: payload.licenseKey || res.clinic?.licenseKey,
-            licenseType: 'lifetime',
-            status: 'active',
-            activatedAt: new Date().toISOString(),
-            expiresAt: null,
+            licenseType: res.licenseType || 'lifetime',
+            status: res.status || 'active',
+            activatedAt: res.activatedAt || new Date().toISOString(),
+            expiresAt: res.expiresAt || null,
             lastVerifiedAt: Date.now(),
           });
         }
         return res;
       }
 
-      // If central rejected (e.g. duplicate clinic or validation error), fail cleanly without fallback
+      // If central rejected, fail cleanly without fallback
       return res || { success: false, error: 'Impossible d\'enregistrer la clinique auprès du serveur central.' };
     } catch (err) {
       console.error('[auth:setup-cabinet] Central server connection failure:', err.message);
@@ -654,14 +743,23 @@ function registerIpcHandlers() {
         client.syncDown(effectiveToken).catch(() => {});
         return res;
       }
-      return auth.validateSession(token);
-    } catch {
-      return auth.validateSession(token);
+      activeClientSessionToken = null;
+      return { valid: false, isRevoked: Boolean(res?.isRevoked), error: res?.error || 'Session invalide ou expirée.' };
+    } catch (err) {
+      activeClientSessionToken = null;
+      return { valid: false, error: err?.message || 'Serveur central indisponible.' };
     }
   });
 
   ipcMain.handle('auth:logout', async (_event, token) => {
+    const effectiveToken = token || activeClientSessionToken;
     activeClientSessionToken = null;
+    try {
+      const client = getAppSyncClient();
+      if (effectiveToken) {
+        await client.logout(effectiveToken).catch(() => {});
+      }
+    } catch {}
     return auth.logoutSession(token);
   });
 
@@ -696,11 +794,45 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:change-password', async (_event, payload) => {
-    return auth.changeUserPassword(payload.token, payload);
+    const client = getAppSyncClient();
+    const effectiveToken = payload?.token || activeClientSessionToken;
+    try {
+      const res = await client.changePassword(effectiveToken, payload);
+      if (res && res.success) {
+        auth.changeUserPassword(effectiveToken, payload);
+        return res;
+      }
+      return res || { success: false, error: 'Impossible de modifier le mot de passe sur le serveur central.' };
+    } catch (err) {
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central est inaccessible (${err.message || 'Serveur injoignable'}).`,
+        };
+      }
+      return auth.changeUserPassword(payload?.token, payload);
+    }
   });
 
   ipcMain.handle('auth:delete-user', async (_event, { token, userId }) => {
-    return auth.deleteUserAccount(token, userId);
+    const client = getAppSyncClient();
+    const effectiveToken = token || activeClientSessionToken;
+    try {
+      const res = await client.deleteUser(effectiveToken, userId);
+      if (res && res.success) {
+        auth.deleteUserAccount(effectiveToken, userId);
+        return res;
+      }
+      return res || { success: false, error: 'Impossible de supprimer le compte utilisateur sur le serveur central.' };
+    } catch (err) {
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central est inaccessible (${err.message || 'Serveur injoignable'}).`,
+        };
+      }
+      return auth.deleteUserAccount(token, userId);
+    }
   });
 
   ipcMain.handle('auth:toggle-user-active', async (_event, { token, userId, isActive }) => {
@@ -727,11 +859,45 @@ function registerIpcHandlers() {
 
   // Password Recovery & Audit IPC Handlers
   ipcMain.handle('auth:admin-reset-password', async (_event, { token, employeeUserId, adminPassword }) => {
-    return auth.adminResetEmployeePassword(token, { employeeUserId, adminPassword });
+    const client = getAppSyncClient();
+    const effectiveToken = token || activeClientSessionToken;
+    try {
+      const res = await client.adminResetPassword(effectiveToken, { employeeUserId, adminPassword });
+      if (res && res.success) {
+        auth.adminResetEmployeePassword(effectiveToken, { employeeUserId, adminPassword });
+        return res;
+      }
+      return res || { success: false, error: 'Impossible de réinitialiser le mot de passe sur le serveur central.' };
+    } catch (err) {
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central est inaccessible (${err.message || 'Serveur injoignable'}).`,
+        };
+      }
+      return auth.adminResetEmployeePassword(token, { employeeUserId, adminPassword });
+    }
   });
 
   ipcMain.handle('auth:complete-forced-password-change', async (_event, payload) => {
-    return auth.completeForcedPasswordChange(payload);
+    const client = getAppSyncClient();
+    const effectiveToken = payload?.token || activeClientSessionToken;
+    try {
+      const res = await client.completeForcedPasswordChange({ ...payload, token: effectiveToken });
+      if (res && res.success) {
+        auth.completeForcedPasswordChange(payload);
+        return res;
+      }
+      return res || { success: false, error: 'Impossible de finaliser le changement de mot de passe sur le serveur central.' };
+    } catch (err) {
+      if (isPackagedBuild || configuredCentralUrl) {
+        return {
+          success: false,
+          error: `Le serveur central est inaccessible (${err.message || 'Serveur injoignable'}).`,
+        };
+      }
+      return auth.completeForcedPasswordChange(payload);
+    }
   });
 
   ipcMain.handle('auth:emergency-recover-admin', async (_event, payload) => {
@@ -1815,6 +1981,10 @@ function registerIpcHandlers() {
         return { valid: false, error: res?.error || 'Échec de validation de la licence.' };
       }
 
+      if (res.setupAuthorizationToken) {
+        activeSetupAuthorizationToken = res.setupAuthorizationToken;
+      }
+
       if (res.licenseData) {
         saveLicenseConfig(res.licenseData);
       }
@@ -1865,10 +2035,7 @@ function registerIpcHandlers() {
         });
         return { valid: true, licenseData: updated, response: json };
       } else {
-        const existingClinic = database.getClinicByLicenseKey(stored.licenseKey);
-        if (existingClinic) {
-          return { valid: true, isOfflineGrace: true, licenseData: stored };
-        }
+        // Authoritative rejection: do NOT grant offline grace when server explicitly rejected!
         return { valid: false, error: json?.error || 'Licence invalide ou révoquée.' };
       }
     } catch (netErr) {
@@ -1900,13 +2067,13 @@ function registerIpcHandlers() {
       const res = await client.authorizeDevice({ ...payload, deviceId: devId });
       if (res && res.success) {
         activeClientSessionToken = res.token;
-        if (payload.licenseKey || res.clinic?.licenseKey) {
-          saveLicenseConfig({
+        if (payload.licenseKey || res.clinic?.licenseKey || res.licenseData) {
+          saveLicenseConfig(res.licenseData || {
             licenseKey: payload.licenseKey || res.clinic?.licenseKey,
-            licenseType: 'lifetime',
-            status: 'active',
-            activatedAt: new Date().toISOString(),
-            expiresAt: null,
+            licenseType: res.licenseType || 'lifetime',
+            status: res.status || 'active',
+            activatedAt: res.activatedAt || new Date().toISOString(),
+            expiresAt: res.expiresAt || null,
             lastVerifiedAt: Date.now(),
           });
         }
@@ -1987,16 +2154,16 @@ function registerIpcHandlers() {
         };
       }
 
-      // Quick ping test to validate connectivity
-      const parsedUrl = new URL(effectiveUrl.replace(/\/$/, '') + '/validate-session');
-      const testRes = await client.makeRequest('/validate-session', 'POST', { token: 'ping_check' }).catch((e) => ({ error: e.message }));
-      
+      // Dedicated health check to validate central server connectivity
+      const testRes = await client.checkHealth().catch((e) => ({ error: e.message }));
+      const isConnected = Boolean(testRes && !testRes.error && testRes.status === 'ok');
+
       return {
-        connected: !testRes?.error || testRes.error !== 'Connexion au serveur central échouée',
+        connected: isConnected,
         mode: 'remote',
         backendUrl: effectiveUrl,
         isPackaged: isPackagedBuild,
-        error: testRes?.error && testRes.error.includes('Connexion au serveur central échouée') ? testRes.error : null,
+        error: isConnected ? null : (testRes?.error || 'Serveur central inaccessible.'),
       };
     } catch (err) {
       return {
@@ -2731,10 +2898,12 @@ app.whenReady().then(() => {
   } else {
     console.log('[Scanner] Network scanner server disabled on startup. Can be enabled via configuration or process.env.ENABLE_NETWORK_SCANNER.');
   }
-  createWindow();
+  if (process.env.NODE_ENV !== 'test' && process.env.MEDIFLOW_IS_TEST_ENV !== '1') {
+    createWindow();
+  }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (typeof BrowserWindow.getAllWindows === 'function' && BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     }
   });
@@ -2765,3 +2934,7 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
+
+module.exports = {
+  registerIpcHandlers,
+};
