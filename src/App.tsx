@@ -181,7 +181,29 @@ function AppBootGate() {
   );
 }
 
+function AccessDeniedView({ role }: { role: string }) {
+  const { language } = useTranslation();
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[360px] p-8 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs max-w-lg mx-auto my-12">
+      <div className="w-14 h-14 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 flex items-center justify-center text-rose-600 dark:text-rose-400 mb-4">
+        <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+        </svg>
+      </div>
+      <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1.5">
+        {language === 'ar' ? 'الدخول مقيد' : 'Accès Restreint'}
+      </h3>
+      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mb-4 leading-relaxed">
+        {language === 'ar'
+          ? `رتبتك الحالية (${role}) لا تملك الصلاحيات المطلوبة للوصول إلى هذا القسم. يرجى التواصل مع مسؤول النظام.`
+          : `Votre profil (${role}) ne dispose pas des droits d'accès nécessaires pour accéder à ce module.`}
+      </p>
+    </div>
+  );
+}
+
 function MainContent() {
+  const { role } = useAuth();
   const validModules = [
     'dashboard',
     'patients',
@@ -214,7 +236,37 @@ function MainContent() {
   });
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const { t, dir } = useTranslation();
+  const { t, dir, language } = useTranslation();
+
+  const handleSelectModule = useCallback((targetModule: string) => {
+    if (role === 'SECRETARY') {
+      const allowedForSecretary = ['dashboard', 'patients', 'appointments', 'waiting_room', 'billing', 'messages', 'about_license'];
+      if (!allowedForSecretary.includes(targetModule)) {
+        alert(language === 'ar' ? 'هذا القسم مخصص للأطباء والمشرفين فقط.' : 'Ce module est réservé exclusivement aux médecins et aux administrateurs.');
+        return;
+      }
+    }
+    if (role === 'DOCTOR') {
+      if (['users', 'settings', 'backup'].includes(targetModule)) {
+        alert(language === 'ar' ? 'هذا القسم مخصص لإدارة النظام فقط.' : 'Ce module est réservé exclusivement aux administrateurs.');
+        return;
+      }
+    }
+    setActiveModule(targetModule);
+  }, [role, language]);
+
+  useEffect(() => {
+    if (role === 'SECRETARY') {
+      const allowed = ['dashboard', 'patients', 'appointments', 'waiting_room', 'billing', 'messages', 'about_license'];
+      if (!allowed.includes(activeModule)) {
+        setActiveModule('dashboard');
+      }
+    } else if (role === 'DOCTOR') {
+      if (['users', 'settings', 'backup'].includes(activeModule)) {
+        setActiveModule('dashboard');
+      }
+    }
+  }, [role, activeModule]);
 
   useEffect(() => {
     try {
@@ -279,7 +331,6 @@ function MainContent() {
   }, []);
 
   const { registerManyShortcuts, isHelpModalOpen, setIsHelpModalOpen } = useShortcutContext();
-  const { role } = useAuth();
 
   // Modal handlers
   const handleOpenNewPatient = useCallback(() => {
@@ -779,7 +830,7 @@ function MainContent() {
       {/* Global Medical TopBar */}
       <TopBar
         activeModule={activeModule}
-        onNavigate={setActiveModule}
+        onNavigate={handleSelectModule}
         onOpenNewPatient={handleOpenNewPatient}
         onOpenNewConsultation={handleOpenNewConsultation}
         onOpenNewAppointment={handleOpenNewAppointment}
@@ -795,7 +846,7 @@ function MainContent() {
         <WorkspaceErrorBoundary>
           <Sidebar
             activeModule={activeModule}
-            onSelectModule={setActiveModule}
+            onSelectModule={handleSelectModule}
             isCollapsed={isSidebarCollapsed}
             onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           />
@@ -810,7 +861,7 @@ function MainContent() {
             <div className="min-h-full min-w-0 max-w-7xl mx-auto">
               {activeModule === 'dashboard' && (
                 <DashboardView
-                  onNavigate={setActiveModule}
+                  onNavigate={handleSelectModule}
                   onQuickAction={handleQuickAction}
                   onSelectPatient={handleOpenPatientProfile}
                 />
@@ -826,16 +877,24 @@ function MainContent() {
               )}
 
               {activeModule === 'consultations' && (
-                <ConsultationsView
-                  onOpenNewConsultation={handleOpenNewConsultation}
-                  onSelectPatient={handleOpenPatientProfile}
-                  onNewPrescriptionForConsultation={(c) => handleOpenNewPrescription(c.patientId)}
-                />
+                role === 'SECRETARY' ? (
+                  <AccessDeniedView role={role} />
+                ) : (
+                  <ConsultationsView
+                    onOpenNewConsultation={handleOpenNewConsultation}
+                    onSelectPatient={handleOpenPatientProfile}
+                    onNewPrescriptionForConsultation={(c) => handleOpenNewPrescription(c.patientId)}
+                  />
+                )
               )}
 
-              {activeModule === 'prescriptions' && <PrescriptionsView />}
+              {activeModule === 'prescriptions' && (
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <PrescriptionsView />
+              )}
 
-              {activeModule === 'medications' && <MedicationsView />}
+              {activeModule === 'medications' && (
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <MedicationsView />
+              )}
 
               {activeModule === 'appointments' && (
                 <AppointmentsView
@@ -849,19 +908,29 @@ function MainContent() {
                 />
               )}
 
-              {activeModule === 'documents' && <MedicalDocumentsView />}
+              {activeModule === 'documents' && (
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <MedicalDocumentsView />
+              )}
 
               {activeModule === 'billing' && <BillingView />}
 
-              {activeModule === 'statistics' && <StatisticsView />}
+              {activeModule === 'statistics' && (
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <StatisticsView />
+              )}
 
               {activeModule === 'messages' && <InternalMessagesView />}
 
-              {activeModule === 'archives' && <ArchivesView />}
+              {activeModule === 'archives' && (
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <ArchivesView />
+              )}
 
-              {(activeModule === 'settings' || activeModule === 'backup') && <SettingsView />}
+              {(activeModule === 'settings' || activeModule === 'backup') && (
+                role !== 'ADMIN' ? <AccessDeniedView role={role || 'USER'} /> : <SettingsView />
+              )}
 
-              {activeModule === 'users' && <UsersView />}
+              {activeModule === 'users' && (
+                role !== 'ADMIN' ? <AccessDeniedView role={role || 'USER'} /> : <UsersView />
+              )}
 
               {activeModule === 'about_license' && <AboutLicenseView />}
             </div>

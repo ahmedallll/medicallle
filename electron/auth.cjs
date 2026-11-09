@@ -125,7 +125,23 @@ function setupInitialCabinetAndAdmin(payload) {
     return { success: false, error: 'Base de données SQLite non disponible.' };
   }
 
-  const { clinic, admin } = payload || {};
+  const clinic = payload?.clinic || payload?.clinicSettings || {
+    clinicName: payload?.clinicName,
+    doctorName: payload?.doctorName,
+    specialty: payload?.specialty,
+    orderNumber: payload?.orderNumber,
+    phone: payload?.phone,
+    email: payload?.email,
+    address: payload?.address,
+    wilaya: payload?.wilaya,
+    logo: payload?.logo,
+  };
+  const admin = payload?.admin || {
+    username: payload?.username || payload?.adminUsername,
+    password: payload?.password || payload?.adminPassword,
+    fullName: payload?.fullName || payload?.displayName || payload?.adminFullName || payload?.username || payload?.adminUsername,
+  };
+
   if (!clinic || !clinic.clinicName?.trim() || !clinic.doctorName?.trim()) {
     return { success: false, error: 'Informations du cabinet médical incomplètes.' };
   }
@@ -445,11 +461,16 @@ function createUserAccount(requestingToken, userPayload, password) {
     return { success: false, error: 'Accès non autorisé. Seul un administrateur peut créer des comptes.' };
   }
 
-  const { username, displayName, role } = userPayload || {};
+  const rawUser = userPayload || {};
+  const username = rawUser.username;
+  const displayName = rawUser.displayName || rawUser.fullName || rawUser.username;
+  const role = rawUser.role;
+  const effectivePassword = password || rawUser.password;
+
   if (!username?.trim() || !displayName?.trim() || !role) {
     return { success: false, error: 'Nom d\'utilisateur, nom complet et rôle sont requis.' };
   }
-  if (!password || password.length < 10) {
+  if (!effectivePassword || effectivePassword.length < 10) {
     return { success: false, error: 'Le mot de passe doit contenir au moins 10 caractères.' };
   }
 
@@ -474,7 +495,7 @@ function createUserAccount(requestingToken, userPayload, password) {
     };
 
     const salt = generateSalt();
-    const hash = hashPassword(password, salt);
+    const hash = hashPassword(effectivePassword, salt);
 
     const createTx = db.transaction(() => {
       db.prepare(`

@@ -240,6 +240,10 @@ export class AuthService {
         return { success: false, error: 'Nom d\'utilisateur ou mot de passe incorrect.' };
       }
 
+      if (match.isActive === false) {
+        return { success: false, error: 'Ce compte utilisateur est désactivé.' };
+      }
+
       const mustChange = Boolean(match.mustChangePassword);
       const token = mustChange ? `sess_temp_${Date.now()}` : `sess_web_${Date.now()}`;
       const session: UserSession = {
@@ -349,11 +353,71 @@ export class AuthService {
   /**
    * Create user account (Admin only)
    */
-  public static async createUserAccount(token: string, user: Partial<UserAccount>, password: string): Promise<{ success: boolean; user?: UserAccount; error?: string }> {
+  public static async createUserAccount(
+    token: string,
+    user: Partial<UserAccount> & { fullName?: string; password?: string },
+    password?: string
+  ): Promise<{ success: boolean; user?: UserAccount; error?: string }> {
+    const effectivePassword = password || user.password;
+    const effectiveDisplayName = user.displayName || user.fullName || user.username || '';
+
     if (this.isElectron) {
-      return (window as any).electronAPI.createUserAccount(token, user, password);
+      return (window as any).electronAPI.createUserAccount(
+        token,
+        {
+          ...user,
+          displayName: effectiveDisplayName,
+        },
+        effectivePassword
+      );
     }
-    return { success: true };
+
+    // Web Browser Mode
+    try {
+      if (!user.username?.trim() || !effectiveDisplayName.trim() || !user.role) {
+        return { success: false, error: 'Nom d\'utilisateur, nom complet et rôle sont requis.' };
+      }
+      if (!effectivePassword || effectivePassword.length < 10) {
+        return { success: false, error: 'Le mot de passe doit contenir au moins 10 caractères.' };
+      }
+
+      const cleanUsername = user.username.trim().toLowerCase();
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      const credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
+
+      if (credentials.some((c) => c.username === cleanUsername)) {
+        return { success: false, error: `Le nom d'utilisateur "${cleanUsername}" existe déjà.` };
+      }
+
+      const userId = `usr-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const now = new Date().toISOString();
+
+      const newUser: UserAccount = {
+        id: userId,
+        username: cleanUsername,
+        displayName: effectiveDisplayName.trim(),
+        role: user.role,
+        isActive: true,
+        createdAt: now,
+      };
+
+      credentials.push({
+        userId,
+        username: cleanUsername,
+        password: effectivePassword,
+        displayName: effectiveDisplayName.trim(),
+        role: user.role,
+        isActive: true,
+        createdAt: now,
+      });
+
+      localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(credentials));
+      logBrowserAuditEvent('USER_CREATED', undefined, userId, `Compte créé: ${cleanUsername} (${user.role})`);
+
+      return { success: true, user: newUser };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erreur lors de la création du compte.' };
+    }
   }
 
   /**
@@ -363,7 +427,28 @@ export class AuthService {
     if (this.isElectron) {
       return (window as any).electronAPI.changeUserPassword(token, { userId, oldPassword, newPassword });
     }
-    return { success: true };
+
+    try {
+      if (!newPassword || newPassword.length < 10) {
+        return { success: false, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' };
+      }
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      const credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
+      const target = credentials.find((c) => c.userId === userId);
+      if (!target) return { success: false, error: 'Utilisateur introuvable.' };
+
+      if (oldPassword && target.password !== oldPassword) {
+        return { success: false, error: 'Ancien mot de passe incorrect.' };
+      }
+
+      target.password = newPassword;
+      target.mustChangePassword = false;
+      localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(credentials));
+      logBrowserAuditEvent('PASSWORD_CHANGED', undefined, userId, 'Mot de passe modifié');
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erreur lors du changement de mot de passe.' };
+    }
   }
 
   /**
@@ -373,7 +458,28 @@ export class AuthService {
     if (this.isElectron) {
       return (window as any).electronAPI.deleteUserAccount(token, userId);
     }
-    return { success: true };
+
+    try {
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      let credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
+
+      const target = credentials.find((c) => c.userId === userId);
+      if (!target) return { success: false, error: 'Utilisateur introuvable.' };
+
+      if (target.role === 'ADMIN') {
+        const activeAdmins = credentials.filter((c) => c.role === 'ADMIN' && c.isActive !== false);
+        if (activeAdmins.length <= 1) {
+          return { success: false, error: 'Impossible de supprimer le dernier administrateur actif du cabinet.' };
+        }
+      }
+
+      credentials = credentials.filter((c) => c.userId !== userId);
+      localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(credentials));
+      logBrowserAuditEvent('USER_DELETED', undefined, userId, 'Compte utilisateur supprimé');
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erreur lors de la suppression.' };
+    }
   }
 
   /**
@@ -383,7 +489,27 @@ export class AuthService {
     if (this.isElectron) {
       return (window as any).electronAPI.toggleUserActiveStatus(token, userId, isActive);
     }
-    return { success: true };
+
+    try {
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      const credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
+      const target = credentials.find((c) => c.userId === userId);
+      if (!target) return { success: false, error: 'Utilisateur introuvable.' };
+
+      if (!isActive && target.role === 'ADMIN') {
+        const activeAdmins = credentials.filter((c) => c.role === 'ADMIN' && c.isActive !== false);
+        if (activeAdmins.length <= 1) {
+          return { success: false, error: 'Impossible de désactiver le dernier administrateur actif du cabinet.' };
+        }
+      }
+
+      target.isActive = isActive;
+      localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(credentials));
+      logBrowserAuditEvent('USER_STATUS_TOGGLED', undefined, userId, `Statut modifié: ${isActive ? 'Actif' : 'Désactivé'}`);
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erreur lors de la modification du statut.' };
+    }
   }
 
   /**

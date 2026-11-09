@@ -19,11 +19,14 @@ import {
   Info,
   Archive,
   Building2,
+  LogOut,
+  User,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { MediFlowLogo } from './MediFlowLogo';
 
 interface SidebarProps {
@@ -39,7 +42,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isCollapsed,
   onToggleCollapse,
 }) => {
-  const { t, dir } = useTranslation();
+  const { t, dir, language } = useTranslation();
+  const { session, role, currentUser, logout } = useAuth();
 
   // Read live counters for waiting room and today's appointments
   const [clinicSettings, setClinicSettings] = React.useState(() => StorageRepository.getSettings());
@@ -132,6 +136,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
+  const userRole = role || session?.role || 'ADMIN';
+
+  const isItemAllowed = (itemId: string): boolean => {
+    if (userRole === 'ADMIN') return true;
+    if (userRole === 'DOCTOR') {
+      return !['users', 'settings', 'backup'].includes(itemId);
+    }
+    if (userRole === 'SECRETARY') {
+      return ['dashboard', 'patients', 'appointments', 'waiting_room', 'billing', 'messages', 'about_license'].includes(itemId);
+    }
+    return false;
+  };
+
+  const visibleSections = menuSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => isItemAllowed(item.id)),
+    }))
+    .filter((section) => section.items.length > 0);
+
   return (
     <aside
       dir={dir}
@@ -181,7 +205,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation Menu */}
       <div className="p-2.5 space-y-4 overflow-y-auto flex-1 scrollbar-none">
-        {menuSections.map((section, sIdx) => (
+        {visibleSections.map((section, sIdx) => (
           <div key={sIdx} className="space-y-1">
             {!isCollapsed && (
               <div className="px-2.5 pt-1 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
@@ -232,6 +256,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
           </div>
         ))}
+      </div>
+
+      {/* Current User & Logout Section */}
+      <div className="p-2 border-t border-slate-200 dark:border-slate-800 shrink-0 bg-slate-50/50 dark:bg-slate-900/40">
+        {!isCollapsed ? (
+          <div className="flex items-center justify-between gap-2 px-1 py-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
+                userRole === 'DOCTOR'
+                  ? 'bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300'
+                  : userRole === 'ADMIN'
+                  ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300'
+              }`}>
+                {(session?.displayName || currentUser?.displayName || session?.username || 'U').slice(0, 1).toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate leading-tight">
+                  {session?.displayName || currentUser?.displayName || session?.username}
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  {userRole === 'DOCTOR'
+                    ? t('users.roleDoctor', 'Médecin')
+                    : userRole === 'ADMIN'
+                    ? t('users.roleAdmin', 'Administrateur')
+                    : t('users.roleSecretary', 'Secrétaire')}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => logout()}
+              title={language === 'ar' ? 'تسجيل الخروج' : 'Déconnexion'}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={() => logout()}
+              title={language === 'ar' ? 'تسجيل الخروج' : 'Déconnexion'}
+              className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Collapse Toggle Footer */}

@@ -1319,11 +1319,73 @@ export class StorageRepository {
   // ==================== USERS ====================
 
   public static getUsers(): UserAccount[] {
-    return this.getDatabase().users.filter((u) => !u.archived);
+    return (this.getDatabase().users || []).filter((u) => !u.archived);
   }
 
   public static getUserAccounts(): UserAccount[] {
     return this.getUsers();
+  }
+
+  /**
+   * Immediately adds or upserts a user account to the cached storage and synchronizes
+   */
+  public static addUserAccount(user: UserAccount): UserAccount {
+    const db = this.cloneDatabase(this.getDatabase());
+    if (!Array.isArray(db.users)) {
+      db.users = [];
+    }
+    const idx = db.users.findIndex((u) => u.id === user.id || u.username.toLowerCase() === user.username.toLowerCase());
+    if (idx !== -1) {
+      db.users[idx] = { ...db.users[idx], ...user };
+    } else {
+      db.users.push(user);
+    }
+    this.cachedDb = db;
+    this.saveDatabase(db);
+    return user;
+  }
+
+  /**
+   * Updates an existing user account in cached storage
+   */
+  public static updateUserAccount(user: Partial<UserAccount> & { id: string }): void {
+    const db = this.cloneDatabase(this.getDatabase());
+    if (!Array.isArray(db.users)) return;
+    const idx = db.users.findIndex((u) => u.id === user.id);
+    if (idx !== -1) {
+      db.users[idx] = { ...db.users[idx], ...user };
+      this.cachedDb = db;
+      this.saveDatabase(db);
+    }
+  }
+
+  /**
+   * Removes a user account from cached storage
+   */
+  public static removeUserAccount(id: string): void {
+    const db = this.cloneDatabase(this.getDatabase());
+    if (!Array.isArray(db.users)) return;
+    db.users = db.users.filter((u) => u.id !== id);
+    this.cachedDb = db;
+    this.saveDatabase(db);
+  }
+
+  /**
+   * Reloads user list directly from authoritative database backend
+   */
+  public static async refreshUsersFromStorage(): Promise<UserAccount[]> {
+    if (this.isElectron && typeof window !== 'undefined' && (window as any).electronAPI?.getDatabase) {
+      try {
+        const res = await (window as any).electronAPI.getDatabase();
+        if (res?.success && res.data?.users) {
+          if (this.cachedDb) {
+            this.cachedDb.users = res.data.users;
+          }
+          return (res.data.users || []).filter((u: any) => !u.archived);
+        }
+      } catch {}
+    }
+    return this.getUserAccounts();
   }
 
   public static saveUserAccount(user: Partial<UserAccount> & { username: string; fullName?: string; displayName?: string; role: any }): UserAccount {
@@ -1338,6 +1400,7 @@ export class StorageRepository {
         displayName: user.displayName || user.fullName || db.users[existingIdx].displayName,
       };
       db.users[existingIdx] = updated;
+      this.cachedDb = db;
       this.saveDatabase(db);
       return updated;
     } else {
@@ -1350,15 +1413,14 @@ export class StorageRepository {
         createdAt: now,
       };
       db.users.push(newUser);
+      this.cachedDb = db;
       this.saveDatabase(db);
       return newUser;
     }
   }
 
   public static deleteUserAccount(id: string): void {
-    const db = this.cloneDatabase(this.getDatabase());
-    db.users = db.users.filter((u) => u.id !== id);
-    this.saveDatabase(db);
+    this.removeUserAccount(id);
   }
 
   // ==================== CONVENIENCE CLINICAL HELPERS ====================

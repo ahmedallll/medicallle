@@ -14,6 +14,10 @@ import {
   Check,
   Eye,
   EyeOff,
+  Search,
+  Filter,
+  X,
+  RefreshCw,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -30,6 +34,11 @@ export const UsersView: React.FC = () => {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  // Search & Filter State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'ALL' | UserRole>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
 
   // Add User Form State
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -55,8 +64,13 @@ export const UsersView: React.FC = () => {
   const [resetModalError, setResetModalError] = useState<string | null>(null);
   const [copiedTempPassword, setCopiedTempPassword] = useState(false);
 
-  const refreshList = () => {
-    setUsers(StorageRepository.getUserAccounts());
+  const refreshList = async () => {
+    try {
+      const list = await StorageRepository.refreshUsersFromStorage();
+      setUsers(list);
+    } catch {
+      setUsers(StorageRepository.getUserAccounts());
+    }
   };
 
   useEffect(() => {
@@ -69,52 +83,62 @@ export const UsersView: React.FC = () => {
     setSuccess(null);
 
     if (!username.trim() || !fullName.trim()) {
-      setError(t('users.errUserFullNameReq'));
+      setError(t('users.errUserFullNameReq', "Le nom d'utilisateur et le nom complet sont requis."));
       return;
     }
 
     if (!password || password.length < 10) {
-      setError(t('users.errPass10Char'));
+      setError(t('users.errPass10Char', 'Le mot de passe doit comporter au moins 10 caractères.'));
       return;
     }
 
     if (password !== confirmPassword) {
-      setError(t('users.errPassMismatch'));
+      setError(t('users.errPassMismatch', 'Les mots de passe ne correspondent pas.'));
       return;
     }
 
     setIsSubmitting(true);
 
     try {
-      if (session && AuthService.isElectron) {
-        const res = await AuthService.createUserAccount(
-          session.token,
-          {
-            username: username.trim().toLowerCase(),
-            displayName: fullName.trim(),
-            role,
-          },
-          password
-        );
+      const cleanUsername = username.trim().toLowerCase();
+      const cleanFullName = fullName.trim();
 
-        if (!res.success) {
-          setError(res.error || (language === 'ar' ? 'فشل إنشاء الحساب.' : 'Échec de création du compte.'));
-          setIsSubmitting(false);
-          return;
-        }
-      } else {
-        StorageRepository.saveUserAccount({
-          username: username.trim().toLowerCase(),
-          displayName: fullName.trim(),
+      const res = await AuthService.createUserAccount(
+        session?.token || '',
+        {
+          username: cleanUsername,
+          displayName: cleanFullName,
           role,
-          isActive: true,
-        });
+        },
+        password
+      );
+
+      if (!res.success) {
+        setError(res.error || (language === 'ar' ? 'فشل إنشاء الحساب.' : 'Échec de création du compte.'));
+        setIsSubmitting(false);
+        return;
       }
+
+      const createdUser: UserAccount = res.user || {
+        id: `usr-${Date.now()}`,
+        username: cleanUsername,
+        displayName: cleanFullName,
+        role,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Immediately synchronize renderer cache so the user appears at once
+      StorageRepository.addUserAccount(createdUser);
+      setUsers((prev) => {
+        const withoutNew = prev.filter((u) => u.id !== createdUser.id && u.username.toLowerCase() !== cleanUsername);
+        return [...withoutNew, createdUser];
+      });
 
       setSuccess(
         language === 'ar'
-          ? `تم إنشاء المستخدم "@${username.trim().toLowerCase()}" بنجاح.`
-          : `Utilisateur "@${username.trim().toLowerCase()}" créé avec succès.`
+          ? `تم إنشاء المستخدم "@${cleanUsername}" بنجاح.`
+          : `Utilisateur "@${cleanUsername}" créé avec succès.`
       );
       setUsername('');
       setFullName('');
@@ -134,46 +158,57 @@ export const UsersView: React.FC = () => {
     setError(null);
     setSuccess(null);
 
-    if (session && AuthService.isElectron) {
-      const res = await AuthService.toggleUserActiveStatus(session.token, user.id, !user.isActive);
-      if (!res.success) {
-        setError(res.error || (language === 'ar' ? 'تعذر تعديل حالة المستخدم.' : 'Impossible de modifier le statut de l\'utilisateur.'));
+    const newActive = !user.isActive;
+
+    if (!newActive && user.role === 'ADMIN') {
+      const activeAdmins = users.filter((u) => u.role === 'ADMIN' && u.isActive);
+      if (activeAdmins.length <= 1) {
+        setError(language === 'ar' ? 'لا يمكن تعطيل المشرف النشط الوحيد في العيادة.' : 'Impossible de désactiver le dernier administrateur actif du cabinet.');
         return;
       }
-    } else {
-      StorageRepository.saveUserAccount({
-        ...user,
-        isActive: !user.isActive,
-      });
     }
 
-    refreshList();
+    const res = await AuthService.toggleUserActiveStatus(session?.token || '', user.id, newActive);
+    if (!res.success) {
+      setError(res.error || (language === 'ar' ? 'تعذر تعديل حالة المستخدم.' : 'Impossible de modifier le statut de l\'utilisateur.'));
+      return;
+    }
+
+    const updatedUser = { ...user, isActive: newActive };
+    StorageRepository.updateUserAccount(updatedUser);
+    setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
+    setSuccess(
+      newActive
+        ? (language === 'ar' ? `تم تفعيل الحساب "@${user.username}".` : `Compte "@${user.username}" réactivé.`)
+        : (language === 'ar' ? `تم تعطيل الحساب "@${user.username}".` : `Compte "@${user.username}" désactivé.`)
+    );
   };
 
   const handleDelete = async (user: UserAccount) => {
     setError(null);
     setSuccess(null);
 
+    if (user.role === 'ADMIN') {
+      const activeAdmins = users.filter((u) => u.role === 'ADMIN' && u.isActive);
+      if (activeAdmins.length <= 1) {
+        setError(t('users.errSoleAdmin', 'Impossible de supprimer le dernier administrateur actif du cabinet.'));
+        return;
+      }
+    }
+
     if (!window.confirm(language === 'ar' ? `هل تريد حذف الحساب "@${user.username}" نهائياً؟` : `Voulez-vous vraiment supprimer le compte "@${user.username}" ?`)) {
       return;
     }
 
-    if (session && AuthService.isElectron) {
-      const res = await AuthService.deleteUserAccount(session.token, user.id);
-      if (!res.success) {
-        setError(res.error || (language === 'ar' ? 'تعذر حذف هذا المستخدم.' : 'Impossible de supprimer cet utilisateur.'));
-        return;
-      }
-    } else {
-      if (users.length <= 1) {
-        setError(t('users.errSoleAdmin'));
-        return;
-      }
-      StorageRepository.deleteUserAccount(user.id);
+    const res = await AuthService.deleteUserAccount(session?.token || '', user.id);
+    if (!res.success) {
+      setError(res.error || (language === 'ar' ? 'تعذر حذف هذا المستخدم.' : 'Impossible de supprimer cet utilisateur.'));
+      return;
     }
 
-    setSuccess(language === 'ar' ? `تم حذف الحساب "@${user.username}".` : `Compte "@${user.username}" supprimé.`);
-    refreshList();
+    StorageRepository.removeUserAccount(user.id);
+    setUsers((prev) => prev.filter((u) => u.id !== user.id));
+    setSuccess(language === 'ar' ? `تم حذف الحساب "@${user.username}".` : `Compte "@${user.username}" supprimé avec succès.`);
   };
 
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
@@ -267,6 +302,22 @@ export const UsersView: React.FC = () => {
       setTimeout(() => setCopiedTempPassword(false), 3000);
     } catch {}
   };
+
+  const filteredUsers = users.filter((u) => {
+    const q = searchQuery.trim().toLowerCase();
+    const displayName = (u.displayName || u.fullName || '').toLowerCase();
+    const username = (u.username || '').toLowerCase();
+    const matchesQuery = !q || username.includes(q) || displayName.includes(q);
+
+    const matchesRole = roleFilter === 'ALL' || u.role === roleFilter;
+
+    const matchesStatus =
+      statusFilter === 'ALL' ||
+      (statusFilter === 'ACTIVE' && u.isActive) ||
+      (statusFilter === 'INACTIVE' && !u.isActive);
+
+    return matchesQuery && matchesRole && matchesStatus;
+  });
 
   return (
     <div className="space-y-6">
@@ -469,6 +520,74 @@ export const UsersView: React.FC = () => {
         </div>
       )}
 
+      {/* Search & Filter Toolbar */}
+      <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+        <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          {/* Search Input */}
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={language === 'ar' ? 'البحث بالاسم أو اسم المستخدم...' : 'Rechercher par nom ou identifiant...'}
+              className="w-full ps-9 pe-8 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Role Filter */}
+          <div className="flex items-center gap-2">
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as any)}
+              className="px-3 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="ALL">{language === 'ar' ? 'جميع الرتب' : 'Tous les rôles'}</option>
+              <option value="ADMIN">{t('users.roleAdmin', 'Administrateur')}</option>
+              <option value="DOCTOR">{t('users.roleDoctor', 'Médecin')}</option>
+              <option value="SECRETARY">{t('users.roleSecretary', 'Secrétariat')}</option>
+            </select>
+
+            {/* Status Filter */}
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as any)}
+              className="px-3 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="ALL">{language === 'ar' ? 'جميع الحالات' : 'Tous les statuts'}</option>
+              <option value="ACTIVE">{t('users.statusActive', 'Actif')}</option>
+              <option value="INACTIVE">{t('users.statusInactive', 'Désactivé')}</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Counter and Refresh Button */}
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            {language === 'ar'
+              ? `${filteredUsers.length} من ${users.length} مستخدم`
+              : `${filteredUsers.length} sur ${users.length} utilisateur${users.length > 1 ? 's' : ''}`}
+          </span>
+          <button
+            type="button"
+            onClick={refreshList}
+            title={language === 'ar' ? 'تحديث القائمة' : 'Actualiser la liste'}
+            className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
       {/* Users Table */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         <table className="w-full text-left text-xs">
@@ -483,77 +602,105 @@ export const UsersView: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {users.map((user) => (
-              <tr key={user.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
-                  {user.displayName || user.fullName}
-                </td>
-                <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">
-                  @{user.username}
-                </td>
-                <td className="py-3 px-4">
-                  <span className={`px-2 py-0.5 rounded-md font-semibold text-2xs border ${
-                    user.role === 'DOCTOR'
-                      ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800'
-                      : user.role === 'ADMIN'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                      : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
-                  }`}>
-                    {user.role === 'DOCTOR' ? t('users.roleDoctor', 'Médecin') : user.role === 'ADMIN' ? t('users.roleAdmin', 'Administrateur') : t('users.roleSecretary', 'Secrétariat')}
-                  </span>
-                </td>
-                <td className="py-3 px-4">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleActive(user)}
-                    className={`px-2 py-0.5 rounded-md font-semibold text-2xs ${
-                      user.isActive
-                        ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-slate-200 dark:bg-slate-700 text-slate-500'
-                    }`}
-                  >
-                    {user.isActive ? t('users.statusActive', 'Actif') : t('users.statusInactive', 'Désactivé')}
-                  </button>
-                </td>
-                <td className="py-3 px-4 text-slate-500">
-                  {user.lastLoginAt ? formatDateTime(user.lastLoginAt) : 'N/A'}
-                </td>
-                <td className="py-3 px-4 text-right flex items-center justify-end gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenResetEmployee(user)}
-                    title={t('users.tipResetPassword', 'Réinitialiser le mot de passe')}
-                    className="p-1 text-slate-400 hover:text-blue-600 transition-colors"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChangePasswordUser(user)}
-                    title={t('users.tipChangePassword', 'Changer le mot de passe')}
-                    className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
-                  >
-                    <KeyRound className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUserToArchive(user)}
-                    title={t('users.tipArchiveUser', "Archiver l'utilisateur")}
-                    className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
-                  >
-                    <Archive className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(user)}
-                    title={t('users.tipDeleteUser', "Supprimer l'utilisateur")}
-                    className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+            {filteredUsers.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-8 text-center text-slate-400 dark:text-slate-500">
+                  <div className="flex flex-col items-center justify-center gap-2">
+                    <ShieldCheck className="w-8 h-8 text-slate-300 dark:text-slate-600" />
+                    <p className="font-medium text-xs">
+                      {users.length === 0
+                        ? (language === 'ar' ? 'لا يوجد مستخدمون حالياً.' : 'Aucun utilisateur enregistré.')
+                        : (language === 'ar' ? 'لا توجد نتائج تطابق معايير البحث.' : 'Aucun utilisateur ne correspond à vos filtres.')}
+                    </p>
+                    {users.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setRoleFilter('ALL');
+                          setStatusFilter('ALL');
+                        }}
+                        className="text-2xs text-blue-600 hover:underline font-semibold"
+                      >
+                        {language === 'ar' ? 'إعادة ضبط الفلاتر' : 'Réinitialiser les filtres'}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
-            ))}
+            ) : (
+              filteredUsers.map((user) => (
+                <tr key={user.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                  <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
+                    {user.displayName || user.fullName}
+                  </td>
+                  <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">
+                    @{user.username}
+                  </td>
+                  <td className="py-3 px-4">
+                    <span className={`px-2 py-0.5 rounded-md font-semibold text-2xs border ${
+                      user.role === 'DOCTOR'
+                        ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800'
+                        : user.role === 'ADMIN'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                        : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
+                    }`}>
+                      {user.role === 'DOCTOR' ? t('users.roleDoctor', 'Médecin') : user.role === 'ADMIN' ? t('users.roleAdmin', 'Administrateur') : t('users.roleSecretary', 'Secrétariat')}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleActive(user)}
+                      className={`px-2 py-0.5 rounded-md font-semibold text-2xs transition-colors ${
+                        user.isActive
+                          ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-900'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-500 hover:bg-slate-300 dark:hover:bg-slate-600'
+                      }`}
+                    >
+                      {user.isActive ? t('users.statusActive', 'Actif') : t('users.statusInactive', 'Désactivé')}
+                    </button>
+                  </td>
+                  <td className="py-3 px-4 text-slate-500">
+                    {user.lastLoginAt ? formatDateTime(user.lastLoginAt) : 'N/A'}
+                  </td>
+                  <td className="py-3 px-4 text-right flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenResetEmployee(user)}
+                      title={t('users.tipResetPassword', 'Réinitialiser le mot de passe')}
+                      className="p-1 text-slate-400 hover:text-blue-600 transition-colors"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChangePasswordUser(user)}
+                      title={t('users.tipChangePassword', 'Changer le mot de passe')}
+                      className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUserToArchive(user)}
+                      title={t('users.tipArchiveUser', "Archiver l'utilisateur")}
+                      className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
+                    >
+                      <Archive className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(user)}
+                      title={t('users.tipDeleteUser', "Supprimer l'utilisateur")}
+                      className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

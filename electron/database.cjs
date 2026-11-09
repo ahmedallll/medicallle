@@ -1427,21 +1427,28 @@ function saveDatabase(dbData) {
       }
 
       // 12. Users
-      dbInstance.prepare('DELETE FROM users').run();
-      const insertUser = dbInstance.prepare(`
-        INSERT INTO users (id, username, display_name, role, is_active, created_at, data)
-        VALUES (@id, @username, @display_name, @role, @is_active, @created_at, @data)
-      `);
-      for (const u of payload.users) {
-        insertUser.run({
-          id: u.id,
-          username: u.username,
-          display_name: u.displayName,
-          role: u.role,
-          is_active: u.isActive ? 1 : 0,
-          created_at: u.createdAt,
-          data: JSON.stringify(u),
-        });
+      if (Array.isArray(payload.users) && payload.users.length > 0) {
+        const upsertUser = dbInstance.prepare(`
+          INSERT INTO users (id, username, display_name, role, is_active, created_at, data)
+          VALUES (@id, @username, @display_name, @role, @is_active, @created_at, @data)
+          ON CONFLICT(id) DO UPDATE SET
+            username = excluded.username,
+            display_name = excluded.display_name,
+            role = excluded.role,
+            is_active = excluded.is_active,
+            data = excluded.data
+        `);
+        for (const u of payload.users) {
+          upsertUser.run({
+            id: u.id,
+            username: u.username,
+            display_name: u.displayName || u.fullName || u.username,
+            role: u.role,
+            is_active: u.isActive !== false ? 1 : 0,
+            created_at: u.createdAt || new Date().toISOString(),
+            data: JSON.stringify(u),
+          });
+        }
       }
 
       // 13. Patient Medical Histories

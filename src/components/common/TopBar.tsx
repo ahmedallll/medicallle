@@ -7,16 +7,18 @@ import {
   Tv,
   Sun,
   Moon,
-  Bot,
-  Sparkles,
   Building2,
   Keyboard,
+  LogOut,
+  Lock,
+  Bot,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useLicense } from '../../context/LicenseContext';
+import { useAuth } from '../../context/AuthContext';
 import { LicenseCountdownBadge } from './LicenseCountdownBadge';
 import { calculateAge } from '../../utils/formatters';
 import { LanguageFlag } from './FlagIcons';
@@ -49,6 +51,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const { t, language, setLanguage, dir } = useTranslation();
   const { theme, toggleTheme } = useTheme();
   const { licenseData } = useLicense();
+  const { session, role, currentUser, logout, lockSession } = useAuth();
   const [currentLogo, setCurrentLogo] = useState<string | undefined>(() => CabinetLogoService.getCurrentLogo());
   const [clinicSettings, setClinicSettings] = useState(() => StorageRepository.getSettings());
   const db = StorageRepository.getDatabase();
@@ -221,16 +224,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="hidden xl:inline">{t('topbar.tvMode')}</span>
           </button>
 
-          {/* Quick Consultation CTA */}
-          <button
-            type="button"
-            data-quick-action="topbar-new-consultation"
-            onClick={() => onOpenNewConsultation()}
-            className="px-3 py-1.5 btn-brand-primary rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
-          >
-            <Stethoscope className="w-3.5 h-3.5" />
-            <span>{t('topbar.newConsultation')}</span>
-          </button>
+          {/* Quick Consultation CTA - Clinical (Doctor / Admin only) */}
+          {role !== 'SECRETARY' && (
+            <button
+              type="button"
+              data-quick-action="topbar-new-consultation"
+              onClick={() => onOpenNewConsultation()}
+              className="px-3 py-1.5 btn-brand-primary rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+            >
+              <Stethoscope className="w-3.5 h-3.5" />
+              <span>{t('topbar.newConsultation')}</span>
+            </button>
+          )}
 
           {/* Quick Patient CTA */}
           <button
@@ -305,6 +310,48 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : todayFormatted}
               </div>
             </div>
+          </div>
+
+          {/* User Profile & Session Controls (Lock / Logout) */}
+          <div className="flex items-center gap-2 ps-2 border-s border-slate-200 dark:border-slate-800">
+            <div className="hidden sm:flex flex-col text-end">
+              <span className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                {session?.displayName || currentUser?.displayName || session?.username || 'Utilisateur'}
+              </span>
+              <span className={`text-[10px] font-semibold self-end px-1.5 py-0.2 rounded-full border ${
+                role === 'DOCTOR'
+                  ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800'
+                  : role === 'ADMIN'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                  : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
+              }`}>
+                {role === 'DOCTOR'
+                  ? t('users.roleDoctor', 'Médecin')
+                  : role === 'ADMIN'
+                  ? t('users.roleAdmin', 'Administrateur')
+                  : t('users.roleSecretary', 'Secrétaire')}
+              </span>
+            </div>
+
+            {/* Lock session */}
+            <button
+              type="button"
+              onClick={() => lockSession()}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+              title={language === 'ar' ? 'قفل الجلسة' : 'Verrouiller la session'}
+            >
+              <Lock className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+            </button>
+
+            {/* Logout button */}
+            <button
+              type="button"
+              onClick={() => logout()}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950/50 hover:text-rose-600 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+              title={language === 'ar' ? 'تسجيل الخروج' : 'Déconnexion'}
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </header>
