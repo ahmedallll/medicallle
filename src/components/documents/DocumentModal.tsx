@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   FileText,
@@ -15,10 +16,17 @@ import { StorageRepository } from '../../services/storage';
 import { MedicalDocument, MedicalDocumentType } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDate, calculateAge, getDocumentTypeLabel } from '../../utils/formatters';
-import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
+import { MedicalDocumentSheet } from './MedicalDocumentSheet';
 import { LabRequestSelector } from './LabRequestSelector';
 import { ReferralLetterForm } from './ReferralLetterForm';
 import { ClinicalTemplateModal } from '../consultations/ClinicalTemplateModal';
+import {
+  PRINT_PORTAL_ATTR,
+  cleanupDynamicPrintStyle,
+  getMedicalDocumentPaperSize,
+  getPaperFormatSpec,
+  printWithPaperSize,
+} from '../../utils/printLayout';
 
 interface DocumentModalProps {
   isOpen: boolean;
@@ -35,14 +43,42 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   documentToEdit,
   onSaved,
 }) => {
-  const { t, language } = useTranslation();
+  const { t, language, dir } = useTranslation();
+  const [currentSettings, setCurrentSettings] = useState(() => StorageRepository.getSettings());
+  const settings = currentSettings;
+  const docPaperSize = getMedicalDocumentPaperSize(currentSettings);
+  const paperSpec = getPaperFormatSpec(docPaperSize);
   const db = StorageRepository.getDatabase();
-  const settings = db.settings;
   const patients = db.patients.filter((p) => !p.archived);
+
+  useEffect(() => {
+    const syncSettings = () => {
+      setCurrentSettings(StorageRepository.getSettings());
+    };
+    window.addEventListener('mediflow_settings_changed', syncSettings);
+    window.addEventListener('mediflow_data_imported', syncSettings);
+    window.addEventListener('mediflow_cabinet_logo_changed', syncSettings);
+    return () => {
+      window.removeEventListener('mediflow_settings_changed', syncSettings);
+      window.removeEventListener('mediflow_data_imported', syncSettings);
+      window.removeEventListener('mediflow_cabinet_logo_changed', syncSettings);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentSettings(StorageRepository.getSettings());
+    } else {
+      cleanupDynamicPrintStyle();
+    }
+    return () => {
+      cleanupDynamicPrintStyle();
+    };
+  }, [isOpen]);
 
   const [patientId, setPatientId] = useState(initialPatientId || '');
   const [type, setType] = useState<MedicalDocumentType>('CERTIFICATE_GOOD_HEALTH');
-  const [title, setTitle] = useState('Certificat Médical');
+  const [title, setTitle] = useState(() => getDocumentTypeLabel('CERTIFICATE_GOOD_HEALTH', language));
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [content, setContent] = useState('');
   const [daysOfRest, setDaysOfRest] = useState<number>(3);
@@ -55,23 +91,56 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 
   const selectedPatient = patients.find((p) => p.id === patientId);
 
-  // Template generator based on type
+  // Template generator based on type and active language
   const generateTemplateContent = (docType: MedicalDocumentType, pName: string, pAge: number, days: number) => {
+    const isAr = language === 'ar';
+    const docName = settings.doctorName || t('consultations.doctorFallback', 'Dr. Praticien');
+    const timeStr = new Date().toLocaleTimeString(isAr ? 'ar-DZ' : 'fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+    if (isAr) {
+      switch (docType) {
+        case 'CERTIFICATE_GOOD_HEALTH':
+          return `أنا الموقع أدناه، د. ${docName}، أشهد أنني فحصت اليوم المريض(ة) ${pName}، البالغ(ة) من العمر ${pAge} سنة.\n\nيتبين من هذا الفحص السريري الدقيق أن المعني(ة) لا يبدي أي علامة سريرية ظاهرة لمرض معدٍ أو متطور في تاريخ اليوم.\n\nسُلِّمت هذه الشهادة بطلب من المعني(ة) للإدلاء بها عند الحاجة.`;
+
+        case 'CERTIFICATE_FITNESS':
+          return `أنا الموقع أدناه، د. ${docName}، أشهد أنني فحصت اليوم المريض(ة) ${pName}، البالغ(ة) من العمر ${pAge} سنة.\n\nلا يُظهر الفحص السريري لهذا اليوم (القلب والأوعية الدموية، الرئتين والمفاصل) أي موانع طبية ظاهرة لممارسة الأنشطة البدنية والرياضية.\n\nسُلِّمت هذه الشهادة للمعني(ة) للعمل بها قانونياً.`;
+
+        case 'WORK_STOPPAGE':
+          return `أنا الموقع أدناه، د. ${docName}، أشهد أنني فحصت اليوم المريض(ة) ${pName}، البالغ(ة) من العمر ${pAge} سنة.\n\nتستدعي حالته(ا) الصحية راحة طبية تامة وتوقفاً عن العمل لمدة ${days} يوم/أيام، ابتداءً من تاريخ اليوم، ما لم تطرأ مضاعفات لاحقة.\n\nسُلِّمت هذه الشهادة الطبية لتقديمها إلى الجهات المعنية.`;
+
+        case 'PRESENCE_CERTIFICATE':
+          return `أنا الموقع أدناه، د. ${docName}، أشهد أن المريض(ة) ${pName} حضر(ت) اليوم إلى العيادة الطبية لإجراء فحص واستشارة على الساعة ${timeStr}.\n\nسُلِّمت شهادة الحضور هذه لتبرير التغيب لدى جهة العمل أو المؤسسة التعليمية.`;
+
+        case 'REFERRAL_LETTER':
+          return `زميلي العزيز،\n\nأوجه إليكم المريض(ة) ${pName}، البالغ(ة) من العمر ${pAge} سنة، لإجراء استشارة متخصصة والتكفل العلاجي المناسب.\n\nسبب الاستشارة / الأعراض الملاحظة:\n- \n\nالسوابق المرضية:\n- \n\nالفحوصات المنجزة:\n- \n\nمع خالص الشكر لتعاونكم الزميلي.\nد. ${docName}`;
+
+        case 'LAB_REQUEST':
+          return `يرجى إجراء الفحوصات البيولوجية التالية للمريض(ة) ${pName} (${pAge} سنة):\n\n- تعداد الدم الكامل (NFS)\n- نسبة السكر في الدم صائماً\n- وظائف الكلى: اليوريا، الكرياتينين\n- دهون الدم: الكوليسترول الكلي، HDL، LDL، الدهون الثلاثية\n- وظائف الكبد: ASAT، ALAT\n- البروتين التفاعلي (CRP)\n- سرعة التثقل (VS)\n\nيُشترط الصيام.`;
+
+        case 'IMAGING_REQUEST':
+          return `يرجى إجراء الفحص التصويري التالي للمريض(ة) ${pName} (${pAge} سنة):\n\nالداعي السريري:\n\nالفحص المطلوب:\n- تصوير إشعاعي / فحص بالصدى\n- إرفاق الصور مع تقرير طبي مفصل.`;
+
+        case 'CUSTOM':
+        default:
+          return `أنا الموقع أدناه، د. ${docName}، أشهد أنني فحصت اليوم المريض(ة) ${pName}، البالغ(ة) من العمر ${pAge} سنة.\n\nالملاحظات الطبية:\n\n`;
+      }
+    }
+
     switch (docType) {
       case 'CERTIFICATE_GOOD_HEALTH':
-        return `Je soussigné, Dr. ${settings.doctorName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nIl ressort de cet examen clinique attentif que le (la) patient(e) ne présente aucun signe clinique apparent de maladie contagieuse ou évolutive ce jour.\n\nCertificat délivré à la demande de l'intéressé(e) pour servir et valoir ce que de droit.`;
+        return `Je soussigné, Dr. ${docName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nIl ressort de cet examen clinique attentif que le (la) patient(e) ne présente aucun signe clinique apparent de maladie contagieuse ou évolutive ce jour.\n\nCertificat délivré à la demande de l'intéressé(e) pour servir et valoir ce que de droit.`;
 
       case 'CERTIFICATE_FITNESS':
-        return `Je soussigné, Dr. ${settings.doctorName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nL'examen clinique de ce jour (cardio-vasculaire, pleuro-pulmonaire et ostéo-articulaire) ne révèle aucune contre-indication médicale apparente à la pratique des activités physiques et sportives en milieu scolaire ou associatif.\n\nCertificat délivré en main propre pour faire valoir ce que de droit.`;
+        return `Je soussigné, Dr. ${docName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nL'examen clinique de ce jour (cardio-vasculaire, pleuro-pulmonaire et ostéo-articulaire) ne révèle aucune contre-indication médicale apparente à la pratique des activités physiques et sportives en milieu scolaire ou associatif.\n\nCertificat délivré en main propre pour faire valoir ce que de droit.`;
 
       case 'WORK_STOPPAGE':
-        return `Je soussigné, Dr. ${settings.doctorName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nSon état de santé nécessite un repos médical strict et un arrêt de travail d'une durée de ${days} (${days === 1 ? 'un' : days === 2 ? 'deux' : days === 3 ? 'trois' : days === 5 ? 'cinq' : days === 7 ? 'sept' : days === 10 ? 'dix' : days === 15 ? 'quinze' : days}) jour(s), à compter de ce jour, sauf complication ultérieure.\n\nCertificat médical délivré pour être produit auprès de qui de droit.`;
+        return `Je soussigné, Dr. ${docName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nSon état de santé nécessite un repos médical strict et un arrêt de travail d'une durée de ${days} (${days === 1 ? 'un' : days === 2 ? 'deux' : days === 3 ? 'trois' : days === 5 ? 'cinq' : days === 7 ? 'sept' : days === 10 ? 'dix' : days === 15 ? 'quinze' : days}) jour(s), à compter de ce jour, sauf complication ultérieure.\n\nCertificat médical délivré pour être produit auprès de qui de droit.`;
 
       case 'PRESENCE_CERTIFICATE':
-        return `Je soussigné, Dr. ${settings.doctorName}, certifie que le (la) nommé(e) ${pName} a été reçu(e) ce jour en consultation médicale au cabinet de ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.\n\nCertificat de présence délivré pour justifier son absence auprès de son employeur ou de son établissement d'enseignement.`;
+        return `Je soussigné, Dr. ${docName}, certifie que le (la) nommé(e) ${pName} a été reçu(e) ce jour en consultation médicale au cabinet de ${timeStr}.\n\nCertificat de présence délivré pour justifier son absence auprès de son employeur ou de son établissement d'enseignement.`;
 
       case 'REFERRAL_LETTER':
-        return `Cher(e) Confrère,\n\nJe vous adresse en consultation le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans, pour avis spécialisé et prise en charge adaptée.\n\nMotif de consultation / Symptômes observés :\n- \n\nAntécédents notables :\n- \n\nExamens déjà réalisés :\n- \n\nEn vous remerciant vivement pour votre collaboration confraternelle.\nBien cordialement,\nDr. ${settings.doctorName}`;
+        return `Cher(e) Confrère,\n\nJe vous adresse en consultation le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans, pour avis spécialisé et prise en charge adaptée.\n\nMotif de consultation / Symptômes observés :\n- \n\nAntécédents notables :\n- \n\nExamens déjà réalisés :\n- \n\nEn vous remerciant vivement pour votre collaboration confraternelle.\nBien cordialement,\nDr. ${docName}`;
 
       case 'LAB_REQUEST':
         return `Prière d'effectuer pour le (la) patient(e) ${pName} (${pAge} ans) le bilan biologique suivant :\n\n- Numération Formule Sanguine (NFS) complète\n- Glycémie à jeun\n- Bilan rénal : Urée, Créatininémie\n- Bilan lipidique : Cholestérol total, HDL, LDL, Triglycérides\n- Bilan hépatique : ASAT, ALAT\n- CRP (Protéine C-Réactive)\n- Vitesse de sédimentation (VS)\n\nÀ jeun impératif.`;
@@ -81,7 +150,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 
       case 'CUSTOM':
       default:
-        return `Je soussigné, Dr. ${settings.doctorName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nObservations médicales :\n\n`;
+        return `Je soussigné, Dr. ${docName}, certifie avoir examiné ce jour le (la) nommé(e) ${pName}, âgé(e) de ${pAge} ans.\n\nObservations médicales :\n\n`;
     }
   };
 
@@ -101,9 +170,10 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
       setSelectedLabTestIds([]);
       setReferralData(null);
       const p = patients.find((pt) => pt.id === (initialPatientId || ''));
-      const pName = p ? `${p.lastName.toUpperCase()} ${p.firstName}` : '[NOM DU PATIENT]';
+      const fallbackPlaceholder = language === 'ar' ? '[اسم المريض]' : '[NOM DU PATIENT]';
+      const pName = p ? `${p.lastName.toUpperCase()} ${p.firstName}` : fallbackPlaceholder;
       const pAge = p ? Number(calculateAge(p.birthDate)) || 30 : 30;
-      setTitle(getDocumentTypeLabel('CERTIFICATE_GOOD_HEALTH'));
+      setTitle(getDocumentTypeLabel('CERTIFICATE_GOOD_HEALTH', language));
       setContent(generateTemplateContent('CERTIFICATE_GOOD_HEALTH', pName, pAge, 3));
     }
     setError(null);
@@ -113,8 +183,9 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   // Handle Type Change
   const handleTypeChange = (newType: MedicalDocumentType) => {
     setType(newType);
-    setTitle(getDocumentTypeLabel(newType));
-    const pName = selectedPatient ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}` : '[NOM DU PATIENT]';
+    setTitle(getDocumentTypeLabel(newType, language));
+    const fallbackPlaceholder = language === 'ar' ? '[اسم المريض]' : '[NOM DU PATIENT]';
+    const pName = selectedPatient ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}` : fallbackPlaceholder;
     const pAge = selectedPatient ? Number(calculateAge(selectedPatient.birthDate)) || 30 : 30;
     setContent(generateTemplateContent(newType, pName, pAge, daysOfRest));
   };
@@ -133,7 +204,8 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   const handleDaysChange = (days: number) => {
     setDaysOfRest(days);
     if (type === 'WORK_STOPPAGE') {
-      const pName = selectedPatient ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}` : '[NOM DU PATIENT]';
+      const fallbackPlaceholder = language === 'ar' ? '[اسم المريض]' : '[NOM DU PATIENT]';
+      const pName = selectedPatient ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}` : fallbackPlaceholder;
       const pAge = selectedPatient ? Number(calculateAge(selectedPatient.birthDate)) || 30 : 30;
       setContent(generateTemplateContent('WORK_STOPPAGE', pName, pAge, days));
     }
@@ -143,17 +215,17 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 
   const handleSave = async () => {
     if (!patientId) {
-      setError('Veuillez sélectionner un patient');
+      setError(t('prescriptions.patientRequired', 'Veuillez sélectionner un patient'));
       return;
     }
     if (!content.trim()) {
-      setError('Le contenu du document ne peut pas être vide');
+      setError(t('documents.contentRequired', 'Le contenu du document ne peut pas être vide'));
       return;
     }
 
     const patient = patients.find((p) => p.id === patientId);
     if (!patient) {
-      setError('Patient introuvable.');
+      setError(t('consultations.patientNotFound', 'Patient introuvable.'));
       return;
     }
 
@@ -166,10 +238,10 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
         patientId,
         patientName: `${patient.lastName.toUpperCase()} ${patient.firstName}`,
         type,
-        title: title.trim() || getDocumentTypeLabel(type),
+        title: title.trim() || getDocumentTypeLabel(type, language),
         date,
         content: content.trim(),
-        doctorName: settings.doctorName || 'Dr. Praticien',
+        doctorName: settings.doctorName || t('consultations.doctorFallback', 'Dr. Praticien'),
         daysOfRest: type === 'WORK_STOPPAGE' ? daysOfRest : undefined,
         selectedLabTestIds: type === 'LAB_REQUEST' ? selectedLabTestIds : undefined,
         referralData: type === 'REFERRAL_LETTER' ? referralData : undefined,
@@ -182,28 +254,41 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
       }
 
       if (!res.success || !res.data) {
-        setError(res.error || 'Erreur lors de l\'enregistrement du document.');
+        setError(res.error || t('documents.saveError', "Erreur lors de l'enregistrement du document."));
         return;
       }
 
       onSaved(res.data);
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'Erreur inattendue.');
+      setError(err?.message || t('common.error', 'Erreur inattendue.'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handlePrint = () => {
-    window.print();
+    printWithPaperSize(docPaperSize, {
+      documentSelector: '#printable-medical-document',
+      isolatePortal: true,
+    });
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in duration-150">
+  const portalProps = { [PRINT_PORTAL_ATTR]: 'true' };
+
+  return createPortal(
+    <div
+      dir={dir}
+      {...portalProps}
+      className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:overflow-visible"
+    >
+      <div
+        className={`bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full ${
+          showPreview && docPaperSize === 'A4' ? 'max-w-5xl' : 'max-w-4xl'
+        } max-h-[92vh] flex flex-col overflow-hidden print:max-w-none print:max-h-none print:shadow-none print:border-none print:rounded-none print:m-0 print:p-0 print:bg-white print:overflow-visible animate-in fade-in duration-150`}
+      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40 print:hidden">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
               <FileText className="w-5 h-5" />
@@ -222,10 +307,12 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
             <button
               type="button"
               onClick={() => setShowPreview(!showPreview)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <Eye className="w-4 h-4 text-slate-500" />
-              {showPreview ? t('documents.modeEdit', 'Édition') : t('documents.modePreview', 'Aperçu A4')}
+              {showPreview
+                ? t('documents.modeEdit', 'Édition')
+                : `${t('printFormat.previewPrefix', 'Aperçu')} ${docPaperSize}`}
             </button>
             <button
               type="button"
@@ -238,7 +325,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-5">
+        <div className="p-6 overflow-y-auto flex-1 space-y-5 print:p-0 print:overflow-visible print:space-y-0">
           {error && (
             <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl flex items-center gap-2 text-rose-700 dark:text-rose-300 text-sm">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -295,6 +382,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                   </label>
                   <input
                     type="date"
+                    dir="ltr"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
@@ -356,7 +444,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               )}
 
               <div className="flex items-center justify-between">
-                <div className="flex-1 mr-4">
+                <div className="flex-1 me-4">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     {t('documents.docTitleLabel', 'Titre du document (imprimé en en-tête)')}
                   </label>
@@ -393,55 +481,37 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               </div>
             </>
           ) : (
-            /* Printable A4 Document Preview */
-            <div className="flex flex-col items-center">
-              <div className="w-full max-w-2xl bg-white text-slate-900 p-12 rounded-xl shadow-xl border border-slate-300 font-serif print:shadow-none print:border-none print:w-full print:p-0">
-                {/* Unified Medical Document Header with Cabinet Logo */}
-                <MedicalDocumentHeader settings={settings} variant="standard" accentColor="slate" />
-
-                {/* City and Date */}
-                <div className="text-right my-6 text-xs font-sans text-slate-700">
-                  {language === 'ar' ? 'حرر بـ الجزائر، في' : 'Fait à Alger, le'} <span className="font-bold">{formatDate(date, language)}</span>
-                </div>
-
-                {/* Document Title */}
-                <div className="text-center my-8">
-                  <h3 className="text-lg font-bold uppercase tracking-widest text-slate-900 border-b-2 border-slate-900 inline-block pb-1 font-sans">
-                    {title}
-                  </h3>
-                </div>
-
-                {/* Content */}
-                <div className="text-sm leading-relaxed text-justify my-10 whitespace-pre-wrap font-sans min-h-[220px]">
-                  {content}
-                </div>
-
-                {/* Signature zone */}
-                <div className="mt-16 pt-8 flex justify-end text-xs font-sans">
-                  <div className="text-center pr-8">
-                    <p className="font-semibold text-slate-800 mb-16">
-                      {language === 'ar' ? 'الطبيب المعالج' : 'Le Médecin Traitant'}
-                    </p>
-                    <p className="text-2xs text-slate-500 font-mono">
-                      {language === 'ar' ? '(الختم والتوقيع)' : '(Cachet et Signature)'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-12 pt-4 border-t border-slate-200 text-3xs font-sans text-slate-400 flex justify-between">
-                  <span>{t('documents.colRef', 'Réf')}: {documentToEdit?.reference || 'DOC-PREVIEW'}</span>
-                  <span>{language === 'ar' ? 'وثيقة رسمية صادرة عن MediFlow DZ' : 'Document officiel délivré par MediFlow DZ'}</span>
-                </div>
+            /* Printable Medical Document Preview (Configured A4 / A5) */
+            <div className="flex flex-col items-center w-full">
+              <div className="mb-3 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 print:hidden">
+                <span>{t('printFormat.activePaperLabel', 'Format configuré :')}</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {docPaperSize}
+                </span>
+                <span className="font-mono text-[11px]" dir="ltr">
+                  ({paperSpec.dimensionsLabel})
+                </span>
               </div>
 
-              <div className="mt-4 flex gap-2">
+              <MedicalDocumentSheet
+                settings={currentSettings}
+                title={title}
+                date={date}
+                content={content}
+                reference={documentToEdit?.reference || 'DOC-PREVIEW'}
+                language={language}
+                paperSize={docPaperSize}
+                refLabel={t('documents.colRef', 'Réf')}
+              />
+
+              <div className="mt-4 flex gap-2 print:hidden">
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm"
+                  className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  {language === 'ar' ? 'طباعة الوثيقة (قياس A4)' : 'Imprimer le document (Format A4)'}
+                  {`${t('printFormat.printDocumentBase', 'Imprimer le document')} (${docPaperSize})`}
                 </button>
               </div>
             </div>
@@ -449,7 +519,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
+        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40 print:hidden">
           <button
             type="button"
             onClick={onClose}
@@ -459,8 +529,9 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
           </button>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20"
+            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20 disabled:opacity-50"
           >
             <FileText className="w-4 h-4" />
             {t('common.save', 'Enregistrer le document')}
@@ -479,6 +550,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
           }}
         />
       )}
-    </div>
+    </div>,
+    document.body
   );
 };

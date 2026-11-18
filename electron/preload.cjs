@@ -77,6 +77,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getStoredLicense: () => ipcRenderer.invoke('license:get-stored'),
   saveStoredLicense: (data) => ipcRenderer.invoke('license:save-stored', data),
   clearStoredLicense: () => ipcRenderer.invoke('license:clear-stored'),
+  resetCurrentDevice: (payload) => ipcRenderer.invoke('device:reset-current', payload),
+  resetLocalClinicProfile: (payload) => ipcRenderer.invoke('device:reset-local-clinic', payload),
+  resetLocalClinic: (payload) => ipcRenderer.invoke('device:reset-local-clinic', payload),
   activateLicense: (payload) => ipcRenderer.invoke('license:activate', payload),
   verifyLicense: () => ipcRenderer.invoke('license:verify'),
   authorizeClinicDevice: (payload) => ipcRenderer.invoke('clinic:authorize-device', payload),
@@ -84,6 +87,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   revokeClinicDevice: (token, deviceId) => ipcRenderer.invoke('clinic:revoke-device', { token, deviceId }),
   getClinicInfo: (licenseKey) => ipcRenderer.invoke('clinic:get-info', licenseKey),
   getClinicConnectionStatus: () => ipcRenderer.invoke('clinic:get-connection-status'),
+  getClinicSyncStatus: () => ipcRenderer.invoke('clinic:get-sync-status'),
+  flushPendingSync: () => ipcRenderer.invoke('clinic:flush-pending-sync'),
+  uploadMedicalAttachment: (payload) => ipcRenderer.invoke('attachments:upload', payload),
+  getMedicalAttachmentUrl: (storagePath) => ipcRenderer.invoke('attachments:get-url', { storagePath }),
+  deleteMedicalAttachment: (storagePath) => ipcRenderer.invoke('attachments:delete', { storagePath }),
+  previewSupabaseMigration: (payload) => ipcRenderer.invoke('clinic:preview-supabase-migration', payload),
+  migrateToSupabase: (payload) => ipcRenderer.invoke('clinic:migrate-to-supabase', payload),
+  onRemoteSyncUpdate: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('clinic:remote-sync-update', handler);
+    return () => ipcRenderer.removeListener('clinic:remote-sync-update', handler);
+  },
   courierGetCredentialStatus: (provider) =>
     ipcRenderer.invoke('courier:get-credential-status', provider),
   courierSaveCredentials: (provider, credentials) =>

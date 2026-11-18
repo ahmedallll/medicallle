@@ -36,9 +36,14 @@ function encryptPayload(jsonString, password) {
   };
 }
 
+function isArabicMode() {
+  return typeof database.getClinicLanguage === 'function' && database.getClinicLanguage() === 'ar';
+}
+
 function decryptPayload(backupPackage, password) {
+  const ar = isArabicMode();
   if (!backupPackage || backupPackage.magic !== BACKUP_MAGIC) {
-    throw new Error('Fichier de sauvegarde invalide ou format incompatible.');
+    throw new Error(ar ? 'ملف النسخة الاحتياطية غير صالح أو التنسيق غير متوافق.' : 'Fichier de sauvegarde invalide ou format incompatible.');
   }
 
   const salt = Buffer.from(backupPackage.salt, 'hex');
@@ -56,13 +61,22 @@ function decryptPayload(backupPackage, password) {
 }
 
 async function exportEncryptedBackup(parentWindow, password) {
+  const ar = isArabicMode();
   if (!password || password.trim().length < 6) {
-    return { success: false, error: 'Un mot de passe de protection d\'au moins 6 caractères est requis pour créer la sauvegarde.' };
+    return {
+      success: false,
+      error: ar
+        ? 'يلزم إدخال كلمة مرور حماية من 6 أحرف على الأقل لإنشاء النسخة الاحتياطية.'
+        : 'Un mot de passe de protection d\'au moins 6 caractères est requis pour créer la sauvegarde.',
+    };
   }
 
   const getRes = database.getDatabase();
   if (!getRes.success || !getRes.data) {
-    return { success: false, error: getRes.error || 'Impossible d\'extraire les données du cabinet.' };
+    return {
+      success: false,
+      error: getRes.error || (ar ? 'تعذر استخراج بيانات العيادة.' : 'Impossible d\'extraire les données du cabinet.'),
+    };
   }
 
   try {
@@ -73,11 +87,17 @@ async function exportEncryptedBackup(parentWindow, password) {
     const defaultFilename = `mediflow-sauvegarde-${dateStr}.mediflow-backup`;
 
     const saveRes = await dialog.showSaveDialog(parentWindow, {
-      title: 'Enregistrer la sauvegarde sécurisée du cabinet',
+      title: ar ? 'حفظ النسخة الاحتياطية المشفرة للعيادة' : 'Enregistrer la sauvegarde sécurisée du cabinet',
       defaultPath: defaultFilename,
       filters: [
-        { name: 'Sauvegarde Sécurisée MediFlow (*.mediflow-backup)', extensions: ['mediflow-backup'] },
-        { name: 'Tous les fichiers (*.*)', extensions: ['*'] },
+        {
+          name: ar ? 'نسخة احتياطية مشفرة MediFlow (*.mediflow-backup)' : 'Sauvegarde Sécurisée MediFlow (*.mediflow-backup)',
+          extensions: ['mediflow-backup'],
+        },
+        {
+          name: ar ? 'جميع الملفات (*.*)' : 'Tous les fichiers (*.*)',
+          extensions: ['*'],
+        },
       ],
     });
 
@@ -89,17 +109,28 @@ async function exportEncryptedBackup(parentWindow, password) {
     fs.writeFileSync(filePath, JSON.stringify(encryptedPkg, null, 2), 'utf8');
 
     if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
-      return { success: false, error: 'Échec de vérification : le fichier de sauvegarde n\'a pas pu être écrit sur le disque.' };
+      return {
+        success: false,
+        error: ar
+          ? 'فشل التحقق: تعذر كتابة ملف النسخة الاحتياطية على القرص.'
+          : 'Échec de vérification : le fichier de sauvegarde n\'a pas pu être écrit sur le disque.',
+      };
     }
 
     return { success: true, filePath };
   } catch (err) {
     console.error('[Backup] Export error:', err);
-    return { success: false, error: `Erreur lors de l'exportation : ${err.message || String(err)}` };
+    return {
+      success: false,
+      error: ar
+        ? `خطأ أثناء التصدير: ${err.message || String(err)}`
+        : `Erreur lors de l'exportation : ${err.message || String(err)}`,
+    };
   }
 }
 
 async function createSafetyBackupFile(appInstance, currentDbData) {
+  const ar = isArabicMode();
   try {
     const paths = database.getDatabasePaths(appInstance);
     const backupDir = paths.backupDir;
@@ -112,37 +143,52 @@ async function createSafetyBackupFile(appInstance, currentDbData) {
     fs.writeFileSync(safetyPath, JSON.stringify(currentDbData, null, 2), 'utf8');
 
     if (!fs.existsSync(safetyPath) || fs.statSync(safetyPath).size === 0) {
-      return { success: false, error: 'Impossible de créer la sauvegarde de sécurité préalable.' };
+      return {
+        success: false,
+        error: ar ? 'تعذر إنشاء نسخة الأمان الاحتياطية المسبقة.' : 'Impossible de créer la sauvegarde de sécurité préalable.',
+      };
     }
 
     return { success: true, safetyPath };
   } catch (err) {
-    return { success: false, error: `Échec de création de la sauvegarde de sécurité : ${err.message}` };
+    return {
+      success: false,
+      error: ar
+        ? `فشل إنشاء نسخة الأمان الاحتياطية: ${err.message}`
+        : `Échec de création de la sauvegarde de sécurité : ${err.message}`,
+    };
   }
 }
 
 async function restoreEncryptedBackup(appInstance, jsonPackageString, password) {
+  const ar = isArabicMode();
   if (!password) {
-    return { success: false, error: 'Mot de passe de sauvegarde requis.' };
+    return { success: false, error: ar ? 'كلمة مرور النسخة الاحتياطية مطلوبة.' : 'Mot de passe de sauvegarde requis.' };
   }
 
   let packageObj;
   try {
     packageObj = JSON.parse(jsonPackageString);
   } catch {
-    return { success: false, error: 'Format de fichier invalide.' };
+    return { success: false, error: ar ? 'تنسيق الملف غير صالح.' : 'Format de fichier invalide.' };
   }
 
   let decryptedDb;
   try {
     decryptedDb = decryptPayload(packageObj, password);
   } catch (err) {
-    return { success: false, error: 'Mot de passe incorrect ou fichier de sauvegarde corrompu.' };
+    return {
+      success: false,
+      error: ar ? 'كلمة المرور غير صحيحة أو ملف النسخة الاحتياطية تالف.' : 'Mot de passe incorrect ou fichier de sauvegarde corrompu.',
+    };
   }
 
   // Verify structure
   if (!decryptedDb || typeof decryptedDb !== 'object' || !Array.isArray(decryptedDb.patients)) {
-    return { success: false, error: 'Structure de données médicales invalide dans le fichier de sauvegarde.' };
+    return {
+      success: false,
+      error: ar ? 'بنية البيانات الطبية غير صالحة في ملف النسخة الاحتياطية.' : 'Structure de données médicales invalide dans le fichier de sauvegarde.',
+    };
   }
 
   // Step 1: Extract current data and make a mandatory safety backup file
@@ -152,7 +198,9 @@ async function restoreEncryptedBackup(appInstance, jsonPackageString, password) 
     if (!safetyRes.success) {
       return {
         success: false,
-        error: `Restauration annulée pour des raisons de sécurité. ${safetyRes.error}`,
+        error: ar
+          ? `تم إلغاء الاستعادة لأسباب أمنية. ${safetyRes.error}`
+          : `Restauration annulée pour des raisons de sécurité. ${safetyRes.error}`,
       };
     }
   }
@@ -160,7 +208,10 @@ async function restoreEncryptedBackup(appInstance, jsonPackageString, password) 
   // Step 2: Apply restoration
   const restoreRes = database.restoreBackup(JSON.stringify(decryptedDb));
   if (!restoreRes.success) {
-    return { success: false, error: restoreRes.error || 'Erreur lors de l\'écriture de la restauration dans SQLite.' };
+    return {
+      success: false,
+      error: restoreRes.error || (ar ? 'خطأ أثناء كتابة الاستعادة في SQLite.' : 'Erreur lors de l\'écriture de la restauration dans SQLite.'),
+    };
   }
 
   return { success: true, data: decryptedDb };

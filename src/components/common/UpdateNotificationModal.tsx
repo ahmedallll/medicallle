@@ -156,7 +156,8 @@ export const UpdateNotificationModal: React.FC = () => {
           type="button"
           onClick={() => setIsOpen(false)}
           className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors p-1 rounded-lg cursor-pointer"
-          title="Fermer"
+          title={t('common.close')}
+          aria-label={t('common.close')}
         >
           <X className="w-4 h-4" />
         </button>
@@ -282,7 +283,7 @@ export const UpdateNotificationModal: React.FC = () => {
             onClick={() => setIsMinimized(true)}
             className="w-full py-2.5 rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 font-medium transition-all duration-200 cursor-pointer text-xs text-center"
           >
-            {t('updater.postpone', 'Plus tard')} (Réduire)
+            {t('updater.postpone', 'Plus tard')} ({t('updater.minimizeLabel', 'Réduire')})
           </button>
         ) : null}
       </div>

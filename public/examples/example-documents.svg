@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 460" width="100%" height="100%">
+  <defs>
+    <filter id="paperShadow" x="-3%" y="-3%" width="106%" height="108%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.22" />
+    </filter>
+  </defs>
+  <rect width="820" height="460" rx="16" fill="#e2e8f0" />
+  <path d="M 22 46 L 22 22 L 46 22" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+  <path d="M 774 22 L 798 22 L 798 46" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+  <path d="M 22 414 L 22 438 L 46 438" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+  <path d="M 774 438 L 798 438 L 798 414" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+
+  <rect x="40" y="28" width="740" height="404" rx="6" fill="#ffffff" filter="url(#paperShadow)" stroke="#cbd5e1" stroke-width="1" />
+
+  <text x="64" y="64" font-family="Arial, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">LISTE / COMPTE-RENDU DE DOCUMENTS MÉDICAUX</text>
+  <text x="64" y="84" font-family="Arial, sans-serif" font-size="11" fill="#475569">Document complet non coupé : Titre, Patient, Type, Date et Contenu structuré</text>
+
+  <g transform="translate(520, 44)">
+    <rect x="0" y="0" width="236" height="32" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 2" />
+    <text x="118" y="20" text-anchor="middle" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#dc2626">EXEMPLE — DONNÉES FICTIVES</text>
+  </g>
+
+  <rect x="60" y="104" width="700" height="34" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
+  <text x="68" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Date *</text>
+  <text x="150" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Patient (Réf.) *</text>
+  <text x="295" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Type *</text>
+  <text x="415" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Titre du document *</text>
+  <text x="580" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Contenu / Médecin</text>
+
+  <!-- Row 1 -->
+  <rect x="60" y="138" width="700" height="68" fill="none" stroke="#cbd5e1" stroke-width="1" />
+  <text x="68" y="168" font-family="monospace" font-size="11" fill="#334155">2025-05-10</text>
+  <text x="150" y="164" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">BENALI Karim</text>
+  <text x="150" y="182" font-family="monospace" font-size="10" fill="#475569">PAT-001</text>
+  <text x="295" y="168" font-family="Arial, sans-serif" font-size="11" fill="#0f172a">Compte-rendu</text>
+  <text x="415" y="168" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">Échographie Abdominale</text>
+  <text x="580" y="164" font-family="Arial, sans-serif" font-size="10.5" fill="#334155">Foie de taille normale, voies</text>
+  <text x="580" y="180" font-family="Arial, sans-serif" font-size="10.5" fill="#334155">biliaires libres, sans anomalie.</text>
+
+  <!-- Row 2 -->
+  <rect x="60" y="206" width="700" height="68" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
+  <text x="68" y="236" font-family="monospace" font-size="11" fill="#334155">2025-05-11</text>
+  <text x="150" y="232" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">MANSOURI Amina</text>
+  <text x="150" y="250" font-family="monospace" font-size="10" fill="#475569">PAT-002</text>
+  <text x="295" y="236" font-family="Arial, sans-serif" font-size="11" fill="#0f172a">Certificat médical</text>
+  <text x="415" y="236" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">Certificat d'aptitude</text>
+  <text x="580" y="232" font-family="Arial, sans-serif" font-size="10.5" fill="#334155">Examen clinique normal ce jour.</text>
+  <text x="580" y="248" font-family="Arial, sans-serif" font-size="10.5" fill="#334155">Apte à la pratique sportive.</text>
+
+  <!-- Row 3 -->
+  <rect x="60" y="274" width="700" height="68" fill="none" stroke="#cbd5e1" stroke-width="1" />
+  <text x="68" y="304" font-family="monospace" font-size="11" fill="#334155">2025-05-12</text>
+  <text x="150" y="300" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">KHELIFI Yacine</text>
+  <text x="150" y="318" font-family="monospace" font-size="10" fill="#475569">PAT-003</text>
+  <text x="295" y="304" font-family="Arial, sans-serif" font-size="11" fill="#0f172a">Lettre d'orientation</text>
+  <text x="415" y="304" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">Orientation Cardiologie</text>
+  <text x="580" y="300" font-family="Arial, sans-serif" font-size="10.5" fill="#334155">Avis spécialisé souhaité pour</text>
+  <text x="580" y="316" font-family="Arial, sans-serif" font-size="10.5" fill="#334155">bilan cardiovasculaire complet.</text>
+
+  <line x1="142" y1="104" x2="142" y2="342" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="285" y1="104" x2="285" y2="342" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="405" y1="104" x2="405" y2="342" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="572" y1="104" x2="572" y2="342" stroke="#cbd5e1" stroke-width="1" />
+
+  <text x="60" y="390" font-family="Arial, sans-serif" font-size="10.5" fill="#64748b">✓ Photographiez la page entière sans couper les marges, le titre ni les paragraphes</text>
+</svg>

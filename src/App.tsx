@@ -3,7 +3,7 @@
  * Conçu pour les médecins et secrétariats médicaux en Algérie.
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { StorageRepository } from './services/storage';
 import { AuthService } from './services/authService';
 import { Patient, Consultation } from './types';
@@ -50,6 +50,7 @@ import { AIAssistantModal } from './components/ai/AIAssistantModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { FirstRunSetupWizard } from './components/setup/FirstRunSetupWizard';
 import { LoginView, LockScreenModal } from './components/auth/LoginView';
+import { playPatientCallSound } from './utils/audio';
 
 export default function App() {
   return (
@@ -76,13 +77,28 @@ function AppBootGate() {
     licenseData,
     deviceId,
     activateKey,
+    checkLicense,
     verifyError,
     isActivating,
     existingClinicActivation,
+    isExistingClinicLicense,
+    pendingSetupToken,
     clearExistingClinicActivation,
+    clearLicense,
+    clearLocalLicenseState,
   } = useLicense();
-  const { setLanguage } = useTranslation();
-  const { isSetupComplete, isCheckingSetup, isAuthenticated, isLocked, refreshSetupStatus, login } = useAuth();
+  const { t, setLanguage } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const {
+    isSetupComplete,
+    isCheckingSetup,
+    isAuthenticated,
+    isLocked,
+    refreshSetupStatus,
+    applyAuthResult,
+    clearLocalAuthState,
+  } = useAuth();
 
   const [isStorageReady, setIsStorageReady] = useState(false);
   const [initStep, setInitStep] = useState<'initializing' | 'loading' | 'ready'>('initializing');
@@ -102,7 +118,7 @@ function AppBootGate() {
       .then(async (res) => {
         if (!mounted) return;
         if (!res.success || !res.data) {
-          setInitError(res.error || 'Impossible d\'initialiser la base de données médicale.');
+          setInitError(res.error || tRef.current('app.dbInitError'));
           return;
         }
 
@@ -115,7 +131,7 @@ function AppBootGate() {
       })
       .catch((error) => {
         if (mounted) {
-          setInitError(error?.message || 'Erreur pendant le chargement des données.');
+          setInitError(error?.message || tRef.current('app.dataLoadError'));
         }
       });
 
@@ -128,6 +144,23 @@ function AppBootGate() {
     const cleanup = startStorageInit();
     return cleanup;
   }, [startStorageInit]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const handleRevoked = () => {
+      checkLicense();
+    };
+    window.addEventListener('mediflow_auth_revoked', handleRevoked);
+    const unsubRemote = window.electronAPI?.onRemoteSyncUpdate?.((evt) => {
+      if (evt?.type === 'device_revoked') {
+        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked'));
+      }
+    });
+    return () => {
+      window.removeEventListener('mediflow_auth_revoked', handleRevoked);
+      if (typeof unsubRemote === 'function') unsubRemote();
+    };
+  }, [checkLicense]);
 
   const isBootstrapping = (!isStorageReady && !initError) || isVerifying || isCheckingSetup;
 
@@ -156,8 +189,8 @@ function AppBootGate() {
   const isPreviewMode = import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === 'true' || import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === '1';
   const effectiveIsValid = isPreviewMode ? false : isValid;
 
-  // Show splash / activation when license is invalid OR when existing clinic employee login is requested
-  if (!effectiveIsValid || Boolean(existingClinicActivation)) {
+  // Show splash / activation when license is invalid OR when existing clinic employee login is required
+  if (!effectiveIsValid || Boolean(existingClinicActivation) || (isExistingClinicLicense && !isSetupComplete)) {
     return (
       <StartupSplashScreen
         statusStep={'ready'}
@@ -167,26 +200,47 @@ function AppBootGate() {
         licenseError={verifyError}
         deviceId={deviceId}
         existingClinicActivation={existingClinicActivation}
-        onCancelExistingClinicActivation={() => clearExistingClinicActivation()}
+        onCancelExistingClinicActivation={() => {
+          void clearLicense();
+        }}
+        onResetLocalClinic={async (confirmation) => {
+          const res = await AuthService.resetLocalClinicProfile(confirmation);
+          if (res.success) {
+            StorageRepository.clearClinicLocalState();
+            clearLocalAuthState();
+            clearLocalLicenseState();
+            await refreshSetupStatus();
+          }
+          return res;
+        }}
         onAuthorizeClinicDevice={async ({ username, password }) => {
           const res = await AuthService.authorizeClinicDevice({
-            licenseKey: existingClinicActivation?.licenseKey || '',
+            licenseKey: existingClinicActivation?.licenseKey || licenseData?.licenseKey || '',
             username,
             password,
             deviceId,
           });
           if (res.success) {
             if (res.databaseData) {
-              StorageRepository.saveDatabase(res.databaseData);
+              StorageRepository.applySyncedDatabase(res.databaseData);
+              if (res.databaseData.settings?.language) {
+                const syncedLang = res.databaseData.settings.language === 'ar' ? 'ar' : 'fr';
+                await setLanguage(syncedLang);
+              }
             }
             await refreshSetupStatus();
-            if (res.session) {
-              await login(username, password);
+            const authRes = applyAuthResult(res, username);
+            if (!authRes.success) {
+              return { success: false, error: authRes.error };
             }
             clearExistingClinicActivation();
             return { success: true };
           }
-          return { success: false, error: res.error };
+          return {
+            success: false,
+            isDifferentClinicConflict: Boolean((res as any).isDifferentClinicConflict),
+            error: res.error,
+          };
         }}
         onActivate={async (key) => {
           if (isPreviewMode) {
@@ -199,12 +253,13 @@ function AppBootGate() {
     );
   }
 
-  if (!isSetupComplete) {
+  if (!isSetupComplete && !isExistingClinicLicense) {
     return (
       <FirstRunSetupWizard
         onSetupCompleted={() => refreshSetupStatus()}
         licenseKey={licenseData?.licenseKey}
         deviceId={deviceId}
+        setupAuthorizationToken={pendingSetupToken || undefined}
       />
     );
   }
@@ -257,7 +312,6 @@ function MainContent() {
     'statistics',
     'messages',
     'archives',
-    'backup',
     'settings',
     'users',
     'about_license',
@@ -287,7 +341,7 @@ function MainContent() {
       }
     }
     if (role === 'DOCTOR') {
-      if (['users', 'settings', 'backup'].includes(targetModule)) {
+      if (['users', 'settings'].includes(targetModule)) {
         alert(language === 'ar' ? 'هذا القسم مخصص لإدارة النظام فقط.' : 'Ce module est réservé exclusivement aux administrateurs.');
         return;
       }
@@ -302,7 +356,7 @@ function MainContent() {
         setActiveModule('dashboard');
       }
     } else if (role === 'DOCTOR') {
-      if (['users', 'settings', 'backup'].includes(activeModule)) {
+      if (['users', 'settings'].includes(activeModule)) {
         setActiveModule('dashboard');
       }
     }
@@ -318,6 +372,29 @@ function MainContent() {
 
   // Global modals state & coordination
   const [dataRefreshKey, setDataRefreshKey] = useState(0);
+  const [remoteSyncKey, setRemoteSyncKey] = useState(0);
+
+  useEffect(() => {
+    const unsub = window.electronAPI?.onRemoteSyncUpdate?.((evt) => {
+      if (evt?.type === 'device_revoked') {
+        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked'));
+        return;
+      }
+      if (evt?.type === 'clinic_data') {
+        void StorageRepository.init().then((res) => {
+          if (res?.success) {
+            window.dispatchEvent(new CustomEvent('mediflow_settings_changed'));
+            window.dispatchEvent(new CustomEvent('mediflow_data_imported'));
+            setRemoteSyncKey((k) => k + 1);
+            setDataRefreshKey((k) => k + 1);
+          }
+        });
+      }
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
   const [pendingQuickAction, setPendingQuickAction] = useState<
     'consultation' | 'appointment' | 'prescription' | 'document' | 'payment' | null
   >(null);
@@ -393,16 +470,14 @@ function MainContent() {
       const patients = StorageRepository.getPatients();
       if (patients.length === 0) {
         setPendingQuickAction(action);
-        setPatientModalNotice(
-          "Aucun patient enregistré. Veuillez d'abord créer un patient pour continuer ce workflow."
-        );
+        setPatientModalNotice(t('app.createPatientWorkflowNotice'));
         setPatientToEdit(null);
         setIsPatientModalOpen(true);
       } else {
         runAction();
       }
     },
-    [closeAllModals]
+    [closeAllModals, t]
   );
 
   const handleSavePatient = useCallback(
@@ -415,7 +490,7 @@ function MainContent() {
       }
 
       if (!res.success || !res.data) {
-        throw new Error(res.error || 'Erreur lors de l\'enregistrement du patient.');
+        throw new Error(res.error || t('app.patientSaveError'));
       }
 
       const newPatient = res.data;
@@ -482,14 +557,14 @@ function MainContent() {
       }
 
       if (!res.success) {
-        throw new Error(res.error || 'Erreur lors de l\'enregistrement de la consultation.');
+        throw new Error(res.error || t('app.consultationSaveError'));
       }
 
       setIsConsultationModalOpen(false);
       setConsultationToEdit(null);
       setDataRefreshKey((k) => k + 1);
     },
-    [consultationToEdit]
+    [consultationToEdit, t]
   );
 
   const handleOpenNewPrescription = useCallback((patientId?: string) => {
@@ -506,10 +581,9 @@ function MainContent() {
   }, [closeAllModals, checkPatientsAndRun]);
 
   const handleOpenNewAppointment = useCallback(() => {
-    checkPatientsAndRun('appointment', () => {
-      setIsAppointmentModalOpen(true);
-    });
-  }, [checkPatientsAndRun]);
+    closeAllModals();
+    setIsAppointmentModalOpen(true);
+  }, [closeAllModals]);
 
   const handleOpenNewDocument = useCallback((patientId?: string) => {
     if (patientId) {
@@ -592,7 +666,7 @@ function MainContent() {
       {
         id: 'general.command_palette',
         key: 'Ctrl+K',
-        label: 'Palette de commandes',
+        label: t('shortcuts.commandPalette'),
         category: 'general',
         action: () => setIsCommandPaletteOpen(true),
         context: 'global',
@@ -600,7 +674,7 @@ function MainContent() {
       {
         id: 'general.help',
         key: 'F1',
-        label: 'Aide Raccourcis clavier',
+        label: t('shortcuts.helpShortcuts'),
         category: 'general',
         action: () => setIsHelpModalOpen(true),
         context: 'global',
@@ -609,7 +683,7 @@ function MainContent() {
       {
         id: 'help_question',
         key: '?',
-        label: 'Aide Raccourcis clavier',
+        label: t('shortcuts.helpShortcuts'),
         category: 'general',
         action: () => setIsHelpModalOpen(true),
         context: 'global',
@@ -618,7 +692,7 @@ function MainContent() {
       {
         id: 'general.search_patients',
         key: 'F2',
-        label: 'Recherche patient',
+        label: t('shortcuts.searchPatient'),
         category: 'general',
         action: () => {
           const searchInput = document.getElementById('global-patient-search-input') as HTMLInputElement | null;
@@ -635,7 +709,7 @@ function MainContent() {
       {
         id: 'nav.dashboard',
         key: 'Ctrl+Alt+D',
-        label: 'Tableau de bord',
+        label: t('nav.dashboard'),
         category: 'navigation',
         action: () => setActiveModule('dashboard'),
         context: 'global',
@@ -643,7 +717,7 @@ function MainContent() {
       {
         id: 'nav.patients',
         key: 'Ctrl+Alt+P',
-        label: 'Patients',
+        label: t('nav.patients'),
         category: 'navigation',
         action: () => setActiveModule('patients'),
         context: 'global',
@@ -651,7 +725,7 @@ function MainContent() {
       {
         id: 'nav.consultations',
         key: 'Ctrl+Alt+C',
-        label: 'Consultations',
+        label: t('nav.consultations'),
         category: 'navigation',
         action: () => setActiveModule('consultations'),
         context: 'global',
@@ -659,7 +733,7 @@ function MainContent() {
       {
         id: 'nav.appointments',
         key: 'Ctrl+Alt+R',
-        label: 'Planning / Rendez-vous',
+        label: t('nav.appointments'),
         category: 'navigation',
         action: () => setActiveModule('appointments'),
         context: 'global',
@@ -667,7 +741,7 @@ function MainContent() {
       {
         id: 'nav.waiting_room',
         key: 'Ctrl+Alt+W',
-        label: "File d'attente",
+        label: t('nav.waitingRoom'),
         category: 'navigation',
         action: () => setActiveModule('waiting_room'),
         context: 'global',
@@ -675,7 +749,7 @@ function MainContent() {
       {
         id: 'nav.prescriptions',
         key: 'Ctrl+Alt+O',
-        label: 'Ordonnances',
+        label: t('nav.prescriptions'),
         category: 'navigation',
         action: () => {
           if (role === 'SECRETARY') {
@@ -689,7 +763,7 @@ function MainContent() {
       {
         id: 'nav.medications',
         key: 'Ctrl+Alt+E',
-        label: 'Médicaments',
+        label: t('nav.medications'),
         category: 'navigation',
         action: () => setActiveModule('medications'),
         context: 'global',
@@ -697,7 +771,7 @@ function MainContent() {
       {
         id: 'nav.documents',
         key: 'Ctrl+Alt+M',
-        label: 'Documents médicaux',
+        label: t('nav.documents'),
         category: 'navigation',
         action: () => setActiveModule('documents'),
         context: 'global',
@@ -705,7 +779,7 @@ function MainContent() {
       {
         id: 'nav.billing',
         key: 'Ctrl+Alt+F',
-        label: 'Caisse & Facturation',
+        label: t('nav.billing'),
         category: 'navigation',
         action: () => setActiveModule('billing'),
         context: 'global',
@@ -713,7 +787,7 @@ function MainContent() {
       {
         id: 'nav.statistics',
         key: 'Ctrl+Alt+S',
-        label: 'Statistiques',
+        label: t('nav.statistics'),
         category: 'navigation',
         action: () => setActiveModule('statistics'),
         context: 'global',
@@ -721,7 +795,7 @@ function MainContent() {
       {
         id: 'nav.messages',
         key: 'Ctrl+Alt+I',
-        label: 'Messages internes',
+        label: t('nav.messages'),
         category: 'navigation',
         action: () => setActiveModule('messages'),
         context: 'global',
@@ -729,7 +803,7 @@ function MainContent() {
       {
         id: 'nav.archives',
         key: 'Ctrl+Alt+A',
-        label: 'Archives',
+        label: t('nav.archives'),
         category: 'navigation',
         action: () => setActiveModule('archives'),
         context: 'global',
@@ -737,7 +811,7 @@ function MainContent() {
       {
         id: 'nav.settings',
         key: 'Ctrl+Alt+G',
-        label: 'Paramètres du cabinet',
+        label: t('nav.settings'),
         category: 'navigation',
         action: () => setActiveModule('settings'),
         context: 'global',
@@ -745,7 +819,7 @@ function MainContent() {
       {
         id: 'nav.users',
         key: 'Ctrl+Alt+U',
-        label: 'Gestion des utilisateurs',
+        label: t('nav.users'),
         category: 'navigation',
         action: () => {
           if (role !== 'ADMIN') {
@@ -762,7 +836,7 @@ function MainContent() {
       {
         id: 'action.contextual_create',
         key: 'Alt+N',
-        label: 'Création rapide contextuelle',
+        label: t('shortcuts.contextualCreate'),
         category: 'actions',
         action: () => {
           if (activeModule === 'patients') {
@@ -792,7 +866,7 @@ function MainContent() {
       {
         id: 'action.new_patient',
         key: 'Alt+P',
-        label: 'Nouveau patient',
+        label: t('shortcuts.newPatient'),
         category: 'actions',
         action: () => handleOpenNewPatient(),
         context: 'global',
@@ -800,7 +874,7 @@ function MainContent() {
       {
         id: 'action.new_consultation',
         key: 'Alt+C',
-        label: 'Nouvelle consultation',
+        label: t('shortcuts.newConsultation'),
         category: 'actions',
         action: () => handleOpenNewConsultation(),
         context: 'global',
@@ -808,7 +882,7 @@ function MainContent() {
       {
         id: 'action.new_appointment',
         key: 'Alt+R',
-        label: 'Nouveau rendez-vous',
+        label: t('shortcuts.newAppointment'),
         category: 'actions',
         action: () => handleOpenNewAppointment(),
         context: 'global',
@@ -816,7 +890,7 @@ function MainContent() {
       {
         id: 'action.new_prescription',
         key: 'Alt+O',
-        label: 'Nouvelle ordonnance',
+        label: t('shortcuts.newPrescription'),
         category: 'actions',
         action: () => {
           if (role === 'SECRETARY') {
@@ -830,11 +904,28 @@ function MainContent() {
       {
         id: 'action.call_next',
         key: 'Ctrl+Alt+Space',
-        label: 'Appeler patient suivant',
+        label: t('shortcuts.callNext'),
         category: 'actions',
         action: async () => {
           const res = await StorageRepository.callNextPatient();
           if (res.success && res.data) {
+            const clinicSettings = StorageRepository.getSettings();
+            if (clinicSettings.soundAlertsEnabled !== false) {
+              const allPatients = StorageRepository.getDatabase().patients;
+              const p = allPatients.find((pt) => pt.id === res.data!.patientId);
+              const displayName = p
+                ? `${p.lastName} ${p.firstName}`.trim()
+                : res.data.patientName?.trim() || undefined;
+              playPatientCallSound({
+                ticketNumber: res.data.ticketNumber,
+                patientName: displayName,
+                language: clinicSettings.language === 'ar' ? 'ar' : 'fr',
+                style: clinicSettings.callChimeStyle || 'hospital_pa',
+                announceVoice: clinicSettings.callVoiceAnnouncement ?? true,
+                soundEnabled: true,
+                callSignature: `${res.data.id}:${res.data.calledAt || ''}`,
+              });
+            }
             setDataRefreshKey((k) => k + 1);
           }
         },
@@ -854,6 +945,7 @@ function MainContent() {
     handleOpenNewPayment,
     activeModule,
     role,
+    t,
   ]);
 
   return (
@@ -901,6 +993,7 @@ function MainContent() {
             <div className="min-h-full min-w-0 max-w-7xl mx-auto">
               {activeModule === 'dashboard' && (
                 <DashboardView
+                  key={`dashboard-${remoteSyncKey}-${dataRefreshKey}`}
                   onNavigate={handleSelectModule}
                   onQuickAction={handleQuickAction}
                   onSelectPatient={handleOpenPatientProfile}
@@ -909,6 +1002,7 @@ function MainContent() {
 
               {activeModule === 'patients' && (
                 <PatientsView
+                  key={`patients-${remoteSyncKey}-${dataRefreshKey}`}
                   onOpenNewPatient={handleOpenNewPatient}
                   onEditPatient={handleEditPatient}
                   onSelectPatient={handleOpenPatientProfile}
@@ -921,6 +1015,7 @@ function MainContent() {
                   <AccessDeniedView role={role} />
                 ) : (
                   <ConsultationsView
+                    key={`consultations-${remoteSyncKey}-${dataRefreshKey}`}
                     onOpenNewConsultation={handleOpenNewConsultation}
                     onSelectPatient={handleOpenPatientProfile}
                     onNewPrescriptionForConsultation={(c) => handleOpenNewPrescription(c.patientId)}
@@ -929,42 +1024,44 @@ function MainContent() {
               )}
 
               {activeModule === 'prescriptions' && (
-                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <PrescriptionsView />
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <PrescriptionsView key={`prescriptions-${remoteSyncKey}-${dataRefreshKey}`} />
               )}
 
               {activeModule === 'medications' && (
-                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <MedicationsView />
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <MedicationsView key={`medications-${remoteSyncKey}-${dataRefreshKey}`} />
               )}
 
               {activeModule === 'appointments' && (
                 <AppointmentsView
+                  key={`appointments-${remoteSyncKey}-${dataRefreshKey}`}
                   onOpenConsultationForPatient={handleOpenNewConsultation}
                 />
               )}
 
               {activeModule === 'waiting_room' && (
                 <WaitingRoomView
+                  key={`waiting-${remoteSyncKey}-${dataRefreshKey}`}
                   onOpenConsultationForPatient={handleOpenNewConsultation}
                 />
               )}
 
               {activeModule === 'documents' && (
-                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <MedicalDocumentsView />
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <MedicalDocumentsView key={`documents-${remoteSyncKey}-${dataRefreshKey}`} />
               )}
 
-              {activeModule === 'billing' && <BillingView />}
+              {activeModule === 'billing' && <BillingView key={`billing-${remoteSyncKey}-${dataRefreshKey}`} />}
 
               {activeModule === 'statistics' && (
-                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <StatisticsView />
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <StatisticsView key={`stats-${remoteSyncKey}-${dataRefreshKey}`} />
               )}
 
-              {activeModule === 'messages' && <InternalMessagesView />}
+              {activeModule === 'messages' && <InternalMessagesView key={`messages-${remoteSyncKey}-${dataRefreshKey}`} />}
 
               {activeModule === 'archives' && (
-                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <ArchivesView />
+                role === 'SECRETARY' ? <AccessDeniedView role={role} /> : <ArchivesView key={`archives-${remoteSyncKey}-${dataRefreshKey}`} />
               )}
 
-              {(activeModule === 'settings' || activeModule === 'backup') && (
+              {activeModule === 'settings' && (
                 role !== 'ADMIN' ? <AccessDeniedView role={role || 'USER'} /> : <SettingsView />
               )}
 
@@ -1018,7 +1115,7 @@ function MainContent() {
         onOpenNewPatient={() => {
           setIsConsultationModalOpen(false);
           setPatientToEdit(null);
-          setPatientModalNotice("Veuillez créer ce patient pour continuer la consultation.");
+          setPatientModalNotice(t('app.createPatientConsultationNotice'));
           setPendingQuickAction('consultation');
           setIsPatientModalOpen(true);
         }}

@@ -58,7 +58,7 @@ export interface UsbScannerStatusData {
 }
 
 export const UsbScannerSettingsCard = React.memo(() => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
 
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<UsbScannerStatusData | null>(null);
@@ -293,7 +293,7 @@ export const UsbScannerSettingsCard = React.memo(() => {
   const hasIp = Boolean(data?.selectedIp);
 
   return (
-    <div className="bg-white dark:bg-slate-900 p-4 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 text-xs text-slate-900 dark:text-slate-100">
+    <div dir={dir} className="bg-white dark:bg-slate-900 p-4 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 text-xs text-slate-900 dark:text-slate-100">
       {/* Compact Header */}
       <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
         <div className="text-start">
@@ -313,14 +313,14 @@ export const UsbScannerSettingsCard = React.memo(() => {
           <div className="space-y-1">
             <label className="text-[10px] text-slate-500 dark:text-slate-400">{t('usbScanner.pcId')}</label>
             <div className="flex items-center gap-2">
-              <input type="text" value={data?.installationReference || '—'} readOnly className="font-mono text-xs w-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-2 rounded border border-slate-200 dark:border-slate-700" />
-              <button onClick={handleCopyReference} className="px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-bold">{t('usbScanner.copy')}</button>
+              <input type="text" dir="ltr" value={data?.installationReference || '—'} readOnly className="font-mono text-xs w-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-2 rounded border border-slate-200 dark:border-slate-700" />
+              <button onClick={handleCopyReference} className="px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-bold">{copiedRef ? t('common.copied') : t('usbScanner.copy')}</button>
             </div>
           </div>
           <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-400">
              <span>{t('usbScanner.usbStatus', 'État de connexion')}: <span className={hasUsbConnected ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-slate-500 dark:text-slate-400'}>{hasUsbConnected ? t('usbScanner.connected') : t('usbScanner.notDetected')}</span></span>
-             <span>{t('usbScanner.ipLabel', 'Adresse IP locale')}: {data?.selectedIp || '—'}</span>
-             <span>{t('usbScanner.portLabel', 'Port')}: {data?.serverPort || 3000}</span>
+             <span>{t('usbScanner.ipLabel', 'Adresse IP locale')}: <span dir="ltr">{data?.selectedIp || '—'}</span></span>
+             <span>{t('usbScanner.portLabel', 'Port')}: <span dir="ltr">{data?.serverPort || 3000}</span></span>
           </div>
         </div>
 
@@ -339,8 +339,8 @@ export const UsbScannerSettingsCard = React.memo(() => {
                  <button onClick={handleGeneratePairingCode} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded text-[11px] cursor-pointer">{t('usbScanner.generateCodeBtn')}</button>
                ) : (
                  <div className="bg-white dark:bg-slate-900 p-2 border border-slate-200 dark:border-slate-700 rounded font-mono text-center">
-                    <p className="text-2xl font-black text-blue-900 dark:text-blue-400 tracking-widest">{data?.activePairingCode?.code}</p>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400">{t('usbScanner.codeExpiresIn')} {formatCountdown(countdown || 0)}</p>
+                    <p dir="ltr" className="text-2xl font-black text-blue-900 dark:text-blue-400 tracking-widest">{data?.activePairingCode?.code}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">{t('usbScanner.codeExpiresIn')} <span dir="ltr">{formatCountdown(countdown || 0)}</span></p>
                  </div>
                )}
              </div>

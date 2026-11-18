@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileImage,
   Plus,
@@ -10,6 +10,8 @@ import {
   X,
   Upload,
   AlertCircle,
+  Cloud,
+  RefreshCw,
 } from 'lucide-react';
 import { Patient, MedicalAttachment, ImagingModality } from '../../types';
 import { StorageRepository } from '../../services/storage';
@@ -31,9 +33,14 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   const [attachments, setAttachments] = useState<MedicalAttachment[]>(() =>
     StorageRepository.getMedicalAttachments(patient.id, consultationId)
   );
+  const [thumbnailUrls, setThumbnailUrls] = useState<Record<string, string>>({});
 
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<MedicalAttachment | null>(null);
+  const [previewResolvedUrl, setPreviewResolvedUrl] = useState<string | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   // Form states
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -53,6 +60,78 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   const refreshList = () => {
     setAttachments(StorageRepository.getMedicalAttachments(patient.id, consultationId));
     onRefresh?.();
+  };
+
+  useEffect(() => {
+    setAttachments(StorageRepository.getMedicalAttachments(patient.id, consultationId));
+  }, [patient.id, consultationId]);
+
+  // Lazily resolve signed URLs for cloud-stored image thumbnails
+  useEffect(() => {
+    let cancelled = false;
+    const cloudImages = attachments.filter(
+      (att) =>
+        att.storagePath &&
+        !att.dataUrl &&
+        !att.fileType.includes('pdf') &&
+        !thumbnailUrls[att.id]
+    );
+    if (cloudImages.length === 0) return;
+
+    (async () => {
+      const updates: Record<string, string> = {};
+      for (const att of cloudImages) {
+        try {
+          const url = await StorageRepository.resolveMedicalAttachmentUrl(att);
+          if (url && !cancelled) {
+            updates[att.id] = url;
+          }
+        } catch {}
+      }
+      if (!cancelled && Object.keys(updates).length > 0) {
+        setThumbnailUrls((prev) => ({ ...prev, ...updates }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [attachments, thumbnailUrls]);
+
+  const handleOpenPreview = async (att: MedicalAttachment) => {
+    setPreviewAttachment(att);
+    setPreviewError(null);
+    if (att.dataUrl) {
+      setPreviewResolvedUrl(att.dataUrl);
+      setIsLoadingPreview(false);
+      return;
+    }
+    if (thumbnailUrls[att.id] && !att.fileType.includes('pdf')) {
+      setPreviewResolvedUrl(thumbnailUrls[att.id]);
+      setIsLoadingPreview(false);
+      return;
+    }
+    setPreviewResolvedUrl(null);
+    setIsLoadingPreview(true);
+    try {
+      const resolved = await StorageRepository.resolveMedicalAttachmentUrl(att);
+      if (resolved) {
+        setPreviewResolvedUrl(resolved);
+      } else {
+        setPreviewError(t('imaging.cloudUrlError', 'Impossible de charger le document sécurisé.'));
+      }
+    } catch {
+      setPreviewError(t('imaging.cloudUrlError', 'Impossible de charger le document sécurisé.'));
+    } finally {
+      setIsLoadingPreview(false);
+    }
+  };
+
+  const handleClosePreview = () => {
+    setPreviewAttachment(null);
+    setPreviewResolvedUrl(null);
+    setPreviewError(null);
+    setIsLoadingPreview(false);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -75,6 +154,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
   const handleSaveUpload = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploading) return;
     setError(null);
 
     if (!selectedFile || !fileBase64) {
@@ -87,33 +167,38 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
       return;
     }
 
-    const res = await StorageRepository.addMedicalAttachment({
-      patientId: patient.id,
-      consultationId: linkedConsultationId || undefined,
-      fileName: selectedFile.name,
-      originalName: selectedFile.name,
-      fileType: selectedFile.type || 'image/jpeg',
-      fileSize: selectedFile.size,
-      dataUrl: fileBase64,
-      examinationDate: examinationDate || new Date().toISOString().slice(0, 10),
-      modality,
-      anatomicalRegion: anatomicalRegion.trim(),
-      description: description.trim() || undefined,
-      reportText: reportText.trim() || undefined,
-    });
+    setIsUploading(true);
+    try {
+      const res = await StorageRepository.addMedicalAttachment({
+        patientId: patient.id,
+        consultationId: linkedConsultationId || undefined,
+        fileName: selectedFile.name,
+        originalName: selectedFile.name,
+        fileType: selectedFile.type || 'image/jpeg',
+        fileSize: selectedFile.size,
+        dataUrl: fileBase64,
+        examinationDate: examinationDate || new Date().toISOString().slice(0, 10),
+        modality,
+        anatomicalRegion: anatomicalRegion.trim(),
+        description: description.trim() || undefined,
+        reportText: reportText.trim() || undefined,
+      });
 
-    if (!res.success) {
-      setError(res.error || t('common.error', "Erreur lors de l'enregistrement de l'imagerie."));
-      return;
+      if (!res.success) {
+        setError(res.error || t('common.error', "Erreur lors de l'enregistrement de l'imagerie."));
+        return;
+      }
+
+      setIsUploadModalOpen(false);
+      setSelectedFile(null);
+      setFileBase64('');
+      setAnatomicalRegion('');
+      setDescription('');
+      setReportText('');
+      refreshList();
+    } finally {
+      setIsUploading(false);
     }
-
-    setIsUploadModalOpen(false);
-    setSelectedFile(null);
-    setFileBase64('');
-    setAnatomicalRegion('');
-    setDescription('');
-    setReportText('');
-    refreshList();
   };
 
   const handleDelete = async (id: string) => {
@@ -182,6 +267,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {attachments.map((att) => {
             const isPdf = att.fileType.includes('pdf');
+            const thumbSrc = att.dataUrl || thumbnailUrls[att.id] || null;
 
             return (
               <div
@@ -190,7 +276,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
               >
                 {/* Thumbnail / Preview Area */}
                 <div
-                  onClick={() => setPreviewAttachment(att)}
+                  onClick={() => void handleOpenPreview(att)}
                   className="h-36 bg-slate-950 flex items-center justify-center relative cursor-pointer overflow-hidden group-hover:opacity-95 transition"
                 >
                   {isPdf ? (
@@ -198,12 +284,19 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                       <FileText className="w-10 h-10 text-rose-400" />
                       <span className="text-xs font-mono font-bold">PDF</span>
                     </div>
-                  ) : att.dataUrl ? (
+                  ) : thumbSrc ? (
                     <img
-                      src={att.dataUrl}
+                      src={thumbSrc}
                       alt={att.anatomicalRegion}
                       className="w-full h-full object-cover"
                     />
+                  ) : att.storagePath ? (
+                    <div className="flex flex-col items-center gap-1.5 text-indigo-300">
+                      <Cloud className="w-8 h-8 text-indigo-400" />
+                      <span className="text-[10px] font-bold">
+                        {t('imaging.cloudStoredBadge', 'Stockage Cloud Sécurisé')}
+                      </span>
+                    </div>
                   ) : (
                     <FileImage className="w-12 h-12 text-slate-600" />
                   )}
@@ -211,6 +304,16 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   <div className="absolute top-2 start-2 bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
                     {modalityLabels[att.modality] || att.modality}
                   </div>
+
+                  {att.storagePath && (
+                    <div
+                      title={t('imaging.cloudStoredBadge', 'Stockage Cloud Sécurisé')}
+                      className="absolute top-2 end-2 bg-indigo-600/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1"
+                    >
+                      <Cloud className="w-2.5 h-2.5" />
+                      <span>Cloud</span>
+                    </div>
+                  )}
 
                   <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-2 transition">
                     <span className="p-2 rounded-full bg-white/20 text-white backdrop-blur-xs hover:bg-white/40">
@@ -225,7 +328,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                     <div className="font-extrabold text-slate-900 dark:text-white flex items-center justify-between">
                       <span className="truncate">{att.anatomicalRegion}</span>
                       <span dir="ltr" className="text-[10px] text-slate-400 font-mono">
-                        {Math.round(att.fileSize / 1024)} Ko
+                        {Math.round(att.fileSize / 1024)} {language === 'ar' ? 'ك.ب' : 'Ko'}
                       </span>
                     </div>
 
@@ -244,7 +347,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
                     <button
                       type="button"
-                      onClick={() => setPreviewAttachment(att)}
+                      onClick={() => void handleOpenPreview(att)}
                       className="text-blue-600 dark:text-blue-400 text-xs font-bold hover:underline flex items-center gap-1 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
@@ -308,7 +411,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                 />
                 {selectedFile && (
                   <span dir="ltr" className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold block mt-1">
-                    ✓ {selectedFile.name} ({Math.round(selectedFile.size / 1024)} Ko)
+                    ✓ {selectedFile.name} ({Math.round(selectedFile.size / 1024)} {language === 'ar' ? 'ك.ب' : 'Ko'})
                   </span>
                 )}
               </div>
@@ -390,7 +493,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder={t('imaging.description', 'Description / Indication clinique...')}
+                  placeholder={t('imaging.descriptionPlaceholder', 'Description / Indication clinique...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -403,7 +506,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                   rows={2}
                   value={reportText}
                   onChange={(e) => setReportText(e.target.value)}
-                  placeholder={t('imaging.report', 'Compte-rendu médical / Interprétation...')}
+                  placeholder={t('imaging.reportPlaceholder', 'Compte-rendu médical / Interprétation...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -411,16 +514,19 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
+                  disabled={isUploading}
                   onClick={() => setIsUploadModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+                  className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {t('common.cancel', 'Annuler')}
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer"
+                  disabled={isUploading}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
-                  {t('common.save', "Enregistrer l'imagerie")}
+                  {isUploading && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{t('imaging.saveBtn', "Enregistrer l'imagerie")}</span>
                 </button>
               </div>
             </form>
@@ -449,10 +555,12 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                {previewAttachment.dataUrl && (
+                {(previewResolvedUrl || previewAttachment.dataUrl) && (
                   <a
-                    href={previewAttachment.dataUrl}
+                    href={previewResolvedUrl || previewAttachment.dataUrl}
                     download={previewAttachment.originalName}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                     title={t('imaging.download', 'Télécharger')}
                   >
@@ -461,7 +569,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => setPreviewAttachment(null)}
+                  onClick={handleClosePreview}
                   className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-white cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -469,21 +577,31 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 flex flex-col items-center bg-slate-950">
-              {previewAttachment.fileType.includes('pdf') ? (
+            <div className="flex-1 overflow-y-auto p-4 flex flex-col items-center justify-center bg-slate-950 min-h-[260px]">
+              {isLoadingPreview ? (
+                <div className="flex flex-col items-center gap-2 text-slate-300 text-xs py-12">
+                  <RefreshCw className="w-6 h-6 animate-spin text-indigo-400" />
+                  <span>{t('imaging.loadingPreview', 'Chargement sécurisé du document...')}</span>
+                </div>
+              ) : previewError ? (
+                <div className="text-rose-300 text-xs flex items-center gap-2 py-12">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{previewError}</span>
+                </div>
+              ) : previewAttachment.fileType.includes('pdf') && previewResolvedUrl ? (
                 <iframe
-                  src={previewAttachment.dataUrl}
+                  src={previewResolvedUrl}
                   className="w-full h-[65vh] rounded-lg border border-slate-800"
                   title="PDF Preview"
                 />
-              ) : previewAttachment.dataUrl ? (
+              ) : previewResolvedUrl ? (
                 <img
-                  src={previewAttachment.dataUrl}
+                  src={previewResolvedUrl}
                   alt={previewAttachment.anatomicalRegion}
                   className="max-h-[68vh] object-contain rounded-lg shadow-xl"
                 />
               ) : (
-                <div className="text-white text-xs">{t('common.preview', 'Aperçu non disponible.')}</div>
+                <div className="text-white text-xs">{t('imaging.previewUnavailable', 'Aperçu non disponible.')}</div>
               )}
             </div>
 

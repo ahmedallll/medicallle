@@ -41,9 +41,12 @@ export interface ClinicDevice {
   clinicId: string;
   deviceId: string;
   userId?: string | null;
+  lastUsername?: string | null;
+  lastUserDisplayName?: string | null;
   deviceName: string;
   registeredAt: string;
   lastActivityAt: string;
+  lastVerifiedAt?: string | null;
   status: 'active' | 'revoked';
   createdAt: string;
 }
@@ -66,6 +69,13 @@ export interface LicenseVerifyResult {
   isOfflineGrace?: boolean;
   isOfflineGraceExpired?: boolean;
   isRevoked?: boolean;
+  isUnavailable?: boolean;
+  isDifferentClinicConflict?: boolean;
+  isDeviceLimitReached?: boolean;
+  maxDevices?: number | null;
+  activeDevices?: number | null;
+  isDeviceRegistered?: boolean;
+  setupAuthorizationToken?: string;
   licenseData?: LicenseData;
   isExistingClinic?: boolean;
   isNewClinic?: boolean;
@@ -77,14 +87,14 @@ export interface LicenseVerifyResult {
 export interface ElectronAPI {
   isElectron: boolean;
   initDatabase: () => Promise<{ success: boolean; isEmpty?: boolean; isNewDatabase?: boolean; error?: string }>;
-  getDatabase: () => Promise<{ success: boolean; data?: DatabaseSchema; error?: string }>;
-  saveDatabase: (db: DatabaseSchema) => Promise<{ success: boolean; error?: string }>;
+  getDatabase: () => Promise<{ success: boolean; data?: DatabaseSchema; isRevoked?: boolean; authExpired?: boolean; syncWarning?: string; error?: string }>;
+  saveDatabase: (db: DatabaseSchema) => Promise<{ success: boolean; synced?: boolean; pendingSync?: boolean; syncError?: string; isRevoked?: boolean; authExpired?: boolean; version?: number; error?: string }>;
   exportBackup: () => Promise<{ success: boolean; data?: string; error?: string }>;
   restoreBackup: (jsonString: string) => Promise<{ success: boolean; data?: DatabaseSchema; error?: string }>;
   getDatabaseHealth: () => Promise<{ success: boolean; health?: ElectronDatabaseHealth; error?: string }>;
-  archiveRecord: (module: string, id: string, userId?: string, reason?: string) => Promise<{ success: boolean; data?: any; error?: string }>;
-  restoreRecord: (module: string, id: string, userId?: string) => Promise<{ success: boolean; data?: any; error?: string }>;
-  permanentDeleteRecord: (module: string, id: string, userRole?: string) => Promise<{ success: boolean; error?: string }>;
+  archiveRecord: (module: string, id: string, userId?: string, reason?: string) => Promise<{ success: boolean; data?: any; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
+  restoreRecord: (module: string, id: string, userId?: string) => Promise<{ success: boolean; data?: any; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
+  permanentDeleteRecord: (module: string, id: string, userRole?: string) => Promise<{ success: boolean; synced?: boolean; pendingSync?: boolean; isRevoked?: boolean; error?: string }>;
   canDeleteRecord: (module: string, id: string) => Promise<{ canDelete: boolean; reason?: string }>;
   getArchivedRecords: (moduleName?: string) => Promise<{ success: boolean; results?: any[]; error?: string }>;
   exportRawRecovery: () => Promise<{ success: boolean; data?: string; error?: string }>;
@@ -129,6 +139,50 @@ export interface ElectronAPI {
   getStoredLicense?: () => Promise<{ success: boolean; licenseData: LicenseData | null }>;
   saveStoredLicense?: (data: Partial<LicenseData>) => Promise<{ success: boolean; licenseData?: LicenseData; error?: string }>;
   clearStoredLicense?: () => Promise<{ success: boolean; error?: string }>;
+  resetCurrentDevice?: (payload: {
+    token: string;
+    confirmation: string;
+  }) => Promise<{
+    success: boolean;
+    deviceId?: string;
+    clearedAt?: string;
+    isSyncError?: boolean;
+    isForbidden?: boolean;
+    isRevoked?: boolean;
+    authExpired?: boolean;
+    pendingCount?: number;
+    error?: string;
+  }>;
+  resetLocalClinicProfile?: (payload: {
+    confirmation: string;
+  }) => Promise<{
+    success: boolean;
+    deviceId?: string;
+    clearedAt?: string;
+    dbPath?: string;
+    backupPath?: string;
+    sqliteBackupPath?: string;
+    jsonBackupPath?: string;
+    assetsBackupDir?: string;
+    isBackupError?: boolean;
+    isSqliteCloseError?: boolean;
+    error?: string;
+  }>;
+  resetLocalClinic?: (payload: {
+    confirmation: string;
+  }) => Promise<{
+    success: boolean;
+    deviceId?: string;
+    clearedAt?: string;
+    dbPath?: string;
+    backupPath?: string;
+    sqliteBackupPath?: string;
+    jsonBackupPath?: string;
+    assetsBackupDir?: string;
+    isBackupError?: boolean;
+    isSqliteCloseError?: boolean;
+    error?: string;
+  }>;
   activateLicense?: (payload: { licenseKey: string; deviceName?: string }) => Promise<LicenseVerifyResult>;
   verifyLicense?: () => Promise<LicenseVerifyResult>;
   authorizeClinicDevice?: (payload: {
@@ -140,17 +194,100 @@ export interface ElectronAPI {
   }) => Promise<{
     success: boolean;
     token?: string;
+    temporaryToken?: string;
+    mustChangePassword?: boolean;
+    message?: string;
     session?: any;
     user?: any;
     clinic?: any;
+    licenseData?: LicenseData;
     databaseData?: any;
     isRevoked?: boolean;
+    isDifferentClinicConflict?: boolean;
     error?: string;
   }>;
   getClinicDevices?: (token: string) => Promise<{ success: boolean; devices?: ClinicDevice[]; error?: string }>;
   revokeClinicDevice?: (token: string, deviceId: string) => Promise<{ success: boolean; error?: string }>;
   getClinicInfo?: (licenseKey: string) => Promise<{ success: boolean; clinic?: ClinicInfo | null; error?: string }>;
-  getClinicConnectionStatus?: () => Promise<{ connected: boolean; mode: string; backendUrl: string | null; isPackaged: boolean; error?: string | null }>;
+  getClinicConnectionStatus?: () => Promise<{
+    connected: boolean;
+    mode: 'local' | 'remote';
+    provider?: 'local' | 'express' | 'supabase';
+    backendUrl: string | null;
+    supabaseUrl?: string | null;
+    supabaseHostname?: string | null;
+    configSource?: string | null;
+    isExplicitOverride?: boolean;
+    overrideReason?: string | null;
+    status?: string;
+    error?: string;
+  }>;
+  getClinicSyncStatus?: () => Promise<{
+    success: boolean;
+    mode: 'local' | 'remote';
+    provider?: 'local' | 'express' | 'supabase';
+    isRemote: boolean;
+    supabaseUrl?: string | null;
+    supabaseHostname?: string | null;
+    configSource?: string | null;
+    isExplicitOverride?: boolean;
+    overrideReason?: string | null;
+    configError?: string | null;
+    pendingCount: number;
+    items: any[];
+  }>;
+  flushPendingSync?: () => Promise<{ success: boolean; flushedCount?: number; remainingCount?: number; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
+  uploadMedicalAttachment?: (payload: {
+    patientId: string;
+    attachmentId: string;
+    fileName: string;
+    mimeType: string;
+    dataUrl: string;
+  }) => Promise<{ success: boolean; fallbackLocal?: boolean; storageBucket?: string; storagePath?: string; error?: string }>;
+  getMedicalAttachmentUrl?: (storagePath: string) => Promise<{ success: boolean; fallbackLocal?: boolean; signedUrl?: string; expiresIn?: number; error?: string }>;
+  deleteMedicalAttachment?: (storagePath: string) => Promise<{ success: boolean; error?: string }>;
+  previewSupabaseMigration?: (payload: { supabaseUrl: string; supabasePublishableKey: string }) => Promise<{
+    success: boolean;
+    canMigrate?: boolean;
+    conflict?: boolean;
+    existingClinic?: { id: string; clinicName: string; doctorName: string; createdAt: string } | null;
+    licenseKey?: string;
+    licenseValid?: boolean;
+    licenseWarning?: string | null;
+    localSummary?: {
+      clinicName: string;
+      patientsCount: number;
+      consultationsCount: number;
+      prescriptionsCount: number;
+      appointmentsCount: number;
+      attachmentsCount: number;
+      usersCount: number;
+    };
+    migrationAuthorizationToken?: string;
+    error?: string;
+  }>;
+  migrateToSupabase?: (payload: {
+    supabaseUrl: string;
+    supabasePublishableKey: string;
+    adminUsername: string;
+    adminPassword: string;
+    deviceName?: string;
+    migrationAuthorizationToken?: string;
+  }) => Promise<{
+    success: boolean;
+    conflict?: boolean;
+    clinicId?: string;
+    clinic?: any;
+    token?: string;
+    session?: any;
+    backupPath?: string;
+    configPath?: string;
+    migratedMembersCount?: number;
+    uploadedAttachmentsCount?: number;
+    version?: number;
+    error?: string;
+  }>;
+  onRemoteSyncUpdate?: (callback: (data: { type: 'clinic_data' | 'device_revoked'; version?: number; deviceId?: string }) => void) => () => void;
 
   // Authentication & Password Recovery methods
   checkSetupStatus?: () => Promise<{ isInitialized: boolean; isSetupComplete: boolean; userCount: number; credCount?: number }>;

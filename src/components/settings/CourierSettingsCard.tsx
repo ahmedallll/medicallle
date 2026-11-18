@@ -85,7 +85,7 @@ export const CourierSettingsCard = React.memo(() => {
       // Test connection
       const testRes = window.electronAPI && typeof window.electronAPI.courierTestConnection === 'function'
         ? await window.electronAPI.courierTestConnection('yalidine')
-        : { success: false, error: 'Fonction de test non disponible.' };
+        : { success: false, error: t('courier.testUnavailable') };
       if (testRes.success) {
         setYalidineStatus('success');
         setYalidineMessage(testRes.message || t('courier.status.connected'));
@@ -104,7 +104,7 @@ export const CourierSettingsCard = React.memo(() => {
     try {
       if (!window.electronAPI || typeof window.electronAPI.courierRemoveCredentials !== 'function') {
         setYalidineStatus('error');
-        setYalidineMessage('Suppression sécurisée indisponible.');
+        setYalidineMessage(t('courier.removeUnavailable'));
         return;
       }
 
@@ -112,17 +112,17 @@ export const CourierSettingsCard = React.memo(() => {
         const res = await window.electronAPI.courierRemoveCredentials('yalidine');
         if (!res || !res.success) {
           setYalidineStatus('error');
-          setYalidineMessage(res?.error || 'Échec de la suppression des identifiants Yalidine.');
+          setYalidineMessage(res?.error || t('courier.yalidineRemoveFailed'));
           return;
         }
       }
       setYalidineId('');
       setYalidineToken('');
       setYalidineStatus('idle');
-      setYalidineMessage('Identifiants Yalidine supprimés.');
+      setYalidineMessage(t('courier.yalidineRemoved'));
     } catch (err: any) {
       setYalidineStatus('error');
-      setYalidineMessage(err?.message || 'Erreur lors de la suppression.');
+      setYalidineMessage(err?.message || t('courier.removeError'));
     }
   };
 
@@ -138,40 +138,40 @@ export const CourierSettingsCard = React.memo(() => {
 
     if (!creds.tenantId || !creds.apiKey) {
       setZrStatus('error');
-      setZrMessage('Veuillez saisir à la fois le Tenant ID et la clé API ZR Express.');
+      setZrMessage(t('courier.zrMissingCredentials'));
       return;
     }
 
     try {
       if (!window.electronAPI || typeof window.electronAPI.courierSaveCredentials !== 'function') {
         setZrStatus('insecure');
-        setZrMessage('Stockage sécurisé Electron indisponible.');
+        setZrMessage(t('courier.status.insecure'));
         return;
       }
 
       const saveRes = await window.electronAPI.courierSaveCredentials('zr_express', creds);
       if (!saveRes.success) {
         setZrStatus('error');
-        setZrMessage(saveRes.error || 'Échec de l’enregistrement des identifiants.');
+        setZrMessage(saveRes.error || t('courier.zrSaveFailed'));
         return;
       }
 
       // Test connection
       const testRes = window.electronAPI && typeof window.electronAPI.courierTestConnection === 'function'
         ? await window.electronAPI.courierTestConnection('zr_express')
-        : { success: false, error: 'Fonction de test non disponible.' };
+        : { success: false, error: t('courier.testUnavailable') };
 
       if (testRes.success) {
         setZrStatus('success');
-        setZrMessage(testRes.message || 'ZR Express connecté avec succès.');
+        setZrMessage(testRes.message || t('courier.zrConnected'));
         setZrApiKey('');
       } else {
         setZrStatus('error');
-        setZrMessage(testRes.error || 'Échec du test de connexion ZR Express.');
+        setZrMessage(testRes.error || t('courier.zrTestFailed'));
       }
     } catch (err: any) {
       setZrStatus('error');
-      setZrMessage(err?.message || 'Erreur lors de l’enregistrement ZR Express.');
+      setZrMessage(err?.message || t('courier.zrSaveError'));
     }
   };
 
@@ -179,7 +179,7 @@ export const CourierSettingsCard = React.memo(() => {
     try {
       if (!window.electronAPI || typeof window.electronAPI.courierRemoveCredentials !== 'function') {
         setZrStatus('error');
-        setZrMessage('Suppression sécurisée indisponible.');
+        setZrMessage(t('courier.removeUnavailable'));
         return;
       }
 
@@ -187,17 +187,17 @@ export const CourierSettingsCard = React.memo(() => {
         const res = await window.electronAPI.courierRemoveCredentials('zr_express');
         if (!res || !res.success) {
           setZrStatus('error');
-          setZrMessage(res?.error || 'Échec de la suppression des identifiants ZR Express.');
+          setZrMessage(res?.error || t('courier.zrRemoveFailed'));
           return;
         }
       }
       setZrTenantId('');
       setZrApiKey('');
       setZrStatus('idle');
-      setZrMessage('Identifiants ZR Express supprimés.');
+      setZrMessage(t('courier.zrRemoved'));
     } catch (err: any) {
       setZrStatus('error');
-      setZrMessage(err?.message || 'Erreur lors de la suppression.');
+      setZrMessage(err?.message || t('courier.removeError'));
     }
   };
 

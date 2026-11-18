@@ -26,33 +26,105 @@ import {
   Keyboard,
   Library,
   ShieldAlert,
+  ChevronRight,
+  ArrowLeft,
+  Cloud,
+  CloudUpload,
+  Lock,
+  Volume2,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
 import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { MedicineCatalogueService, CatalogueStats } from '../../services/medicineCatalogueService';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
-import { ClinicSettings, MedicalAct } from '../../types';
+import { ClinicSettings, MedicalAct, CallChimeStyle } from '../../types';
+import { playPatientCallSound } from '../../utils/audio';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { FranceFlag, AlgeriaFlag } from '../common/FlagIcons';
 import { useTheme } from '../../context/ThemeContext';
 import { formatDZD } from '../../utils/formatters';
 import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
 import { MedicalLibraryCard } from './MedicalLibraryCard';
 import { SecuritySettingsCard } from './SecuritySettingsCard';
+import { PaperSizeSelector } from '../common/PaperSizeSelector';
+import {
+  getMedicalDocumentPaperSize,
+  getPrescriptionPaperSize,
+} from '../../utils/printLayout';
+import {
+  DEFAULT_MEDICAL_SPECIALTY,
+  CUSTOM_SPECIALTY_VALUE,
+  CUSTOM_SPECIALTY_LABELS,
+  MEDICAL_SPECIALTY_GROUPS,
+  findPredefinedSpecialty,
+  resolveSpecialtyFieldState,
+  getSpecialtyDisplayLabel,
+} from '../../constants/medicalSpecialties';
+
+function isClientSecretSupabaseKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (!trimmed) return false;
+  if (/^sb_secret_/i.test(trimmed) || /service_role/i.test(trimmed)) return true;
+  const parts = trimmed.split('.');
+  if (parts.length === 3) {
+    try {
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payload = JSON.parse(atob(b64));
+      if (payload?.role === 'service_role') return true;
+    } catch {}
+  }
+  return false;
+}
 
 export const SettingsView: React.FC = () => {
-  const { t, language, setLanguage } = useTranslation();
+  const { t, language, setLanguage, dir } = useTranslation();
+  const { role, currentUser: authUser } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   const [settings, setSettings] = useState<ClinicSettings>(() =>
     StorageRepository.getSettings()
   );
+  const [isCustomSpecialty, setIsCustomSpecialty] = useState<boolean>(() =>
+    resolveSpecialtyFieldState(StorageRepository.getSettings().specialty).isCustom
+  );
+  const [customSpecialty, setCustomSpecialty] = useState<string>(() =>
+    resolveSpecialtyFieldState(StorageRepository.getSettings().specialty).customText
+  );
   const [medicalActs, setMedicalActs] = useState<MedicalAct[]>(() =>
     StorageRepository.getMedicalActs()
   );
 
-  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'library' | 'catalogue' | 'printing' | 'shortcuts' | 'backup' | 'system' | 'security'>('clinic');
+  const updateClinicSettings = (patch: Partial<ClinicSettings>) => {
+    setSettings((prev) => {
+      const next: ClinicSettings = {
+        ...prev,
+        language,
+        ...patch,
+      };
+      void StorageRepository.saveSettings(next);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const syncFromStorage = () => {
+      const latest = StorageRepository.getSettings();
+      setSettings(latest);
+      const specState = resolveSpecialtyFieldState(latest.specialty);
+      setIsCustomSpecialty(specState.isCustom);
+      setCustomSpecialty(specState.customText);
+    };
+    window.addEventListener('mediflow_settings_changed', syncFromStorage);
+    window.addEventListener('mediflow_data_imported', syncFromStorage);
+    return () => {
+      window.removeEventListener('mediflow_settings_changed', syncFromStorage);
+      window.removeEventListener('mediflow_data_imported', syncFromStorage);
+    };
+  }, []);
+
+  const [activeTab, setActiveTab] = useState<'clinic' | 'acts' | 'library' | 'catalogue' | 'printing' | 'shortcuts' | 'backup' | 'system' | 'security' | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -77,6 +149,74 @@ export const SettingsView: React.FC = () => {
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoSuccessMessage, setLogoSuccessMessage] = useState<string | null>(null);
 
+  // Cloud Sync & Local-to-Supabase Migration state
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<{
+    mode: 'local' | 'remote';
+    provider?: 'local' | 'express' | 'supabase';
+    isRemote: boolean;
+    supabaseUrl?: string | null;
+    supabaseHostname?: string | null;
+    configSource?: string | null;
+    isExplicitOverride?: boolean;
+    pendingCount: number;
+  } | null>(null);
+  const [migSupabaseUrl, setMigSupabaseUrl] = useState('');
+  const [migSupabaseKey, setMigSupabaseKey] = useState('');
+  const [migPreviewLoading, setMigPreviewLoading] = useState(false);
+  const [migPreviewError, setMigPreviewError] = useState<string | null>(null);
+  const [migPreviewResult, setMigPreviewResult] = useState<{
+    canMigrate?: boolean;
+    conflict?: boolean;
+    existingClinic?: { id: string; clinicName: string; doctorName: string; createdAt: string } | null;
+    licenseKey?: string;
+    licenseValid?: boolean;
+    licenseWarning?: string | null;
+    localSummary?: {
+      clinicName: string;
+      patientsCount: number;
+      consultationsCount: number;
+      prescriptionsCount: number;
+      appointmentsCount: number;
+      attachmentsCount: number;
+      usersCount: number;
+    };
+    migrationAuthorizationToken?: string;
+  } | null>(null);
+  const [migAdminUsername, setMigAdminUsername] = useState(authUser?.username || '');
+  const [migAdminPassword, setMigAdminPassword] = useState('');
+  const [migExecuting, setMigExecuting] = useState(false);
+  const [migExecuteError, setMigExecuteError] = useState<string | null>(null);
+  const [migExecuteResult, setMigExecuteResult] = useState<{
+    backupPath?: string;
+    configPath?: string;
+    migratedMembersCount?: number;
+    uploadedAttachmentsCount?: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!StorageRepository.isElectron || !window.electronAPI?.getClinicSyncStatus) return;
+    window.electronAPI.getClinicSyncStatus().then((res) => {
+      if (res?.success) {
+        setCloudSyncStatus({
+          mode: res.mode,
+          provider: res.provider,
+          isRemote: res.isRemote,
+          supabaseUrl: res.supabaseUrl,
+          supabaseHostname: res.supabaseHostname || null,
+          configSource: res.configSource || null,
+          isExplicitOverride: Boolean(res.isExplicitOverride),
+          pendingCount: res.pendingCount,
+        });
+      }
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (authUser?.username && !migAdminUsername) {
+      setMigAdminUsername(authUser.username);
+    }
+  }, [authUser?.username, migAdminUsername]);
+
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMessage(null);
     setLogoSuccessMessage(null);
@@ -87,21 +227,24 @@ export const SettingsView: React.FC = () => {
     try {
       const validation = await CabinetLogoService.validateLogoFile(file);
       if (!validation.valid || !validation.dataUrl) {
-        setErrorMessage(validation.error || "Fichier image non valide.");
+        setErrorMessage(validation.error || t('settings.logoInvalidFile'));
         if (logoInputRef.current) logoInputRef.current.value = '';
         return;
       }
 
+      await StorageRepository.saveSettings(settings);
       const saveRes = await CabinetLogoService.saveCabinetLogo(validation.dataUrl, file.name);
       if (saveRes.success && saveRes.logoUrl) {
-        setSettings((prev) => ({ ...prev, logo: saveRes.logoUrl }));
+        const merged = { ...settings, logo: saveRes.logoUrl };
+        setSettings(merged);
+        await StorageRepository.saveSettings(merged);
         setLogoSuccessMessage(t('logo.uploadSuccess', 'Logo enregistré avec succès.'));
         setTimeout(() => setLogoSuccessMessage(null), 3000);
       } else {
-        setErrorMessage(saveRes.error || "Échec de l'enregistrement du logo.");
+        setErrorMessage(saveRes.error || t('settings.logoSaveFailed'));
       }
     } catch (err: any) {
-      setErrorMessage(err?.message || "Erreur inattendue lors de l'enregistrement du logo.");
+      setErrorMessage(err?.message || t('settings.unexpectedError'));
     } finally {
       setLogoUploading(false);
       if (logoInputRef.current) logoInputRef.current.value = '';
@@ -115,16 +258,19 @@ export const SettingsView: React.FC = () => {
 
     setLogoUploading(true);
     try {
+      await StorageRepository.saveSettings(settings);
       const res = await CabinetLogoService.removeCabinetLogo();
       if (res.success) {
-        setSettings((prev) => ({ ...prev, logo: undefined }));
+        const merged = { ...settings, logo: undefined };
+        setSettings(merged);
+        await StorageRepository.saveSettings(merged);
         setLogoSuccessMessage(t('logo.removeSuccess', 'Logo supprimé avec succès.'));
         setTimeout(() => setLogoSuccessMessage(null), 3000);
       } else {
-        setErrorMessage(res.error || 'Erreur lors de la suppression du logo.');
+        setErrorMessage(res.error || t('settings.logoDeleteFailed'));
       }
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Erreur inattendue.');
+      setErrorMessage(err?.message || t('settings.unexpectedError'));
     } finally {
       setLogoUploading(false);
     }
@@ -132,16 +278,22 @@ export const SettingsView: React.FC = () => {
 
   const handleSaveSettings = async () => {
     try {
-      const res = await StorageRepository.saveSettings(settings);
+      const normalizedSettings: ClinicSettings = {
+        ...settings,
+        language,
+        specialty: (settings.specialty || '').trim(),
+      };
+      const res = await StorageRepository.saveSettings(normalizedSettings);
       if (res.success) {
+        setSettings(normalizedSettings);
         setSaveSuccess(true);
         setErrorMessage(null);
         setTimeout(() => setSaveSuccess(false), 3000);
       } else {
-        setErrorMessage(res.error || 'Erreur lors de la sauvegarde des paramètres');
+        setErrorMessage(res.error || t('settings.saveError'));
       }
     } catch (e: any) {
-      setErrorMessage(e?.message || 'Erreur lors de la sauvegarde des paramètres');
+      setErrorMessage(e?.message || t('settings.saveError'));
     }
   };
 
@@ -217,7 +369,11 @@ export const SettingsView: React.FC = () => {
           return;
         }
 
-        setSettings(StorageRepository.getSettings());
+        const restoredSettings = StorageRepository.getSettings();
+        const restoredSpecState = resolveSpecialtyFieldState(restoredSettings.specialty);
+        setSettings(restoredSettings);
+        setIsCustomSpecialty(restoredSpecState.isCustom);
+        setCustomSpecialty(restoredSpecState.customText);
         setMedicalActs(StorageRepository.getMedicalActs());
         alert(t('settings.backupRestoreSuccess'));
         window.location.reload();
@@ -331,8 +487,89 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const handlePreviewSupabaseMigration = async () => {
+    setMigPreviewError(null);
+    setMigExecuteError(null);
+    setMigExecuteResult(null);
+    setMigPreviewResult(null);
+
+    const url = migSupabaseUrl.trim();
+    const key = migSupabaseKey.trim();
+    if (!url || !key) {
+      setMigPreviewError(t('settings.supabaseFieldsRequired', 'Veuillez saisir l’URL du projet Supabase et sa clé publique (Publishable Key).'));
+      return;
+    }
+    if (isClientSecretSupabaseKey(key)) {
+      setMigPreviewError(t('settings.supabaseSecretKeyForbidden', 'Sécurité : ne saisissez jamais une clé secrète (sb_secret_ ou service_role) dans l’application. Utilisez uniquement la clé publique (Publishable Key).'));
+      return;
+    }
+    if (!window.electronAPI?.previewSupabaseMigration) {
+      setMigPreviewError(t('settings.electronOnlyAction', 'Cette action est uniquement disponible dans l’application de bureau.'));
+      return;
+    }
+
+    setMigPreviewLoading(true);
+    try {
+      const res = await window.electronAPI.previewSupabaseMigration({
+        supabaseUrl: url,
+        supabasePublishableKey: key,
+      });
+      if (!res?.success) {
+        setMigPreviewError(res?.error || t('settings.supabasePreviewFailed', 'Impossible d’analyser la migration Supabase.'));
+        return;
+      }
+      setMigPreviewResult(res);
+    } catch (err: any) {
+      setMigPreviewError(err?.message || t('settings.supabasePreviewFailed', 'Impossible d’analyser la migration Supabase.'));
+    } finally {
+      setMigPreviewLoading(false);
+    }
+  };
+
+  const handleExecuteSupabaseMigration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMigExecuteError(null);
+
+    if (!migAdminUsername.trim() || !migAdminPassword) {
+      setMigExecuteError(t('settings.supabaseAdminCredsRequired', 'Veuillez confirmer l’identifiant et le mot de passe administrateur.'));
+      return;
+    }
+    if (!window.electronAPI?.migrateToSupabase) {
+      setMigExecuteError(t('settings.electronOnlyAction', 'Cette action est uniquement disponible dans l’application de bureau.'));
+      return;
+    }
+
+    setMigExecuting(true);
+    try {
+      const res = await window.electronAPI.migrateToSupabase({
+        supabaseUrl: migSupabaseUrl.trim(),
+        supabasePublishableKey: migSupabaseKey.trim(),
+        adminUsername: migAdminUsername.trim(),
+        adminPassword: migAdminPassword,
+        migrationAuthorizationToken: migPreviewResult?.migrationAuthorizationToken,
+      });
+      if (!res?.success) {
+        setMigExecuteError(res?.error || t('settings.supabaseMigrationFailed', 'Échec de la migration vers Supabase.'));
+        return;
+      }
+      setMigExecuteResult(res);
+      setMigAdminPassword('');
+      setCloudSyncStatus({
+        mode: 'remote',
+        provider: 'supabase',
+        isRemote: true,
+        supabaseUrl: migSupabaseUrl.trim(),
+        pendingCount: 0,
+      });
+    } catch (err: any) {
+      setMigExecuteError(err?.message || t('settings.supabaseMigrationFailed', 'Échec de la migration vers Supabase.'));
+    } finally {
+      setMigExecuting(false);
+    }
+  };
+
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -348,17 +585,17 @@ export const SettingsView: React.FC = () => {
         <button
           type="button"
           onClick={handleSaveSettings}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
         >
           <Save className="w-4 h-4" />
-          {t('common.save', 'Enregistrer les modifications')}
+          {t('settings.saveChangesBtn', 'Enregistrer les modifications')}
         </button>
       </div>
 
       {saveSuccess && (
         <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl flex items-center gap-2 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>Paramètres du cabinet enregistrés avec succès.</span>
+          <span>{t('settings.saveSuccess', 'Paramètres du cabinet enregistrés avec succès.')}</span>
         </div>
       )}
 
@@ -369,126 +606,124 @@ export const SettingsView: React.FC = () => {
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="flex border-b border-slate-200 dark:border-slate-800 gap-2 overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => setActiveTab('clinic')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'clinic'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Stethoscope className="w-4 h-4" />
-          {t('settings.tabClinic', 'Identité du Cabinet')}
-        </button>
+      {/* Step 1: Vertical List ONLY (when activeTab === null) */}
+      {(() => {
+        const settingsSections = [
+          {
+            id: 'clinic' as const,
+            icon: Stethoscope,
+            label: t('settings.tabClinic', 'Identité du Cabinet'),
+          },
+          {
+            id: 'acts' as const,
+            icon: DollarSign,
+            label: t('settings.tabActs', 'Actes Médicaux & Tarifs'),
+            badge: medicalActs.length,
+          },
+          {
+            id: 'library' as const,
+            icon: Library,
+            label: t('settings.tabLibrary', 'Bibliothèque Médicale'),
+          },
+          {
+            id: 'catalogue' as const,
+            icon: BookOpen,
+            label: t('settings.tabCatalogue', 'Catalogue des Médicaments'),
+          },
+          {
+            id: 'printing' as const,
+            icon: Printer,
+            label: t('settings.tabPrinting', 'En-têtes & Impressions A4/A5'),
+          },
+          {
+            id: 'shortcuts' as const,
+            icon: Keyboard,
+            label: t('settings.tabShortcuts', 'Raccourcis Clavier'),
+          },
+          {
+            id: 'backup' as const,
+            icon: Database,
+            label: t('settings.tabBackup', 'Sauvegarde & Données'),
+          },
+          {
+            id: 'system' as const,
+            icon: Globe,
+            label: t('settings.tabSystem', 'Langue & Système'),
+          },
+          {
+            id: 'security' as const,
+            icon: ShieldAlert,
+            label: t('settings.tabSecurity', 'Sécurité & Récupération'),
+          },
+        ];
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('acts')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'acts'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <DollarSign className="w-4 h-4" />
-          {t('settings.tabActs', 'Actes Médicaux & Tarifs')} ({medicalActs.length})
-        </button>
+        const activeSection = settingsSections.find((s) => s.id === activeTab);
+        const ActiveSectionIcon = activeSection?.icon;
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('library')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'library'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Library className="w-4 h-4" />
-          {t('settings.tabLibrary', 'Bibliothèque Médicale')}
-        </button>
+        if (activeTab === null) {
+          return (
+            <nav
+              aria-label={t('settings.title', 'Paramètres du Cabinet Médical')}
+              className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden"
+            >
+              {settingsSections.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className="w-full px-5 py-4 text-sm font-semibold transition-colors flex items-center justify-between gap-4 text-start cursor-pointer text-slate-700 dark:text-slate-200 hover:bg-blue-50/60 dark:hover:bg-slate-800/70 group"
+                  >
+                    <span className="flex items-center gap-3.5 min-w-0">
+                      <span className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 group-hover:bg-blue-100 dark:group-hover:bg-blue-950/70 flex items-center justify-center shrink-0 transition-colors">
+                        <Icon className="w-4.5 h-4.5 text-slate-500 dark:text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors" />
+                      </span>
+                      <span className="leading-snug truncate">{item.label}</span>
+                    </span>
+                    <span className="flex items-center gap-2.5 shrink-0">
+                      {typeof item.badge === 'number' && (
+                        <span
+                          dir="ltr"
+                          className="px-2 py-0.5 rounded-md text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 rtl:rotate-180 transition-colors" />
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+          );
+        }
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('catalogue')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'catalogue'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <BookOpen className="w-4 h-4" />
-          {t('settings.tabCatalogue', 'Catalogue des Médicaments')}
-        </button>
+        return (
+          <div className="w-full space-y-4">
+            {/* Back Bar + Active Section Title */}
+            <div className="flex items-center gap-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 shadow-xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab(null)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+                <span>{t('common.back', 'Retour')}</span>
+              </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('printing')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'printing'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Printer className="w-4 h-4" />
-          {t('settings.tabPrinting', 'En-têtes & Impressions A4/A5')}
-        </button>
+              {activeSection && ActiveSectionIcon && (
+                <div className="flex items-center gap-2 min-w-0">
+                  <ActiveSectionIcon className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {activeSection.label}
+                  </span>
+                </div>
+              )}
+            </div>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('shortcuts')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'shortcuts'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Keyboard className="w-4 h-4" />
-          {t('settings.tabShortcuts', 'Raccourcis Clavier')}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('backup')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'backup'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Database className="w-4 h-4" />
-          {t('settings.tabBackup', 'Sauvegarde & Données')}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('system')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'system'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Globe className="w-4 h-4" />
-          {t('settings.tabSystem', 'Langue & Système')}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('security')}
-          className={`py-2.5 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'security'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <ShieldAlert className="w-4 h-4" />
-          {t('settings.tabSecurity', 'Sécurité & Récupération')}
-        </button>
-      </div>
-
+            {/* Step 2: Details View ONLY */}
+            <div className="w-full space-y-6">
       {/* Tab 1: Clinic & Doctor Details */}
       {activeTab === 'clinic' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
@@ -504,7 +739,7 @@ export const SettingsView: React.FC = () => {
               <input
                 type="text"
                 value={settings.clinicName}
-                onChange={(e) => setSettings({ ...settings, clinicName: e.target.value })}
+                onChange={(e) => updateClinicSettings({ clinicName: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               />
             </div>
@@ -516,7 +751,7 @@ export const SettingsView: React.FC = () => {
               <input
                 type="text"
                 value={settings.doctorName}
-                onChange={(e) => setSettings({ ...settings, doctorName: e.target.value })}
+                onChange={(e) => updateClinicSettings({ doctorName: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               />
             </div>
@@ -525,12 +760,62 @@ export const SettingsView: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 {t('settings.specialtyLabel', 'Spécialité Médicale')}
               </label>
-              <input
-                type="text"
-                value={settings.specialty}
-                onChange={(e) => setSettings({ ...settings, specialty: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
-              />
+              <select
+                value={
+                  isCustomSpecialty
+                    ? CUSTOM_SPECIALTY_VALUE
+                    : findPredefinedSpecialty(settings.specialty)?.value ?? ''
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === CUSTOM_SPECIALTY_VALUE) {
+                    setIsCustomSpecialty(true);
+                    updateClinicSettings({ specialty: customSpecialty });
+                  } else {
+                    setIsCustomSpecialty(false);
+                    updateClinicSettings({ specialty: val });
+                  }
+                }}
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-900 dark:text-white"
+              >
+                {!isCustomSpecialty && !findPredefinedSpecialty(settings.specialty) && (
+                  <option value="">
+                    {language === 'ar' ? '— غير محدد —' : '— Non spécifiée —'}
+                  </option>
+                )}
+                {MEDICAL_SPECIALTY_GROUPS.map((group) => (
+                  <optgroup
+                    key={group.id}
+                    label={language === 'ar' ? group.labelAr : group.labelFr}
+                  >
+                    {group.options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {language === 'ar' ? opt.labelAr : opt.labelFr}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value={CUSTOM_SPECIALTY_VALUE}>
+                  {language === 'ar' ? CUSTOM_SPECIALTY_LABELS.ar : CUSTOM_SPECIALTY_LABELS.fr}
+                </option>
+              </select>
+              {isCustomSpecialty && (
+                <input
+                  type="text"
+                  value={customSpecialty}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomSpecialty(val);
+                    updateClinicSettings({ specialty: val });
+                  }}
+                  placeholder={
+                    language === 'ar'
+                      ? CUSTOM_SPECIALTY_LABELS.placeholderAr
+                      : CUSTOM_SPECIALTY_LABELS.placeholderFr
+                  }
+                  className="w-full mt-2 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-900 dark:text-white"
+                />
+              )}
             </div>
 
             <div>
@@ -539,8 +824,13 @@ export const SettingsView: React.FC = () => {
               </label>
               <input
                 type="text"
-                value={settings.licenseNumber || ''}
-                onChange={(e) => setSettings({ ...settings, licenseNumber: e.target.value })}
+                value={settings.orderNumber || settings.licenseNumber || ''}
+                onChange={(e) =>
+                  updateClinicSettings({
+                    orderNumber: e.target.value,
+                    licenseNumber: e.target.value,
+                  })
+                }
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               />
             </div>
@@ -551,8 +841,9 @@ export const SettingsView: React.FC = () => {
               </label>
               <input
                 type="text"
+                dir="ltr"
                 value={settings.phone}
-                onChange={(e) => setSettings({ ...settings, phone: e.target.value })}
+                onChange={(e) => updateClinicSettings({ phone: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               />
             </div>
@@ -563,20 +854,34 @@ export const SettingsView: React.FC = () => {
               </label>
               <input
                 type="email"
+                dir="ltr"
                 value={settings.email || ''}
-                onChange={(e) => setSettings({ ...settings, email: e.target.value })}
+                onChange={(e) => updateClinicSettings({ email: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               />
             </div>
 
-            <div className="md:col-span-2">
+            <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 {t('settings.addressLabel', 'Adresse complète du cabinet')}
               </label>
               <input
                 type="text"
                 value={settings.address}
-                onChange={(e) => setSettings({ ...settings, address: e.target.value })}
+                onChange={(e) => updateClinicSettings({ address: e.target.value })}
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {t('setup.wilaya', 'Wilaya')}
+              </label>
+              <input
+                type="text"
+                value={settings.wilaya || ''}
+                onChange={(e) => updateClinicSettings({ wilaya: e.target.value })}
+                placeholder={language === 'ar' ? 'مثال: 16 - الجزائر' : 'ex: 16 - Alger'}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               />
             </div>
@@ -675,33 +980,19 @@ export const SettingsView: React.FC = () => {
                 </div>
 
                 <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs font-sans text-xs space-y-3">
-                  <div className="border-b-2 border-blue-600 pb-3 flex items-center justify-between gap-3">
-                    <div className="shrink-0">
+                  <div className="border-b-2 border-blue-600 pb-3 flex items-center justify-center">
+                    <div>
                       {settings.logo ? (
                         <img
                           src={settings.logo}
                           alt="Logo Preview"
-                          className="max-h-12 max-w-[90px] object-contain rounded-xs"
+                          className="max-h-20 max-w-[240px] object-contain rounded-xs mx-auto"
                         />
                       ) : (
-                        <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center">
-                          <Building2 className="w-5 h-5" />
+                        <div className="w-16 h-16 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mx-auto">
+                          <Building2 className="w-8 h-8" />
                         </div>
                       )}
-                    </div>
-                    <div className="text-end flex-1">
-                      <div className="font-bold uppercase tracking-wider text-slate-900 dark:text-white text-xs">
-                        {settings.clinicName || 'Cabinet Médical Al-Shifa'}
-                      </div>
-                      <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
-                        Dr. {settings.doctorName.replace(/^Dr\.?\s*/i, '') || 'Praticien'}
-                      </div>
-                      <div className="text-2xs text-slate-500">
-                        {settings.specialty || 'Médecine Générale'}
-                      </div>
-                      <div className="text-3xs text-slate-400 mt-0.5">
-                        {[settings.address, settings.phone && `Tél: ${settings.phone}`].filter(Boolean).join(' • ')}
-                      </div>
                     </div>
                   </div>
 
@@ -759,24 +1050,24 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
                   <th className="py-3 px-4">{t('settings.colActCode', 'Code')}</th>
                   <th className="py-3 px-4">{t('settings.colActName', "Désignation de l'acte")}</th>
-                  <th className="py-3 px-4 text-right">{t('settings.colActPrice', 'Tarif conventionnel (DA)')}</th>
-                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
+                  <th className="py-3 px-4 text-end">{t('settings.colActPrice', 'Tarif conventionnel (DA)')}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {medicalActs.map((act) => (
                   <tr key={act.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                    <td className="py-3 px-4 font-mono font-bold text-blue-600">{act.code}</td>
+                    <td className="py-3 px-4 font-mono font-bold text-blue-600" dir="ltr">{act.code}</td>
                     <td className="py-3 px-4 font-semibold text-slate-800 dark:text-slate-200">{act.name}</td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-emerald-600">
+                    <td className="py-3 px-4 text-end font-mono font-bold text-emerald-600" dir="ltr">
                       {formatDZD(act.defaultPrice)}
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-end">
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
@@ -831,10 +1122,10 @@ export const SettingsView: React.FC = () => {
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Pill className="w-5 h-5 text-emerald-600" />
-                  Nomenclature Nationale des Produits Pharmaceutiques
+                  {t('settings.nomenclatureTitle')}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Édition active : <strong className="text-emerald-700 dark:text-emerald-400 font-semibold">{catalogueStats?.edition || 'Juin 2026'}</strong> · Base officielle du Ministère de l'Industrie Pharmaceutique
+                  {t('settings.editionActivePrefix')} <strong className="text-emerald-700 dark:text-emerald-400 font-semibold">{catalogueStats?.edition || (language === 'ar' ? 'يونيو 2026' : 'Juin 2026')}</strong> · {t('settings.nomenclatureSubtitle')}
                 </p>
               </div>
 
@@ -843,20 +1134,20 @@ export const SettingsView: React.FC = () => {
                   type="button"
                   disabled={isReimporting}
                   onClick={handleReimportDefaultCatalogue}
-                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-200 dark:border-slate-700 flex items-center gap-2 transition-colors disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-200 dark:border-slate-700 flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isReimporting ? 'animate-spin' : ''}`} />
-                  Réimporter Nomenclature Juin 2026
+                  {t('settings.reimportDefaultBtn')}
                 </button>
 
                 <button
                   type="button"
                   disabled={isReimporting}
                   onClick={() => catalogueFileInputRef.current?.click()}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-xs disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  Importer une autre édition (CSV / JSON)
+                  {t('settings.importCustomBtn')}
                 </button>
                 <input
                   ref={catalogueFileInputRef}
@@ -872,9 +1163,9 @@ export const SettingsView: React.FC = () => {
             <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
               <Info className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
               <div>
-                <p className="font-semibold mb-0.5">Note de référence médicale et conformité</p>
+                <p className="font-semibold mb-0.5">{t('settings.nomenclatureNoticeTitle')}</p>
                 <p className="opacity-90">
-                  Cette base officielle alimente l'autocomplétion lors de la rédaction des ordonnances (Nom Commercial, DCI, Forme, Dosage et Laboratoire). La posologie, la durée du traitement et les consignes particulières restent sous le contrôle strict du médecin praticien.
+                  {t('settings.nomenclatureNoticeBody')}
                 </p>
               </div>
             </div>
@@ -882,44 +1173,44 @@ export const SettingsView: React.FC = () => {
             {/* Statistics Grid */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2">
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
-                <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                  {(catalogueStats?.totalMedicines || 5381).toLocaleString('fr-FR')}
+                <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400" dir="ltr">
+                  {(catalogueStats?.totalMedicines || 5381).toLocaleString(language === 'ar' ? 'ar-DZ' : 'fr-FR')}
                 </p>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Médicaments enregistrés</p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('settings.statTotalMeds')}</p>
               </div>
 
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
-                <p className="text-2xl font-black text-blue-600 dark:text-blue-400">
-                  {(catalogueStats?.totalDci || 1375).toLocaleString('fr-FR')}
+                <p className="text-2xl font-black text-blue-600 dark:text-blue-400" dir="ltr">
+                  {(catalogueStats?.totalDci || 1375).toLocaleString(language === 'ar' ? 'ar-DZ' : 'fr-FR')}
                 </p>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Substances actives (DCI)</p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('settings.statTotalDci')}</p>
               </div>
 
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
-                <p className="text-2xl font-black text-purple-600 dark:text-purple-400">
-                  {(catalogueStats?.totalLaboratories || 518).toLocaleString('fr-FR')}
+                <p className="text-2xl font-black text-purple-600 dark:text-purple-400" dir="ltr">
+                  {(catalogueStats?.totalLaboratories || 518).toLocaleString(language === 'ar' ? 'ar-DZ' : 'fr-FR')}
                 </p>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Laboratoires pharmas</p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('settings.statTotalLabs')}</p>
               </div>
 
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl">
-                <p className="text-2xl font-black text-teal-600 dark:text-teal-400">
-                  {(catalogueStats?.totalForms || 671).toLocaleString('fr-FR')}
+                <p className="text-2xl font-black text-teal-600 dark:text-teal-400" dir="ltr">
+                  {(catalogueStats?.totalForms || 671).toLocaleString(language === 'ar' ? 'ar-DZ' : 'fr-FR')}
                 </p>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Formes galéniques</p>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('settings.statTotalForms')}</p>
               </div>
             </div>
 
             {/* Official Ministry Link Footer */}
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-              <span>Mise à jour suivante annoncée : Édition Août 2026</span>
+              <span>{t('settings.nextUpdateAnnounced')}</span>
               <a
                 href="https://www.miph.gov.dz/fr/nomenclature-nationale-des-produits-pharmaceutiques/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 font-medium"
               >
-                Portail officiel du Ministère (miph.gov.dz)
+                {t('settings.ministryPortal')}
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
@@ -927,54 +1218,54 @@ export const SettingsView: React.FC = () => {
 
           {/* Import Preview Modal */}
           {importPreviewData && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+            <div dir={dir} className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 max-w-lg w-full space-y-4 shadow-xl">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-                  Aperçu de la nouvelle nomenclature
+                  {t('settings.importPreviewTitle')}
                 </h3>
                 
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Vérification du fichier importé avant remplacement de la base active :
+                  {t('settings.importPreviewDesc')}
                 </p>
 
                 <div className="bg-slate-50 dark:bg-slate-800 rounded-xl p-4 text-xs space-y-2 border border-slate-200 dark:border-slate-700">
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Nom / Édition :</span>
+                    <span className="text-slate-500">{t('settings.editionLabel')}</span>
                     <span className="font-semibold text-slate-900 dark:text-white">{importPreviewData.edition}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Nombre de médicaments valides :</span>
-                    <span className="font-bold text-emerald-600">{importPreviewData.items.length.toLocaleString('fr-FR')}</span>
+                    <span className="text-slate-500">{t('settings.validMedsCount')}</span>
+                    <span className="font-bold text-emerald-600" dir="ltr">{importPreviewData.items.length.toLocaleString(language === 'ar' ? 'ar-DZ' : 'fr-FR')}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Exemple de premier enregistrement :</span>
-                    <span className="font-mono text-slate-800 dark:text-slate-200">
+                    <span className="text-slate-500">{t('settings.firstRecordExample')}</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200" dir="ltr">
                       {importPreviewData.items[0]?.commercialName || 'N/A'} ({importPreviewData.items[0]?.dci || 'N/A'})
                     </span>
                   </div>
                 </div>
 
                 <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-                  Cette action remplacera la nomenclature actuelle par cette nouvelle version. Les ordonnances déjà imprimées conservent leur historique intact.
+                  {t('settings.importWarning')}
                 </p>
 
                 <div className="flex justify-end gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => setImportPreviewData(null)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   >
-                    Annuler
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="button"
                     disabled={isReimporting}
                     onClick={handleConfirmCustomImport}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
                   >
                     {isReimporting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
-                    Confirmer l'importation
+                    {t('settings.confirmImportBtn')}
                   </button>
                 </div>
               </div>
@@ -985,46 +1276,97 @@ export const SettingsView: React.FC = () => {
 
       {/* Tab 3: Printing Preferences */}
       {activeTab === 'printing' && (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            {t('settings.printCustomHeaderTitle', "Personnalisation des En-têtes d'Ordonnance et Certificats")}
-          </h2>
-
-          <div className="space-y-4">
+        <div className="space-y-4">
+          {/* Paper Formats Card */}
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-5">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {t('settings.printHeaderTitleLabel', "Titre d'en-tête (Ligne 1)")}
-              </label>
-              <input
-                type="text"
-                value={settings.printHeaderTitle || settings.clinicName}
-                onChange={(e) => setSettings({ ...settings, printHeaderTitle: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
-              />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                {t('printFormat.settingsSectionTitle', 'Formats papier')}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {t(
+                  'printFormat.settingsSectionDesc',
+                  'Définissez indépendamment le format papier (A4 ou A5) pour vos ordonnances et vos documents médicaux. Cliquez sur « Enregistrer les modifications » pour appliquer.'
+                )}
+              </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {t('settings.printHeaderSubtitleLabel', "Sous-titre d'en-tête (Spécialités, diplômes, consultations sur RDV)")}
-              </label>
-              <input
-                type="text"
-                value={settings.printHeaderSubtitle || ''}
-                onChange={(e) => setSettings({ ...settings, printHeaderSubtitle: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+            <div className="space-y-5">
+              <PaperSizeSelector
+                label={t('printFormat.prescriptionLabel', 'Ordonnances médicales')}
+                description={t(
+                  'printFormat.prescriptionHint',
+                  'Ordonnances médicales standard (A5 recommandé par défaut).'
+                )}
+                value={getPrescriptionPaperSize(settings)}
+                recommendedSize="A5"
+                onChange={(size) =>
+                  setSettings((prev) => ({ ...prev, prescriptionPaperSize: size }))
+                }
+                testIdPrefix="settings-prescription-paper"
+              />
+
+              <PaperSizeSelector
+                label={t(
+                  'printFormat.medicalDocLabel',
+                  'Certificats et autres documents médicaux'
+                )}
+                description={t(
+                  'printFormat.medicalDocHint',
+                  'Certificats, arrêts de travail, courriers confrères et demandes de bilans (A4 recommandé par défaut).'
+                )}
+                value={getMedicalDocumentPaperSize(settings)}
+                recommendedSize="A4"
+                onChange={(size) =>
+                  setSettings((prev) => ({ ...prev, medicalDocumentPaperSize: size }))
+                }
+                testIdPrefix="settings-document-paper"
               />
             </div>
+          </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {t('settings.printFooterNoteLabel', 'Mention de pied de page (ex: Ne pas renouveler sans avis médical)')}
-              </label>
-              <input
-                type="text"
-                value={settings.printFooterNote || ''}
-                onChange={(e) => setSettings({ ...settings, printFooterNote: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
-              />
+          {/* Headers & Footers Card */}
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              {t('settings.printCustomHeaderTitle', "Personnalisation des En-têtes d'Ordonnance et Certificats")}
+            </h2>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {t('settings.printHeaderTitleLabel', "Titre d'en-tête (Ligne 1)")}
+                </label>
+                <input
+                  type="text"
+                  value={settings.printHeaderTitle || settings.clinicName}
+                  onChange={(e) => setSettings({ ...settings, printHeaderTitle: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {t('settings.printHeaderSubtitleLabel', "Sous-titre d'en-tête (Spécialités, diplômes, consultations sur RDV)")}
+                </label>
+                <input
+                  type="text"
+                  value={settings.printHeaderSubtitle || ''}
+                  onChange={(e) => setSettings({ ...settings, printHeaderSubtitle: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {t('settings.printFooterNoteLabel', 'Mention de pied de page (ex: Ne pas renouveler sans avis médical)')}
+                </label>
+                <input
+                  type="text"
+                  value={settings.printFooterNote || ''}
+                  onChange={(e) => setSettings({ ...settings, printFooterNote: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1071,6 +1413,254 @@ export const SettingsView: React.FC = () => {
               />
             </div>
           </div>
+
+          {StorageRepository.isElectron && role === 'ADMIN' && (
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-indigo-200 dark:border-indigo-900/60 p-6 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-2">
+                    <CloudUpload className="w-4 h-4" />
+                    {t('settings.supabaseMigrationTitle', 'Synchronisation Cloud Supabase & Migration Multi-Postes')}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    {t(
+                      'settings.supabaseMigrationDesc',
+                      'Migrez votre base locale existante vers votre projet Supabase en préservant tous les dossiers, comptes et pièces jointes (une sauvegarde locale automatique est créée avant toute opération).'
+                    )}
+                  </p>
+                </div>
+
+                {cloudSyncStatus && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                      cloudSyncStatus.provider === 'supabase'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>
+                      {cloudSyncStatus.provider === 'supabase'
+                        ? t('settings.supabaseModeConnected', 'Mode Cloud Supabase actif')
+                        : t('settings.supabaseModeLocal', 'Mode Local (Hors-ligne)')}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {cloudSyncStatus?.provider === 'supabase' && cloudSyncStatus.supabaseUrl && !migExecuteResult && (
+                <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold">
+                      {t('settings.supabaseAlreadyConnected', 'Ce cabinet est déjà connecté à Supabase Cloud.')}
+                    </div>
+                    <div dir="ltr" className="text-[11px] font-mono opacity-80 mt-0.5">
+                      {cloudSyncStatus.supabaseHostname || cloudSyncStatus.supabaseUrl}
+                      {cloudSyncStatus.configSource ? ` • ${cloudSyncStatus.configSource}` : ''}
+                      {cloudSyncStatus.isExplicitOverride ? ' (override)' : ''}
+                    </div>
+                  </div>
+                  {cloudSyncStatus.pendingCount > 0 && (
+                    <span className="px-2 py-1 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 font-bold text-[11px]">
+                      {cloudSyncStatus.pendingCount} {t('settings.supabasePendingSyncCount', 'en attente')}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {(!cloudSyncStatus || cloudSyncStatus.provider !== 'supabase' || migExecuteResult) && (
+                <div className="space-y-4">
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      {t(
+                        'settings.supabasePublicKeyNotice',
+                        'Sécurité : utilisez uniquement l’URL du projet et la clé publique (Publishable / anon key). Ne collez jamais votre clé secret / service_role ici.'
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        {t('settings.supabaseUrlLabel', 'URL du projet Supabase')}
+                      </label>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={migSupabaseUrl}
+                        onChange={(e) => setMigSupabaseUrl(e.target.value)}
+                        placeholder="https://votre-projet.supabase.co"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        {t('settings.supabasePublishableKeyLabel', 'Clé publique Supabase (Publishable Key)')}
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={migSupabaseKey}
+                        onChange={(e) => setMigSupabaseKey(e.target.value)}
+                        placeholder="sb_publishable_..."
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={migPreviewLoading || migExecuting}
+                      onClick={handlePreviewSupabaseMigration}
+                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {migPreviewLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
+                      {t('settings.supabasePreviewBtn', 'Prévisualiser la migration')}
+                    </button>
+                  </div>
+
+                  {migPreviewError && (
+                    <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-semibold">
+                      {migPreviewError}
+                    </div>
+                  )}
+
+                  {migPreviewResult && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-4 space-y-3 text-xs">
+                      {migPreviewResult.localSummary && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div className="font-extrabold text-sm text-indigo-600" dir="ltr">
+                              {migPreviewResult.localSummary.patientsCount}
+                            </div>
+                            <div className="text-[11px] text-slate-500">{t('nav.patients', 'Patients')}</div>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div className="font-extrabold text-sm text-indigo-600" dir="ltr">
+                              {migPreviewResult.localSummary.consultationsCount}
+                            </div>
+                            <div className="text-[11px] text-slate-500">{t('nav.consultations', 'Consultations')}</div>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div className="font-extrabold text-sm text-indigo-600" dir="ltr">
+                              {migPreviewResult.localSummary.prescriptionsCount}
+                            </div>
+                            <div className="text-[11px] text-slate-500">{t('nav.prescriptions', 'Ordonnances')}</div>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div className="font-extrabold text-sm text-indigo-600" dir="ltr">
+                              {migPreviewResult.localSummary.appointmentsCount}
+                            </div>
+                            <div className="text-[11px] text-slate-500">{t('nav.appointments', 'Rendez-vous')}</div>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div className="font-extrabold text-sm text-indigo-600" dir="ltr">
+                              {migPreviewResult.localSummary.attachmentsCount}
+                            </div>
+                            <div className="text-[11px] text-slate-500">{t('patientProfile.tabs.imaging', 'Imagerie')}</div>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div className="font-extrabold text-sm text-indigo-600" dir="ltr">
+                              {migPreviewResult.localSummary.usersCount}
+                            </div>
+                            <div className="text-[11px] text-slate-500">{t('nav.users', 'Utilisateurs')}</div>
+                          </div>
+                        </div>
+                      )}
+
+                      {migPreviewResult.conflict && (
+                        <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold">
+                          {t(
+                            'settings.supabaseClinicConflict',
+                            'Conflit détecté : un cabinet existe déjà dans ce projet Supabase pour cette clé de licence. Connectez cet ordinateur comme poste employé depuis l’écran d’activation au lieu d’écraser le cloud.'
+                          )}
+                        </div>
+                      )}
+
+                      {migPreviewResult.canMigrate && !migExecuteResult && (
+                        <form onSubmit={handleExecuteSupabaseMigration} className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {t('settings.supabaseConfirmAdminTitle', 'Confirmation de l’administrateur pour lancer la migration')}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                {t('users.username', 'Identifiant administrateur')}
+                              </label>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={migAdminUsername}
+                                onChange={(e) => setMigAdminUsername(e.target.value)}
+                                className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                                {t('users.password', 'Mot de passe administrateur')}
+                              </label>
+                              <input
+                                type="password"
+                                dir="ltr"
+                                value={migAdminPassword}
+                                onChange={(e) => setMigAdminPassword(e.target.value)}
+                                className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          </div>
+
+                          {migExecuteError && (
+                            <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold">
+                              {migExecuteError}
+                            </div>
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={migExecuting}
+                            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            {migExecuting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
+                            {t('settings.supabaseExecuteBtn', 'Migrer vers Supabase Cloud')}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
+
+                  {migExecuteResult && (
+                    <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 space-y-2">
+                      <div className="font-extrabold flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>{t('settings.supabaseMigrationSuccess', 'Migration vers Supabase Cloud terminée avec succès !')}</span>
+                      </div>
+                      <div className="text-[11px] space-y-1">
+                        <div>
+                          {t('settings.supabaseMigratedUsers', 'Comptes migrés')} : <strong>{migExecuteResult.migratedMembersCount ?? 0}</strong> · {t('settings.supabaseUploadedAttachments', 'Pièces jointes envoyées')} : <strong>{migExecuteResult.uploadedAttachmentsCount ?? 0}</strong>
+                        </div>
+                        {migExecuteResult.backupPath && (
+                          <div dir="ltr" className="font-mono opacity-80 break-all">
+                            Backup: {migExecuteResult.backupPath}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="mt-1 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        {t('settings.supabaseReloadCloudBtn', 'Redémarrer la session en Mode Cloud')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {!StorageRepository.isElectron && (
             <div className="bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/60 p-6 space-y-3">
@@ -1145,12 +1735,103 @@ export const SettingsView: React.FC = () => {
                 {t('settings.switchThemeBtn', 'Passer en mode')} {theme === 'dark' ? t('settings.themeLightName', 'Clair') : t('settings.themeDarkName', 'Sombre')}
               </button>
             </div>
+
+            {/* Call Sound & Vocal Announcement Settings */}
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-amber-500" />
+                  {t('settings.callAudioTitle', 'Alertes Sonores & Appel Patient')}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {t(
+                    'settings.callAudioDesc',
+                    'Personnalisez le carillon de la salle d’attente et l’annonce vocale lors du clic sur « Appeler ».'
+                  )}
+                </p>
+              </div>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 cursor-pointer">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {t('settings.soundAlerts', "Activer l'alerte sonore lors de l'appel patient")}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.soundAlertsEnabled ?? true}
+                  onChange={(e) => updateClinicSettings({ soundAlertsEnabled: e.target.checked })}
+                  className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 cursor-pointer">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {t(
+                    'settings.callVoiceAnnouncement',
+                    'Annonce vocale au micro (numéro de ticket et patient)'
+                  )}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.callVoiceAnnouncement ?? true}
+                  onChange={(e) => updateClinicSettings({ callVoiceAnnouncement: e.target.checked })}
+                  className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
+                />
+              </label>
+
+              <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                <div className="flex-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t('settings.callChimeStyleLabel', 'Style du carillon d’appel')}
+                  </label>
+                  <select
+                    value={settings.callChimeStyle || 'hospital_pa'}
+                    onChange={(e) =>
+                      updateClinicSettings({ callChimeStyle: e.target.value as CallChimeStyle })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="hospital_pa">
+                      {t('settings.chimeHospitalPa', 'Carillon Clinique PA (4 notes — Réaliste)')}
+                    </option>
+                    <option value="warm_bell">
+                      {t('settings.chimeWarmBell', 'Mélodie Douce d’Accueil (Vibraphone)')}
+                    </option>
+                    <option value="reception_ding">
+                      {t('settings.chimeReceptionDing', 'Ding-Dong Classique (2 notes)')}
+                    </option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    playPatientCallSound({
+                      ticketNumber: 'A-04',
+                      patientName: language === 'ar' ? 'بن علي كريم' : 'Benali Karim',
+                      language,
+                      style: settings.callChimeStyle || 'hospital_pa',
+                      announceVoice: settings.callVoiceAnnouncement ?? true,
+                      soundEnabled: true,
+                      callSignature: `test-${Date.now()}`,
+                    })
+                  }
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  {t('settings.testCallSoundBtn', 'Tester le son d’appel')}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
       {/* Tab: Security & Offline Recovery */}
       {activeTab === 'security' && <SecuritySettingsCard />}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

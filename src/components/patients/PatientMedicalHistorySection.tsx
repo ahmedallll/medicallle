@@ -109,8 +109,8 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
           reaction: formCategory === 'ALLERGIE' ? formReaction.trim() : undefined,
           eventDate: formEventDate || undefined,
         },
-        'Dr. Praticien',
-        editReason.trim() || 'Mise à jour médicale'
+        language === 'ar' ? 'د. الممارس' : 'Dr. Praticien',
+        editReason.trim() || t('history.defaultUpdateNote', 'Mise à jour médicale')
       );
       if (!res.success) {
         setError(res.error || t('common.error', 'Erreur lors de la mise à jour.'));
@@ -125,7 +125,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
         content: formContent.trim(),
         reaction: formCategory === 'ALLERGIE' ? formReaction.trim() : undefined,
         eventDate: formEventDate || undefined,
-        createdBy: 'Dr. Praticien',
+        createdBy: language === 'ar' ? 'د. الممارس' : 'Dr. Praticien',
       });
       if (!res.success) {
         setError(res.error || t('common.error', "Erreur lors de l'enregistrement."));
@@ -161,7 +161,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
       color: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
     },
     AUTRE: {
-      label: t('common.notes', 'Autres informations'),
+      label: t('history.cat.AUTRE', 'Autres informations'),
       icon: FileText,
       color: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
     },
@@ -207,7 +207,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
             <span className="text-slate-600 dark:text-slate-400">
               {patient.allergies && patient.allergies.length > 0
                 ? patient.allergies.join(', ')
-                : t('common.all', 'Aucune')}
+                : t('history.none', 'Aucune')}
             </span>
           </div>
           <div>
@@ -215,7 +215,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
             <span className="text-slate-600 dark:text-slate-400">
               {patient.chronicDiseases && patient.chronicDiseases.length > 0
                 ? patient.chronicDiseases.join(', ')
-                : t('common.all', 'Aucune')}
+                : t('history.none', 'Aucune')}
             </span>
           </div>
           {patient.medicalHistory && (
@@ -460,7 +460,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                     required
                     value={customType}
                     onChange={(e) => setCustomType(e.target.value)}
-                    placeholder="ex: Maladie cœliaque..."
+                    placeholder={t('history.customTypePlaceholder', 'ex: Maladie cœliaque...')}
                     className="w-full px-3 py-2 border border-blue-400 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
@@ -476,7 +476,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                     type="text"
                     value={formReaction}
                     onChange={(e) => setFormReaction(e.target.value)}
-                    placeholder="ex: Urticaire, œdème..."
+                    placeholder={t('history.reactionPlaceholder', 'ex: Urticaire, œdème...')}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
@@ -491,7 +491,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                   type="text"
                   value={formEventDate}
                   onChange={(e) => setFormEventDate(e.target.value)}
-                  placeholder="ex: 2018, Mai 2022..."
+                  placeholder={t('history.eventDatePlaceholder', 'ex: 2018, Mai 2022...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -576,7 +576,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                   {viewHistoryModalEntry.type}
                 </div>
                 <div className="text-slate-700 dark:text-slate-300 mt-1 whitespace-pre-wrap">
-                  {viewHistoryModalEntry.content || '(Aucune description)'}
+                  {viewHistoryModalEntry.content || t('history.noDescription', '(Aucune description)')}
                 </div>
               </div>
 

@@ -1,0 +1,18 @@
+# Caddy HTTPS Reverse Proxy Example (Automatic Let's Encrypt TLS)
+# Replace `central.example-clinic.dz` with your actual domain name.
+
+central.example-clinic.dz {
+    encode gzip
+
+    request_body {
+        max_size 50MB
+    }
+
+    handle /health {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /api/central/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+}

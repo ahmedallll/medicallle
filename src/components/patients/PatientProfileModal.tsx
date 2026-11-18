@@ -56,7 +56,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
   onNewPrescription,
   onNewDocument,
 }) => {
-  const { t, dir } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const [activeTab, setActiveTab] = useState<
     'SUMMARY' | 'HISTORY' | 'VITALS' | 'IMAGING' | 'CONSULTATIONS' | 'PRESCRIPTIONS' | 'DOCS' | 'APPTS' | 'BILLING'
   >('SUMMARY');
@@ -96,11 +96,11 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                 <h1 className="text-lg md:text-xl font-extrabold text-slate-900 dark:text-white">
                   {patient.lastName.toUpperCase()} {patient.firstName}
                 </h1>
-                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300">
+                <span dir="ltr" className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300">
                   {patient.reference}
                 </span>
                 {patient.bloodGroup && patient.bloodGroup !== 'UNKNOWN' && (
-                  <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300">
+                  <span dir="ltr" className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300">
                     {patient.bloodGroup}
                   </span>
                 )}
@@ -108,7 +108,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
 
               <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 mt-1 flex-wrap">
                 <span>
-                  {patient.gender === 'M' ? t('patientProfile.male', 'Homme') : t('patientProfile.female', 'Femme')}, {calculateAge(patient.birthDate)} {t('patientProfile.yearsOld', 'ans')} ({formatDate(patient.birthDate)})
+                  {patient.gender === 'M' ? t('patientProfile.male', 'Homme') : t('patientProfile.female', 'Femme')}, {calculateAge(patient.birthDate)} {t('patientProfile.yearsOld', 'ans')} (<span dir="ltr">{formatDate(patient.birthDate)}</span>)
                 </span>
                 <span className="flex items-center gap-1 font-mono" dir="ltr">
                   <Phone className="w-3.5 h-3.5 text-slate-400" /> {patient.phone}
@@ -388,9 +388,9 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                     >
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{c.reference}</span>
+                          <span dir="ltr" className="font-mono font-bold text-blue-600 dark:text-blue-400">{c.reference}</span>
                           <span className="text-slate-400">•</span>
-                          <span className="text-slate-600 dark:text-slate-300 font-semibold">{formatDateTime(c.date)}</span>
+                          <span dir="ltr" className="text-slate-600 dark:text-slate-300 font-semibold">{formatDateTime(c.date)}</span>
                         </div>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -466,11 +466,19 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                     >
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-purple-600 dark:text-purple-400">{rx.reference}</span>
+                          <span dir="ltr" className="font-mono font-bold text-purple-600 dark:text-purple-400">{rx.reference}</span>
                           <span className="text-slate-400">•</span>
-                          <span className="font-semibold">{formatDate(rx.date)}</span>
+                          <span dir="ltr" className="font-semibold">{formatDate(rx.date)}</span>
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold">
-                            {rx.type}
+                            {rx.type === 'STANDARD'
+                              ? t('prescriptions.typeStandard', 'Standard')
+                              : rx.type === 'CHRONIQUE'
+                              ? t('prescriptions.typeChronic', 'Chronique')
+                              : rx.type === 'URGENCE'
+                              ? t('prescriptions.typeUrgent', 'Urgence')
+                              : rx.type === 'RENOUVELLEMENT'
+                              ? t('prescriptions.typeRenewal', 'Renouvellement')
+                              : rx.type}
                           </span>
                         </div>
                       </div>
@@ -523,11 +531,11 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                     >
                       <div>
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{doc.reference}</span>
+                          <span dir="ltr" className="font-mono font-bold text-amber-600 dark:text-amber-400">{doc.reference}</span>
                           <span className="text-slate-400">•</span>
-                          <span>{formatDate(doc.date)}</span>
+                          <span dir="ltr">{formatDate(doc.date)}</span>
                           <span className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
-                            {getDocumentTypeLabel(doc.type)}
+                            {getDocumentTypeLabel(doc.type, language)}
                           </span>
                         </div>
                         <h4 className="font-bold text-slate-900 dark:text-white text-sm">{doc.title}</h4>
@@ -552,7 +560,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
               ) : (
                 <div className="space-y-2">
                   {appointments.map((a) => {
-                    const badge = getAppointmentStatusBadge(a.status);
+                    const badge = getAppointmentStatusBadge(a.status, language);
                     return (
                       <div
                         key={a.id}
@@ -563,7 +571,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                             {a.startTime}
                           </div>
                           <div>
-                            <div className="font-bold text-slate-800 dark:text-slate-200">{formatDate(a.date)}</div>
+                            <div dir="ltr" className="font-bold text-slate-800 dark:text-slate-200">{formatDate(a.date)}</div>
                             <div className="text-slate-500 text-[11px]">{a.reason}</div>
                           </div>
                         </div>
@@ -623,10 +631,20 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                       <div className="flex items-center justify-between">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{b.reference}</span>
+                            <span dir="ltr" className="font-mono font-bold text-slate-800 dark:text-slate-200">{b.reference}</span>
                             <span className="text-slate-400">•</span>
-                            <span>{formatDate(b.date)}</span>
-                            <span className="text-slate-500">({b.paymentMethod})</span>
+                            <span dir="ltr">{formatDate(b.date)}</span>
+                            <span className="text-slate-500">
+                              ({b.paymentMethod === 'ESPECES'
+                                ? t('billing.cash', 'Espèces')
+                                : b.paymentMethod === 'CARTE'
+                                ? t('billing.card', 'Carte / CIB')
+                                : b.paymentMethod === 'CHEQUE'
+                                ? t('billing.check', 'Chèque')
+                                : b.paymentMethod === 'VIREMENT'
+                                ? t('billing.transfer', 'Virement')
+                                : b.paymentMethod})
+                            </span>
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {b.acts.map((act) => act.name).join(', ')}

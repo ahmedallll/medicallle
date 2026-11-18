@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 460" width="100%" height="100%">
+  <defs>
+    <filter id="paperShadow" x="-3%" y="-3%" width="106%" height="108%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.22" />
+    </filter>
+  </defs>
+  <!-- Desk Surface Background (Overhead Photo View) -->
+  <rect width="820" height="460" rx="16" fill="#e2e8f0" />
+  <!-- Camera Viewfinder Corner Guides -->
+  <path d="M 22 46 L 22 22 L 46 22" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+  <path d="M 774 22 L 798 22 L 798 46" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+  <path d="M 22 414 L 22 438 L 46 438" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+  <path d="M 774 438 L 798 438 L 798 414" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
+
+  <!-- A4 Paper Sheet -->
+  <rect x="40" y="28" width="740" height="404" rx="6" fill="#ffffff" filter="url(#paperShadow)" stroke="#cbd5e1" stroke-width="1" />
+
+  <!-- Document Header -->
+  <text x="64" y="64" font-family="Arial, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">LISTE DES PATIENTS DU CABINET MÉDICAL</text>
+  <text x="64" y="84" font-family="Arial, sans-serif" font-size="11" fill="#475569">Registre patients — Colonnes complètes et lisibles</text>
+
+  <!-- Stamp: EXEMPLE — DONNÉES FICTIVES -->
+  <g transform="translate(520, 44)">
+    <rect x="0" y="0" width="236" height="32" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 2" />
+    <text x="118" y="20" text-anchor="middle" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#dc2626">EXEMPLE — DONNÉES FICTIVES</text>
+  </g>
+
+  <!-- Table Header -->
+  <rect x="60" y="104" width="700" height="34" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
+  <line x1="145" y1="104" x2="145" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="250" y1="104" x2="250" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="355" y1="104" x2="355" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="475" y1="104" x2="475" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="530" y1="104" x2="530" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="650" y1="104" x2="650" y2="356" stroke="#cbd5e1" stroke-width="1" />
+
+  <text x="70" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Référence</text>
+  <text x="155" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Nom *</text>
+  <text x="260" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Prénom *</text>
+  <text x="363" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Date naissance</text>
+  <text x="485" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Sexe *</text>
+  <text x="540" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Téléphone</text>
+  <text x="660" y="125" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e3a8a">Wilaya</text>
+
+  <!-- Row 1 -->
+  <rect x="60" y="138" width="700" height="54" fill="none" stroke="#cbd5e1" stroke-width="1" />
+  <text x="70" y="169" font-family="monospace" font-size="11" fill="#334155">PAT-001</text>
+  <text x="155" y="169" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">BENALI</text>
+  <text x="260" y="169" font-family="Arial, sans-serif" font-size="11.5" fill="#0f172a">Karim</text>
+  <text x="365" y="169" font-family="monospace" font-size="11" fill="#334155">1984-05-14</text>
+  <text x="496" y="169" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">M</text>
+  <text x="540" y="169" font-family="monospace" font-size="11" fill="#334155">0551 23 45 67</text>
+  <text x="660" y="169" font-family="Arial, sans-serif" font-size="11" fill="#334155">Alger</text>
+
+  <!-- Row 2 -->
+  <rect x="60" y="192" width="700" height="54" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
+  <text x="70" y="223" font-family="monospace" font-size="11" fill="#334155">PAT-002</text>
+  <text x="155" y="223" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">MANSOURI</text>
+  <text x="260" y="223" font-family="Arial, sans-serif" font-size="11.5" fill="#0f172a">Amina</text>
+  <text x="365" y="223" font-family="monospace" font-size="11" fill="#334155">1992-11-03</text>
+  <text x="496" y="223" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">F</text>
+  <text x="540" y="223" font-family="monospace" font-size="11" fill="#334155">0662 89 10 11</text>
+  <text x="660" y="223" font-family="Arial, sans-serif" font-size="11" fill="#334155">Oran</text>
+
+  <!-- Row 3 -->
+  <rect x="60" y="246" width="700" height="54" fill="none" stroke="#cbd5e1" stroke-width="1" />
+  <text x="70" y="277" font-family="monospace" font-size="11" fill="#334155">PAT-003</text>
+  <text x="155" y="277" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">KHELIFI</text>
+  <text x="260" y="277" font-family="Arial, sans-serif" font-size="11.5" fill="#0f172a">Yacine</text>
+  <text x="365" y="277" font-family="monospace" font-size="11" fill="#334155">1978-02-20</text>
+  <text x="496" y="277" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">M</text>
+  <text x="540" y="277" font-family="monospace" font-size="11" fill="#334155">0770 44 55 66</text>
+  <text x="660" y="277" font-family="Arial, sans-serif" font-size="11" fill="#334155">Constantine</text>
+
+  <!-- Row 4 -->
+  <rect x="60" y="300" width="700" height="56" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
+  <text x="70" y="332" font-family="monospace" font-size="11" fill="#334155">PAT-004</text>
+  <text x="155" y="332" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">BOUZID</text>
+  <text x="260" y="332" font-family="Arial, sans-serif" font-size="11.5" fill="#0f172a">Meriem</text>
+  <text x="365" y="332" font-family="monospace" font-size="11" fill="#334155">2001-08-19</text>
+  <text x="496" y="332" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f172a">F</text>
+  <text x="540" y="332" font-family="monospace" font-size="11" fill="#334155">0558 77 88 99</text>
+  <text x="660" y="332" font-family="Arial, sans-serif" font-size="11" fill="#334155">Blida</text>
+
+  <!-- Re-draw vertical dividers over rows -->
+  <line x1="145" y1="104" x2="145" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="250" y1="104" x2="250" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="355" y1="104" x2="355" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="475" y1="104" x2="475" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="530" y1="104" x2="530" y2="356" stroke="#cbd5e1" stroke-width="1" />
+  <line x1="650" y1="104" x2="650" y2="356" stroke="#cbd5e1" stroke-width="1" />
+
+  <!-- Footer Note inside Document -->
+  <text x="60" y="395" font-family="Arial, sans-serif" font-size="10.5" fill="#64748b">✓ Cadrage droit au-dessus de la feuille • En-têtes de colonnes visibles • Texte net sans ombre</text>
+</svg>

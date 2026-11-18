@@ -6,7 +6,7 @@
  * Requirements:
  * - Positioned at horizontal and vertical centre.
  * - Behind all prescription text and medical information (z-index 0 vs content z-index 1+).
- * - Exact opacity of 35% (0.35).
+ * - Exact opacity of 15% (0.15).
  * - Aspect ratio preserved without stretching, cropping, or distortion (object-contain).
  * - Occupies ~45-60% of printable page width (default 52%).
  * - pointer-events: none to prevent interfering with text selection and clicking.
@@ -19,7 +19,9 @@ import React from 'react';
 interface PrescriptionWatermarkProps {
   /** Logo source (Base64 data URL, local asset, or file URL) */
   logoUrl?: string;
-  /** Optional opacity override: defaults to exactly 0.35 */
+  /** Target paper format ('A4' | 'A5') to balance watermark footprint */
+  paperSize?: 'A4' | 'A5';
+  /** Optional opacity override: defaults to exactly 0.15 */
   opacity?: number;
   /** Optional class name */
   className?: string;
@@ -27,12 +29,18 @@ interface PrescriptionWatermarkProps {
 
 export const PrescriptionWatermark: React.FC<PrescriptionWatermarkProps> = ({
   logoUrl,
-  opacity = 0.35,
+  paperSize = 'A5',
+  opacity = 0.15,
   className = '',
 }) => {
   if (!logoUrl || !logoUrl.trim()) {
     return null;
   }
+
+  const sizingClass =
+    paperSize === 'A4'
+      ? 'w-[46%] max-h-[42%]'
+      : 'w-[54%] max-h-[48%]';
 
   return (
     <div
@@ -49,7 +57,7 @@ export const PrescriptionWatermark: React.FC<PrescriptionWatermarkProps> = ({
         alt=""
         loading="eager"
         decoding="sync"
-        className="w-[52%] max-h-[50%] object-contain pointer-events-none select-none"
+        className={`${sizingClass} object-contain pointer-events-none select-none`}
         style={{
           opacity,
           WebkitPrintColorAdjust: 'exact',

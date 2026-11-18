@@ -34,7 +34,7 @@ interface AppointmentsViewProps {
 export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   onOpenConsultationForPatient,
 }) => {
-  const { t, language } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const db = StorageRepository.getDatabase();
   const patients = db.patients;
 
@@ -76,8 +76,8 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   };
 
   // Mark patient arrived: updates status to WAITING and adds to waiting queue!
-  const handleMarkArrived = (appt: Appointment) => {
-    StorageRepository.saveAppointment({
+  const handleMarkArrived = async (appt: Appointment) => {
+    await StorageRepository.saveAppointment({
       ...appt,
       status: 'WAITING',
     });
@@ -89,21 +89,21 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
     );
 
     if (!alreadyInQueue) {
-      StorageRepository.addToWaitingQueue({
+      await StorageRepository.addToWaitingQueue({
         patientId: appt.patientId,
         patientName: appt.patientName,
         appointmentId: appt.id,
         isWalkIn: false,
         priority: 'NORMAL',
-        notes: appt.reason || 'Rendez-vous planifié',
+        notes: appt.reason || t('appointments.defaultReason', 'Rendez-vous planifié'),
       });
     }
 
     refreshList();
   };
 
-  const handleStartConsultation = (appt: Appointment) => {
-    StorageRepository.saveAppointment({
+  const handleStartConsultation = async (appt: Appointment) => {
+    await StorageRepository.saveAppointment({
       ...appt,
       status: 'IN_CONSULTATION',
     });
@@ -116,9 +116,9 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (window.confirm(t('appointments.confirmDelete'))) {
-      StorageRepository.deleteAppointment(id);
+      await StorageRepository.deleteAppointment(id);
       refreshList();
     }
   };
@@ -144,7 +144,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   const waitingCount = appointments.filter((a) => a.date === currentDate && a.status === 'WAITING').length;
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -178,12 +178,13 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
             onClick={handlePrevDay}
             className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
           </button>
           <input
             type="date"
             value={currentDate}
             onChange={(e) => setCurrentDate(e.target.value)}
+            dir="ltr"
             className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white"
           />
           <button
@@ -191,7 +192,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
             onClick={handleNextDay}
             className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
-            <ChevronRight className="w-4 h-4" />
+            <ChevronRight className="w-4 h-4 rtl:rotate-180" />
           </button>
 
           <button
@@ -202,7 +203,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
             {t('appt.today', "Aujourd'hui")}
           </button>
 
-          <span className="text-xs text-slate-500 font-medium ms-2">
+          <span dir="ltr" className="text-xs text-slate-500 font-medium ms-2">
             ({formatDate(currentDate, language)})
           </span>
         </div>
@@ -238,7 +239,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
             onChange={(e) => setStatusFilter(e.target.value)}
             className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200"
           >
-            <option value="ALL">{t('common.all', 'Tous')} {t('common.status', 'les statuts')}</option>
+            <option value="ALL">{t('appointments.allStatuses', 'Tous les statuts')}</option>
             <option value="SCHEDULED">{t('appt.statusScheduled', 'Planifiés')}</option>
             <option value="CONFIRMED">{t('appt.statusConfirmed', 'Confirmés')}</option>
             <option value="WAITING">{t('wait.statusWaiting', 'En attente')}</option>
@@ -281,7 +282,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
         ) : (
           filteredAppointments.map((appt) => {
             const patient = patients.find((p) => p.id === appt.patientId);
-            const statusBadge = getAppointmentStatusBadge(appt.status);
+            const statusBadge = getAppointmentStatusBadge(appt.status, language);
 
             return (
               <div
@@ -298,8 +299,8 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                 <div className="flex items-start gap-4">
                   <div className="flex flex-col items-center justify-center w-16 h-16 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white shrink-0">
                     <Clock className="w-4 h-4 text-blue-600 mb-0.5" />
-                    <span className="font-bold text-sm tracking-tight">{appt.startTime || appt.time}</span>
-                    <span className="text-3xs text-slate-500 font-mono">{appt.durationMinutes} min</span>
+                    <span dir="ltr" className="font-bold text-sm tracking-tight">{appt.startTime || appt.time || '--:--'}</span>
+                    <span dir="ltr" className="text-3xs text-slate-500 font-mono">{appt.durationMinutes} {language === 'ar' ? 'د' : 'min'}</span>
                   </div>
 
                   <div>
@@ -309,7 +310,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                       </span>
                       {patient && (
                         <span className="text-xs text-slate-500">
-                          ({calculateAge(patient.birthDate)} {t('common.yearsOld', 'ans')}) • {patient.phone}
+                          ({calculateAge(patient.birthDate)} {t('common.yearsOld', 'ans')}){patient.phone ? <> • <span dir="ltr">{patient.phone}</span></> : null}
                         </span>
                       )}
                       <span
@@ -321,7 +322,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
                     <p className="text-xs text-slate-700 dark:text-slate-300 mt-1">
                       <span className="font-semibold text-slate-500">{t('appt.reason', 'Motif')}: </span>
-                      {appt.reason || 'Consultation de routine'}
+                      {appt.reason || t('appointments.routineReason', 'Consultation de routine')}
                     </p>
 
                     {appt.notes && (
@@ -331,8 +332,8 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                     )}
 
                     <div className="text-3xs font-mono text-slate-400 mt-1 flex items-center gap-3">
-                      <span>Réf: {appt.reference}</span>
-                      <span>Date: {formatDate(appt.date, language)}</span>
+                      <span>{t('appointments.refPrefix', 'Réf')}: <span dir="ltr">{appt.reference}</span></span>
+                      <span>{t('common.date', 'Date')}: <span dir="ltr">{formatDate(appt.date, language)}</span></span>
                     </div>
                   </div>
                 </div>
@@ -363,6 +364,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
                   <button
                     type="button"
+                    title={t('common.edit', 'Modifier')}
                     onClick={() => {
                       setSelectedAppt(appt);
                       setIsModalOpen(true);
@@ -374,7 +376,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
                   <button
                     type="button"
-                    title="Archiver ce rendez-vous"
+                    title={t('appointments.archiveTitle', 'Archiver ce rendez-vous')}
                     onClick={() => setApptToArchive(appt)}
                     className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
                   >
@@ -383,6 +385,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
                   <button
                     type="button"
+                    title={t('common.delete', 'Supprimer')}
                     onClick={() => handleDelete(appt.id)}
                     className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                   >
@@ -427,7 +430,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
           isOpen={Boolean(apptToArchive)}
           onClose={() => setApptToArchive(null)}
           module="appointments"
-          itemName={`RDV ${apptToArchive.patientName}`}
+          itemName={`${t('appointments.archivePrefix', 'RDV')} ${apptToArchive.patientName}`}
           itemReference={apptToArchive.reference}
           onConfirm={async (reason) => {
             const res = await ArchiveService.archiveRecord('appointments', apptToArchive.id, reason);

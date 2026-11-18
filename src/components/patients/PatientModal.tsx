@@ -18,7 +18,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
   patientToEdit,
   patientModalNotice,
 }) => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
 
   const [activeTab, setActiveTab] = useState<'INFO' | 'MEDICAL'>('INFO');
   const [firstName, setFirstName] = useState('');
@@ -138,14 +138,14 @@ export const PatientModal: React.FC<PatientModalProps> = ({
       });
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'Erreur lors de l\'enregistrement.');
+      setError(err?.message || t('common.error', "Erreur lors de l'enregistrement."));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+    <div dir={dir} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl overflow-hidden my-8">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950">
@@ -155,10 +155,12 @@ export const PatientModal: React.FC<PatientModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                {patientToEdit ? t('patients.tabInfo') + ' (Modifier)' : t('patients.newPatient')}
+                {patientToEdit
+                  ? `${t('patients.tabInfo')} (${t('common.edit', 'Modifier')})`
+                  : t('patients.newPatient')}
               </h2>
               {patientToEdit && (
-                <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400 font-semibold">
+                <span dir="ltr" className="text-[11px] font-mono text-blue-600 dark:text-blue-400 font-semibold">
                   {patientToEdit.reference}
                 </span>
               )}
@@ -230,7 +232,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                       required
                       value={lastName}
                       onChange={(e) => setLastName(e.target.value)}
-                      placeholder="ex: BENALI"
+                      placeholder={t('patients.lastNamePlaceholder', 'ex: BENALI')}
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
@@ -243,7 +245,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                       required
                       value={firstName}
                       onChange={(e) => setFirstName(e.target.value)}
-                      placeholder="ex: Mohamed"
+                      placeholder={t('patients.firstNamePlaceholder', 'ex: Mohamed')}
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
@@ -271,6 +273,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                       type="date"
                       value={birthDate}
                       onChange={(e) => setBirthDate(e.target.value)}
+                      dir="ltr"
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
@@ -281,9 +284,10 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                     <select
                       value={bloodGroup}
                       onChange={(e) => setBloodGroup(e.target.value as BloodGroup)}
+                      dir="ltr"
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono font-bold"
                     >
-                      <option value="UNKNOWN">Inconnu</option>
+                      <option value="UNKNOWN">{t('common.unknown', 'Inconnu')}</option>
                       <option value="A+">A+</option>
                       <option value="A-">A-</option>
                       <option value="B+">B+</option>
@@ -306,11 +310,11 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                     className="w-full py-2.5 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
                   >
                     <span className="flex items-center gap-2">
-                      <ChevronRight className={`w-4 h-4 text-blue-600 dark:text-blue-400 transition-transform duration-200 ${showOptionalInfo ? 'rotate-90' : ''}`} />
-                      <span>Coordonnées & contacts d'urgence (Optionnel)</span>
+                      <ChevronRight className={`w-4 h-4 text-blue-600 dark:text-blue-400 transition-transform duration-200 ${showOptionalInfo ? 'rotate-90' : 'rtl:rotate-180'}`} />
+                      <span>{t('patients.optionalContactsToggle', "Coordonnées & contacts d'urgence (Optionnel)")}</span>
                     </span>
                     <span className="text-[11px] text-slate-400 font-normal">
-                      {showOptionalInfo ? 'Masquer' : 'Afficher'}
+                      {showOptionalInfo ? t('common.hide', 'Masquer') : t('common.show', 'Afficher')}
                     </span>
                   </button>
 
@@ -326,7 +330,8 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                             type="text"
                             value={phone}
                             onChange={(e) => setPhone(e.target.value)}
-                            placeholder="ex: 0550 12 34 56"
+                            placeholder="0550 12 34 56"
+                            dir="ltr"
                             className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
                           />
                         </div>
@@ -339,6 +344,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="patient@exemple.com"
+                            dir="ltr"
                             className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                           />
                         </div>
@@ -352,7 +358,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                           type="text"
                           value={address}
                           onChange={(e) => setAddress(e.target.value)}
-                          placeholder="ex: Cité 500 Logements, Bab Ezzouar, Alger"
+                          placeholder={t('patients.addressPlaceholder', 'ex: Cité 500 Logements, Bab Ezzouar, Alger')}
                           className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                         />
                       </div>
@@ -366,7 +372,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                             type="text"
                             value={emergencyContact}
                             onChange={(e) => setEmergencyContact(e.target.value)}
-                            placeholder="ex: Fatima (Épouse / Mère)"
+                            placeholder={t('patients.emergencyContactPlaceholder', 'ex: Fatima (Épouse / Mère)')}
                             className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                           />
                         </div>
@@ -378,7 +384,8 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                             type="text"
                             value={emergencyPhone}
                             onChange={(e) => setEmergencyPhone(e.target.value)}
-                            placeholder="ex: 0661 22 33 44"
+                            placeholder="0661 22 33 44"
+                            dir="ltr"
                             className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
                           />
                         </div>
@@ -428,7 +435,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                       rows={2}
                       value={medicalHistory}
                       onChange={(e) => setMedicalHistory(e.target.value)}
-                      placeholder="ex: HTA depuis 2018, diabète sous ADO..."
+                      placeholder={t('patients.medicalHistoryPlaceholder', 'ex: HTA depuis 2018, diabète sous ADO...')}
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
@@ -440,7 +447,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                       rows={2}
                       value={surgicalHistory}
                       onChange={(e) => setSurgicalHistory(e.target.value)}
-                      placeholder="ex: Appendicectomie (1995), césarienne..."
+                      placeholder={t('patients.surgicalHistoryPlaceholder', 'ex: Appendicectomie (1995), césarienne...')}
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
@@ -454,7 +461,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                     rows={2}
                     value={currentTreatments}
                     onChange={(e) => setCurrentTreatments(e.target.value)}
-                    placeholder="ex: Amlor 5mg (1 cp/j le matin), Metformine 850mg (1 cp x 2/j)..."
+                    placeholder={t('patients.currentTreatmentsPlaceholder', 'ex: Amlor 5mg (1 cp/j le matin), Metformine 850mg (1 cp x 2/j)...')}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>
@@ -467,7 +474,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                     rows={2}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Remarques spécifiques au dossier..."
+                    placeholder={t('patients.patientNotesPlaceholder', 'Remarques spécifiques au dossier...')}
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>

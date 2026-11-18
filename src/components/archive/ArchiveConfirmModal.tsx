@@ -149,7 +149,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
             className="px-5 py-2 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-xs transition flex items-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             {submitting || isSubmitting ? (
-              <span>{t('archive.restoring', 'Archivage en cours...')}</span>
+              <span>{t('archive.archiving', 'Archivage en cours...')}</span>
             ) : (
               <>
                 <Archive className="w-4 h-4" />

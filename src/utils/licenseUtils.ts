@@ -18,3 +18,21 @@ export function parseExpiryTimestamp(expiresAt: string | null | undefined): numb
   const ms = Date.parse(s);
   return Number.isNaN(ms) ? null : ms;
 }
+
+export function maskLicenseKey(key?: string | null): string {
+  if (!key || typeof key !== 'string') return '—';
+  const clean = key.trim();
+  if (!clean) return '—';
+  const parts = clean.split('-');
+  if (parts.length >= 4) {
+    const first = parts[0];
+    const last = parts[parts.length - 1];
+    const middleMasked = parts.slice(1, -1).map(() => '****');
+    return [first, ...middleMasked, last].join('-');
+  }
+  if (clean.length <= 8) {
+    return `${clean.slice(0, 2)}****${clean.slice(-2)}`;
+  }
+  return `${clean.slice(0, 4)}-****-****-${clean.slice(-4)}`;
+}
+

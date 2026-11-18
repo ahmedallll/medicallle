@@ -23,6 +23,8 @@ interface LicenseContextType {
   verifyError: string | null;
   isOfflineGrace: boolean;
   existingClinicActivation: ExistingClinicActivationInfo | null;
+  isExistingClinicLicense: boolean;
+  pendingSetupToken: string | null;
   checkLicense: () => Promise<LicenseVerifyResult>;
   activateKey: (key: string) => Promise<{
     success: boolean;
@@ -30,10 +32,18 @@ interface LicenseContextType {
     isExistingClinic?: boolean;
     isNewClinic?: boolean;
     requiresEmployeeLogin?: boolean;
+    isRevoked?: boolean;
+    isUnavailable?: boolean;
+    isOfflineGraceExpired?: boolean;
+    isDifferentClinicConflict?: boolean;
+    isDeviceLimitReached?: boolean;
+    maxDevices?: number | null;
+    activeDevices?: number | null;
     clinic?: any;
   }>;
   clearExistingClinicActivation: () => void;
   clearLicense: () => Promise<void>;
+  clearLocalLicenseState: () => void;
 }
 
 const LicenseContext = createContext<LicenseContextType | undefined>(undefined);
@@ -47,6 +57,8 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [isOfflineGrace, setIsOfflineGrace] = useState<boolean>(false);
   const [existingClinicActivation, setExistingClinicActivation] = useState<ExistingClinicActivationInfo | null>(null);
+  const [isExistingClinicLicense, setIsExistingClinicLicense] = useState<boolean>(false);
+  const [pendingSetupToken, setPendingSetupToken] = useState<string | null>(null);
 
   const checkLicense = useCallback(async (): Promise<LicenseVerifyResult> => {
     setIsVerifying(true);
@@ -59,14 +71,38 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const result = await LicenseService.verifyLicense();
 
       if (result.valid) {
+        let resolvedLicenseData = result.licenseData || null;
+        if (!resolvedLicenseData?.licenseKey) {
+          const stored = await LicenseService.getStoredLicense();
+          if (stored) {
+            resolvedLicenseData = { ...stored, ...resolvedLicenseData, licenseKey: resolvedLicenseData?.licenseKey || stored.licenseKey };
+          }
+        }
         setIsValid(true);
-        setLicenseData(result.licenseData || null);
+        setLicenseData(resolvedLicenseData);
         setIsOfflineGrace(Boolean(result.isOfflineGrace));
+        setPendingSetupToken(result.setupAuthorizationToken || null);
         setVerifyError(null);
+
+        const isExisting = Boolean(result.isExistingClinic || result.requiresEmployeeLogin);
+        setIsExistingClinicLicense(isExisting);
+
+        if (result.isExistingClinic && result.requiresEmployeeLogin && result.clinic) {
+          setExistingClinicActivation({
+            clinicName: result.clinic.clinicName,
+            doctorName: result.clinic.doctorName,
+            licenseKey: (resolvedLicenseData?.licenseKey || (result.clinic as any)?.licenseKey || '').trim().toUpperCase(),
+          });
+        } else {
+          setExistingClinicActivation(null);
+        }
       } else {
         setIsValid(false);
         setLicenseData(null);
         setIsOfflineGrace(false);
+        setPendingSetupToken(null);
+        setExistingClinicActivation(null);
+        setIsExistingClinicLicense(false);
         setVerifyError(result.error || 'Licence invalide ou révoquée.');
       }
 
@@ -76,6 +112,9 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setIsValid(false);
       setLicenseData(null);
       setIsOfflineGrace(false);
+      setPendingSetupToken(null);
+      setExistingClinicActivation(null);
+      setIsExistingClinicLicense(false);
       const errMsg = err?.message || 'Erreur lors de la vérification de la licence.';
       setVerifyError(errMsg);
       setIsVerifying(false);
@@ -89,6 +128,13 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     isExistingClinic?: boolean;
     isNewClinic?: boolean;
     requiresEmployeeLogin?: boolean;
+    isRevoked?: boolean;
+    isUnavailable?: boolean;
+    isOfflineGraceExpired?: boolean;
+    isDifferentClinicConflict?: boolean;
+    isDeviceLimitReached?: boolean;
+    maxDevices?: number | null;
+    activeDevices?: number | null;
     clinic?: any;
   }> => {
     setIsActivating(true);
@@ -97,13 +143,23 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const result = await LicenseService.activateLicense(key);
       if (result.valid) {
+        let resolvedLicenseData = result.licenseData || null;
+        if (!resolvedLicenseData?.licenseKey) {
+          const stored = await LicenseService.getStoredLicense();
+          if (stored) {
+            resolvedLicenseData = { ...stored, ...resolvedLicenseData, licenseKey: resolvedLicenseData?.licenseKey || stored.licenseKey };
+          }
+        }
+        const isExisting = Boolean(result.isExistingClinic || result.requiresEmployeeLogin);
         setIsValid(true);
-        setLicenseData(result.licenseData || null);
+        setLicenseData(resolvedLicenseData);
         setIsOfflineGrace(false);
+        setPendingSetupToken(result.setupAuthorizationToken || null);
+        setIsExistingClinicLicense(isExisting);
         setVerifyError(null);
         setIsActivating(false);
 
-        if (result.requiresEmployeeLogin && result.clinic) {
+        if ((result.requiresEmployeeLogin || result.isExistingClinic) && result.clinic) {
           const info: ExistingClinicActivationInfo = {
             clinicName: result.clinic.clinicName,
             doctorName: result.clinic.doctorName,
@@ -125,17 +181,31 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setIsValid(false);
         setLicenseData(null);
         setIsOfflineGrace(false);
+        setPendingSetupToken(null);
+        setIsExistingClinicLicense(false);
         const err = result.error || 'Activation échouée. Veuillez vérifier votre clé.';
         setVerifyError(err);
         setIsActivating(false);
-        return { success: false, error: err };
+        return {
+          success: false,
+          error: err,
+          isRevoked: result.isRevoked,
+          isUnavailable: result.isUnavailable,
+          isOfflineGraceExpired: result.isOfflineGraceExpired,
+          isDifferentClinicConflict: result.isDifferentClinicConflict,
+          isDeviceLimitReached: result.isDeviceLimitReached,
+          maxDevices: result.maxDevices,
+          activeDevices: result.activeDevices,
+        };
       }
     } catch (err: any) {
       setIsValid(false);
+      setPendingSetupToken(null);
+      setIsExistingClinicLicense(false);
       const errMsg = err?.message || 'Erreur de connexion lors de l\'activation.';
       setVerifyError(errMsg);
       setIsActivating(false);
-      return { success: false, error: errMsg };
+      return { success: false, error: errMsg, isUnavailable: true };
     }
   }, []);
 
@@ -149,8 +219,20 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLicenseData(null);
     setIsOfflineGrace(false);
     setVerifyError(null);
+    setPendingSetupToken(null);
     setExistingClinicActivation(null);
+    setIsExistingClinicLicense(false);
   };
+
+  const clearLocalLicenseState = useCallback(() => {
+    setIsValid(false);
+    setLicenseData(null);
+    setIsOfflineGrace(false);
+    setVerifyError(null);
+    setPendingSetupToken(null);
+    setExistingClinicActivation(null);
+    setIsExistingClinicLicense(false);
+  }, []);
 
   useEffect(() => {
     checkLicense();
@@ -167,10 +249,13 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         verifyError,
         isOfflineGrace,
         existingClinicActivation,
+        isExistingClinicLicense,
+        pendingSetupToken,
         checkLicense,
         activateKey,
         clearExistingClinicActivation,
         clearLicense,
+        clearLocalLicenseState,
       }}
     >
       {children}

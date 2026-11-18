@@ -17,7 +17,7 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
   medicationToEdit,
   onSaved,
 }) => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
 
   const [commercialName, setCommercialName] = useState('');
   const [dci, setDci] = useState('');
@@ -81,7 +81,7 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div dir={dir} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden animate-in fade-in duration-150">
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
           <div className="flex items-center gap-3">
@@ -90,10 +90,10 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                {medicationToEdit ? 'Modifier le médicament' : 'Nouveau médicament au catalogue'}
+                {medicationToEdit ? t('medications.editTitle', 'Modifier le médicament') : t('medications.newTitle', 'Nouveau médicament au catalogue')}
               </h2>
               <p className="text-xs text-slate-500">
-                Répertoire pharmaceutique du cabinet
+                {t('medications.catalogSubtitle', 'Répertoire pharmaceutique du cabinet')}
               </p>
             </div>
           </div>
@@ -117,11 +117,11 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Nom Commercial *
+                {t('medications.commercialNameLabel', 'Nom Commercial')} *
               </label>
               <input
                 type="text"
-                placeholder="ex: Doliprane"
+                placeholder={t('medications.commercialPlaceholder', 'ex: Doliprane')}
                 value={commercialName}
                 onChange={(e) => setCommercialName(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
@@ -130,11 +130,11 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                DCI (Molécule) *
+                {t('medications.dciLabel', 'DCI (Molécule)')} *
               </label>
               <input
                 type="text"
-                placeholder="ex: Paracétamol"
+                placeholder={t('medications.dciPlaceholder', 'ex: Paracétamol')}
                 value={dci}
                 onChange={(e) => setDci(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
@@ -145,33 +145,33 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Forme pharmaceutique
+                {t('medications.formLabel', 'Forme pharmaceutique')}
               </label>
               <select
                 value={form}
                 onChange={(e) => setForm(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
               >
-                <option value="Comprimé">Comprimé</option>
-                <option value="Gélule">Gélule</option>
-                <option value="Sirop">Sirop</option>
-                <option value="Suspension buvable">Suspension buvable</option>
-                <option value="Injectable">Injectable (IM / IV)</option>
-                <option value="Pommade / Gel">Pommade / Gel</option>
-                <option value="Gouttes / Collyre">Gouttes / Collyre</option>
-                <option value="Suppositoire">Suppositoire</option>
-                <option value="Spray">Spray</option>
-                <option value="Sachet">Sachet</option>
+                <option value="Comprimé">{t('medications.formTablet', 'Comprimé')}</option>
+                <option value="Gélule">{t('medications.formCapsule', 'Gélule')}</option>
+                <option value="Sirop">{t('medications.formSyrup', 'Sirop')}</option>
+                <option value="Suspension buvable">{t('medications.formSuspension', 'Suspension buvable')}</option>
+                <option value="Injectable">{t('medications.formInjectable', 'Injectable (IM / IV)')}</option>
+                <option value="Pommade / Gel">{t('medications.formOintment', 'Pommade / Gel')}</option>
+                <option value="Gouttes / Collyre">{t('medications.formDrops', 'Gouttes / Collyre')}</option>
+                <option value="Suppositoire">{t('medications.formSuppository', 'Suppositoire')}</option>
+                <option value="Spray">{t('medications.formSpray', 'Spray')}</option>
+                <option value="Sachet">{t('medications.formSachet', 'Sachet')}</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Dosage
+                {t('medications.dosageLabel', 'Dosage')}
               </label>
               <input
                 type="text"
-                placeholder="ex: 1000 mg, 500 mg, 5 mg/ml"
+                placeholder={t('medications.dosagePlaceholder', 'ex: 1000 mg, 500 mg, 5 mg/ml')}
                 value={dosage}
                 onChange={(e) => setDosage(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
@@ -181,11 +181,11 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Posologie standard suggérée
+              {t('medications.defaultPosologyLabel', 'Posologie standard suggérée')}
             </label>
             <input
               type="text"
-              placeholder="ex: 1 comprimé 3 fois par jour si besoin (max 3g/j)"
+              placeholder={t('medications.posologyPlaceholder', 'ex: 1 comprimé 3 fois par jour si besoin (max 3g/j)')}
               value={defaultPosology}
               onChange={(e) => setDefaultPosology(e.target.value)}
               className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
@@ -195,11 +195,11 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Indications courantes
+                {t('medications.indicationsLabel', 'Indications courantes')}
               </label>
               <textarea
                 rows={2}
-                placeholder="ex: Douleurs légères à modérées, fièvre"
+                placeholder={t('medications.indicationsPlaceholder', 'ex: Douleurs légères à modérées, fièvre')}
                 value={indications}
                 onChange={(e) => setIndications(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white resize-none"
@@ -208,11 +208,11 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Contre-indications majeures
+                {t('medications.contraindicationsLabel', 'Contre-indications majeures')}
               </label>
               <textarea
                 rows={2}
-                placeholder="ex: Insuffisance hépatique sévère"
+                placeholder={t('medications.contraindicationsPlaceholder', 'ex: Insuffisance hépatique sévère')}
                 value={contraindications}
                 onChange={(e) => setContraindications(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white resize-none"
@@ -229,7 +229,7 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
                 className="rounded border-slate-300 text-purple-600 focus:ring-purple-500"
               />
               <Star className={`w-4 h-4 ${isFavorite ? 'fill-amber-400 text-amber-500' : 'text-slate-400'}`} />
-              <span>Marquer comme médicament favori (accès rapide en ordonnance)</span>
+              <span>{t('medications.favoriteToggle', 'Marquer comme médicament favori (accès rapide en ordonnance)')}</span>
             </label>
           </div>
         </div>

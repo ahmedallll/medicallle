@@ -19,6 +19,10 @@ export const DEFAULT_CLINIC_SETTINGS: ClinicSettings = {
   currencySymbol: 'DA',
   language: 'fr',
   soundAlertsEnabled: true,
+  callChimeStyle: 'hospital_pa',
+  callVoiceAnnouncement: true,
+  prescriptionPaperSize: 'A5',
+  medicalDocumentPaperSize: 'A4',
   workingHours: {
     start: '08:30',
     end: '17:00',
@@ -355,6 +359,8 @@ export function getFreshDemoData(): DatabaseSchema {
     currencySymbol: 'DA',
     language: 'fr',
     soundAlertsEnabled: true,
+    callChimeStyle: 'hospital_pa',
+    callVoiceAnnouncement: true,
     workingHours: {
       start: '08:30',
       end: '17:00',

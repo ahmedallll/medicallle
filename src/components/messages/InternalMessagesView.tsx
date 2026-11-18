@@ -18,7 +18,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
 
 export const InternalMessagesView: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const db = StorageRepository.getDatabase();
   const settings = db.settings;
 
@@ -42,7 +42,10 @@ export const InternalMessagesView: React.FC = () => {
     if (!content.trim()) return;
 
     StorageRepository.saveInternalMessage({
-      senderName: senderRole === 'DOCTOR' ? `Dr. ${settings.doctorName}` : 'Secrétariat',
+      senderName:
+        senderRole === 'DOCTOR'
+          ? `${t('common.doctorPrefix', 'Dr.')} ${settings.doctorName}`
+          : t('users.roleSecretary', 'Secrétariat'),
       senderRole,
       content: content.trim(),
       urgency,
@@ -68,7 +71,7 @@ export const InternalMessagesView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Header */}
       <div>
         <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -171,7 +174,7 @@ export const InternalMessagesView: React.FC = () => {
             </span>
           </div>
 
-          <div className="space-y-3 flex-1 overflow-y-auto max-h-[500px] pr-1">
+          <div className="space-y-3 flex-1 overflow-y-auto max-h-[500px] pe-1">
             {messages.length === 0 ? (
               <div className="p-12 text-center text-slate-400 text-xs">
                 {t('messages.emptyList', 'Aucun message pour le moment.')}
@@ -203,7 +206,7 @@ export const InternalMessagesView: React.FC = () => {
                       )}
                     </div>
 
-                    <span className="text-3xs text-slate-400 font-mono">
+                    <span dir="ltr" className="text-3xs text-slate-400 font-mono">
                       {formatDateTime(msg.createdAt || msg.date)}
                     </span>
                   </div>
@@ -256,7 +259,7 @@ export const InternalMessagesView: React.FC = () => {
           isOpen={Boolean(msgToArchive)}
           onClose={() => setMsgToArchive(null)}
           module="messages"
-          itemName={`Message de ${msgToArchive.senderName || msgToArchive.fromUser || 'Utilisateur'}`}
+          itemName={`${t('messages.messageFromPrefix', 'Message de')} ${msgToArchive.senderName || msgToArchive.fromUser || t('common.user', 'Utilisateur')}`}
           itemReference={msgToArchive.content.slice(0, 30)}
           onConfirm={async (reason) => {
             const res = await ArchiveService.archiveRecord('messages', msgToArchive.id, reason);

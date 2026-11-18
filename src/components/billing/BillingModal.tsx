@@ -35,7 +35,7 @@ export const BillingModal: React.FC<BillingModalProps> = ({
   billingToEdit,
   onSaved,
 }) => {
-  const { t, language } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const db = StorageRepository.getDatabase();
   const settings = db.settings;
   const patients = db.patients.filter((p) => !p.archived);
@@ -141,17 +141,17 @@ export const BillingModal: React.FC<BillingModalProps> = ({
 
   const handleSave = async () => {
     if (!patientId) {
-      setError('Veuillez sélectionner un patient');
+      setError(t('billing.selectPatientError', 'Veuillez sélectionner un patient'));
       return;
     }
     if (selectedActs.length === 0) {
-      setError('Veuillez ajouter au moins un acte médical à facturer');
+      setError(t('billing.minOneActError', 'Veuillez ajouter au moins un acte médical à facturer'));
       return;
     }
 
     const patient = patients.find((p) => p.id === patientId);
     if (!patient) {
-      setError('Patient introuvable.');
+      setError(t('consultations.patientNotFound', 'Patient introuvable.'));
       return;
     }
 
@@ -186,14 +186,14 @@ export const BillingModal: React.FC<BillingModalProps> = ({
       }
 
       if (!res.success || !res.data) {
-        setError(res.error || 'Erreur lors de l\'enregistrement du règlement.');
+        setError(res.error || t('billing.saveError', "Erreur lors de l'enregistrement du règlement."));
         return;
       }
 
       onSaved(res.data);
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'Erreur inattendue.');
+      setError(err?.message || t('common.unexpectedError', 'Erreur inattendue.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -203,8 +203,27 @@ export const BillingModal: React.FC<BillingModalProps> = ({
     window.print();
   };
 
+  const getPaymentMethodLabel = (method: PaymentMethod) => {
+    switch (method) {
+      case 'CASH':
+        return t('bill.methodCash', 'Espèces');
+      case 'CIB':
+        return t('bill.methodCIB', 'Carte CIB');
+      case 'EDAHABIA':
+        return t('bill.methodEdahabia', 'Carte EDAHABIA');
+      case 'BARIDIMOB':
+        return t('bill.methodBaridiMob', 'BaridiMob');
+      case 'BANK_TRANSFER':
+        return t('bill.methodTransfer', 'Virement bancaire');
+      case 'CHECK':
+        return t('billing.methodCheck', 'Chèque');
+      default:
+        return t('bill.methodOther', 'Autre');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div dir={dir} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in duration-150">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
@@ -214,10 +233,10 @@ export const BillingModal: React.FC<BillingModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                {billingToEdit ? 'Modifier le règlement' : 'Encaisser un acte / Facture'}
+                {billingToEdit ? t('billing.editTitle', 'Modifier le règlement') : t('billing.newTitle', 'Encaisser un acte / Facture')}
               </h2>
               <p className="text-xs text-slate-500">
-                Gestion de caisse et honoraires médicaux (DZD)
+                {t('billing.modalSubtitle', 'Gestion de caisse et honoraires médicaux (DZD)')}
               </p>
             </div>
           </div>
@@ -226,15 +245,15 @@ export const BillingModal: React.FC<BillingModalProps> = ({
             <button
               type="button"
               onClick={() => setShowReceipt(!showReceipt)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <Receipt className="w-4 h-4 text-slate-500" />
-              {showReceipt ? 'Édition' : 'Reçu de paiement'}
+              {showReceipt ? t('billing.editMode', 'Édition') : t('billing.receiptBtn', 'Reçu de paiement')}
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
+              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -256,17 +275,17 @@ export const BillingModal: React.FC<BillingModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Patient concerné *
+                    {t('billing.patientConcerned', 'Patient concerné')} *
                   </label>
                   <select
                     value={patientId}
                     onChange={(e) => setPatientId(e.target.value)}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
                   >
-                    <option value="">-- Sélectionner un patient --</option>
+                    <option value="">{t('billing.selectPatientPlaceholder', '-- Sélectionner un patient --')}</option>
                     {patients.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} ans) - {p.phone}
+                        {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} {t('common.yearsOld', 'ans')}) - {p.phone}
                       </option>
                     ))}
                   </select>
@@ -274,10 +293,11 @@ export const BillingModal: React.FC<BillingModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Date
+                    {t('common.date', 'Date')}
                   </label>
                   <input
                     type="date"
+                    dir="ltr"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
@@ -289,9 +309,9 @@ export const BillingModal: React.FC<BillingModalProps> = ({
               <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                    Actes Médicaux & Honoraires Dispensés
+                    {t('billing.medicalActsHeader', 'Actes Médicaux & Honoraires Dispensés')}
                   </span>
-                  <span className="text-2xs text-slate-500">Ajoutez ou saisissez les prestations</span>
+                  <span className="text-2xs text-slate-500">{t('billing.addActsHint', 'Ajoutez ou saisissez les prestations')}</span>
                 </div>
 
                 {actsCatalog.length > 0 ? (
@@ -301,17 +321,17 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                         key={act.id}
                         type="button"
                         onClick={() => handleAddAct(act.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors shadow-2xs"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors shadow-2xs cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5 text-emerald-600" />
                         <span>{act.name}</span>
-                        <span className="font-mono text-emerald-600 font-semibold">({formatDZD(act.defaultPrice)})</span>
+                        <span dir="ltr" className="font-mono text-emerald-600 font-semibold">({formatDZD(act.defaultPrice)})</span>
                       </button>
                     ))}
                   </div>
                 ) : (
                   <div className="text-xs text-slate-500 italic">
-                    Catalogue d'actes vide. Utilisez la saisie manuelle ci-dessous.
+                    {t('billing.emptyActsCatalog', "Catalogue d'actes vide. Utilisez la saisie manuelle ci-dessous.")}
                   </div>
                 )}
 
@@ -319,14 +339,15 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
                   <input
                     type="text"
-                    placeholder="Libellé de l'acte (ex: Consultation, Échographie)..."
+                    placeholder={t('billing.manualActPlaceholder', "Libellé de l'acte (ex: Consultation, Échographie)...")}
                     value={manualName}
                     onChange={(e) => setManualName(e.target.value)}
                     className="flex-1 px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
                   />
                   <input
                     type="number"
-                    placeholder="Prix (DA)"
+                    dir="ltr"
+                    placeholder={t('billing.manualPricePlaceholder', 'Prix (DA)')}
                     value={manualPrice}
                     onChange={(e) => setManualPrice(Number(e.target.value))}
                     className="w-28 px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono font-bold"
@@ -334,9 +355,9 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                   <button
                     type="button"
                     onClick={handleAddManualAct}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shrink-0"
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" /> + Saisie manuelle
+                    <Plus className="w-3.5 h-3.5" /> {t('billing.manualAddBtn', 'Saisie manuelle')}
                   </button>
                 </div>
 
@@ -351,6 +372,7 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                       <div className="flex items-center gap-3">
                         <input
                           type="number"
+                          dir="ltr"
                           value={item.price}
                           onChange={(e) => {
                             const newPrice = Number(e.target.value);
@@ -360,13 +382,13 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                             const newTot = updated.reduce((s, i) => s + i.price, 0) - discount;
                             setAmountPaid(Math.max(0, newTot));
                           }}
-                          className="w-24 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded text-right font-mono font-bold text-xs"
+                          className="w-24 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded text-end font-mono font-bold text-xs"
                         />
-                        <span className="text-2xs text-slate-500">DA</span>
+                        <span className="text-2xs text-slate-500">{t('common.currencyDzd', 'DA')}</span>
                         <button
                           type="button"
                           onClick={() => handleRemoveAct(idx)}
-                          className="text-slate-400 hover:text-rose-600"
+                          className="text-slate-400 hover:text-rose-600 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -381,29 +403,30 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 <div className="space-y-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Mode de règlement
+                      {t('billing.paymentMethod', 'Mode de règlement')}
                     </label>
                     <select
                       value={paymentMethod}
                       onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                       className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
                     >
-                      <option value="CASH">Espèces (Cash)</option>
-                      <option value="CIB">Carte CIB</option>
-                      <option value="EDAHABIA">Carte EDAHABIA</option>
-                      <option value="BARIDIMOB">BaridiMob / Virement postal</option>
-                      <option value="BANK_TRANSFER">Virement bancaire</option>
-                      <option value="CHECK">Chèque</option>
-                      <option value="OTHER">Autre</option>
+                      <option value="CASH">{t('bill.methodCash', 'Espèces')}</option>
+                      <option value="CIB">{t('bill.methodCIB', 'Carte CIB')}</option>
+                      <option value="EDAHABIA">{t('bill.methodEdahabia', 'Carte EDAHABIA')}</option>
+                      <option value="BARIDIMOB">{t('bill.methodBaridiMob', 'BaridiMob')}</option>
+                      <option value="BANK_TRANSFER">{t('bill.methodTransfer', 'Virement bancaire')}</option>
+                      <option value="CHECK">{t('billing.methodCheck', 'Chèque')}</option>
+                      <option value="OTHER">{t('bill.methodOther', 'Autre')}</option>
                     </select>
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Remise accordée (DZD)
+                      {t('billing.discountLabel', 'Remise accordée (DZD)')}
                     </label>
                     <input
                       type="number"
+                      dir="ltr"
                       value={discount}
                       onChange={(e) => {
                         const val = Math.max(0, Number(e.target.value));
@@ -416,11 +439,11 @@ export const BillingModal: React.FC<BillingModalProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Remarque / Note
+                      {t('billing.notesLabel', 'Remarque / Note')}
                     </label>
                     <input
                       type="text"
-                      placeholder="ex: Reste 500 DA à régler lors du prochain contrôle"
+                      placeholder={t('billing.notesPlaceholder', 'ex: Reste 500 DA à régler lors du prochain contrôle')}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
@@ -432,43 +455,44 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col justify-between">
                   <div className="space-y-2 text-xs">
                     <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                      <span>Sous-total actes :</span>
-                      <span className="font-mono font-semibold">{formatDZD(subtotal)}</span>
+                      <span>{t('billing.subtotalLabel', 'Sous-total actes')} :</span>
+                      <span dir="ltr" className="font-mono font-semibold">{formatDZD(subtotal)}</span>
                     </div>
 
                     {discount > 0 && (
                       <div className="flex justify-between text-emerald-600">
-                        <span>Remise déduite :</span>
-                        <span className="font-mono font-semibold">- {formatDZD(discount)}</span>
+                        <span>{t('billing.discountAppliedLabel', 'Remise déduite')} :</span>
+                        <span dir="ltr" className="font-mono font-semibold">- {formatDZD(discount)}</span>
                       </div>
                     )}
 
                     <div className="flex justify-between text-sm font-bold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700 pt-2">
-                      <span>Net à payer :</span>
-                      <span className="font-mono text-emerald-600">{formatDZD(totalDue)}</span>
+                      <span>{t('billing.netDueLabel', 'Net à payer')} :</span>
+                      <span dir="ltr" className="font-mono text-emerald-600">{formatDZD(totalDue)}</span>
                     </div>
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700">
                     <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                      Montant effectivement versé (DZD) *
+                      {t('billing.amountPaidLabel', 'Montant effectivement versé (DZD)')} *
                     </label>
                     <input
                       type="number"
+                      dir="ltr"
                       value={amountPaid}
                       onChange={(e) => setAmountPaid(Math.max(0, Number(e.target.value)))}
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border-2 border-emerald-500 rounded-xl font-mono text-base font-bold text-emerald-600 text-right focus:ring-2 focus:ring-emerald-500"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border-2 border-emerald-500 rounded-xl font-mono text-base font-bold text-emerald-600 text-end focus:ring-2 focus:ring-emerald-500"
                     />
 
                     {balanceDue > 0 ? (
                       <div className="mt-2 p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-2xs font-bold flex justify-between">
-                        <span>Reste dû (Créance) :</span>
-                        <span className="font-mono">{formatDZD(balanceDue)}</span>
+                        <span>{t('billing.balanceDueLabel', 'Reste dû (Créance)')} :</span>
+                        <span dir="ltr" className="font-mono">{formatDZD(balanceDue)}</span>
                       </div>
                     ) : (
                       <div className="mt-2 p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-2xs font-semibold flex items-center gap-1.5 justify-center">
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        Règlement intégral effectué
+                        {t('billing.fullyPaidMsg', 'Règlement intégral effectué')}
                       </div>
                     )}
                   </div>
@@ -484,12 +508,16 @@ export const BillingModal: React.FC<BillingModalProps> = ({
 
                 <div className="my-3 text-xs flex justify-between border-b border-slate-200 pb-2">
                   <div>
-                    <p className="text-slate-500 font-medium">Reçu N° : <span className="font-mono font-bold text-slate-800">{billingToEdit?.reference || 'FAC-PREVIEW'}</span></p>
-                    <p className="font-bold text-slate-900 mt-1">{selectedPatient ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}` : 'Patient'}</p>
+                    <p className="text-slate-500 font-medium">
+                      {t('billing.receiptNumber', 'Reçu N°')} : <span dir="ltr" className="font-mono font-bold text-slate-800">{billingToEdit?.reference || 'FAC-PREVIEW'}</span>
+                    </p>
+                    <p className="font-bold text-slate-900 mt-1">
+                      {selectedPatient ? `${selectedPatient.lastName.toUpperCase()} ${selectedPatient.firstName}` : t('common.patient', 'Patient')}
+                    </p>
                   </div>
-                  <div className="text-right">
-                    <p className="text-slate-500">Date : {formatDate(date, language)}</p>
-                    <p className="text-2xs text-slate-600 mt-1">Mode : {paymentMethod}</p>
+                  <div className="text-end">
+                    <p className="text-slate-500">{t('common.date', 'Date')} : <span dir="ltr">{formatDate(date, language)}</span></p>
+                    <p className="text-2xs text-slate-600 mt-1">{t('bill.colMethod', 'Mode')} : {getPaymentMethodLabel(paymentMethod)}</p>
                   </div>
                 </div>
 
@@ -497,7 +525,7 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                   {selectedActs.map((item, idx) => (
                     <div key={idx} className="py-1.5 flex justify-between">
                       <span>{item.name}</span>
-                      <span className="font-mono font-semibold">{formatDZD(item.price)}</span>
+                      <span dir="ltr" className="font-mono font-semibold">{formatDZD(item.price)}</span>
                     </div>
                   ))}
                 </div>
@@ -505,28 +533,28 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 <div className="border-t border-slate-300 pt-2 space-y-1 text-xs">
                   {discount > 0 && (
                     <div className="flex justify-between text-slate-600">
-                      <span>Remise :</span>
-                      <span className="font-mono">- {formatDZD(discount)}</span>
+                      <span>{t('billing.discountShort', 'Remise')} :</span>
+                      <span dir="ltr" className="font-mono">- {formatDZD(discount)}</span>
                     </div>
                   )}
                   <div className="flex justify-between font-bold text-sm">
-                    <span>Total Net :</span>
-                    <span className="font-mono">{formatDZD(totalDue)}</span>
+                    <span>{t('billing.netTotalShort', 'Total Net')} :</span>
+                    <span dir="ltr" className="font-mono">{formatDZD(totalDue)}</span>
                   </div>
                   <div className="flex justify-between font-bold text-emerald-700">
-                    <span>Montant Versé :</span>
-                    <span className="font-mono">{formatDZD(amountPaid)}</span>
+                    <span>{t('billing.paidAmount', 'Montant versé')} :</span>
+                    <span dir="ltr" className="font-mono">{formatDZD(amountPaid)}</span>
                   </div>
                   {balanceDue > 0 && (
                     <div className="flex justify-between font-bold text-rose-600">
-                      <span>Reste à payer :</span>
-                      <span className="font-mono">{formatDZD(balanceDue)}</span>
+                      <span>{t('billing.balanceDue', 'Reste à payer')} :</span>
+                      <span dir="ltr" className="font-mono">{formatDZD(balanceDue)}</span>
                     </div>
                   )}
                 </div>
 
                 <div className="mt-6 pt-3 border-t border-slate-200 text-center text-3xs text-slate-400">
-                  Merci pour votre confiance • MediFlow DZ
+                  {t('billing.thankYouFooter', 'Merci pour votre confiance • MediFlow DZ')}
                 </div>
               </div>
 
@@ -534,10 +562,10 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm"
+                  className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  Imprimer le reçu de caisse
+                  {t('billing.printCashReceipt', 'Imprimer le reçu de caisse')}
                 </button>
               </div>
             </div>
@@ -549,17 +577,18 @@ export const BillingModal: React.FC<BillingModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             {t('common.cancel', 'Annuler')}
           </button>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-emerald-500/20"
+            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-emerald-500/20 cursor-pointer"
           >
             <Banknote className="w-4 h-4" />
-            {t('common.save', 'Valider le paiement')}
+            {t('billing.validatePayment', 'Valider le paiement')}
           </button>
         </div>
       </div>

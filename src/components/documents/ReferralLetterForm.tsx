@@ -101,10 +101,12 @@ export const ReferralLetterForm: React.FC<ReferralLetterFormProps> = ({
       if (latest.vitals) {
         const v = latest.vitals;
         const vitList = [
-          v.systolicBp && v.diastolicBp ? `TA ${v.systolicBp}/${v.diastolicBp} mmHg` : null,
-          v.weight ? `Poids ${v.weight} kg` : null,
-          v.heartRate ? `Pouls ${v.heartRate} bpm` : null,
-          v.bloodSugar ? `Glycémie ${v.bloodSugar} g/L` : null,
+          v.systolicBp && v.diastolicBp
+            ? `${language === 'ar' ? 'ضغط الدم' : 'TA'} ${v.systolicBp}/${v.diastolicBp} ${language === 'ar' ? 'ملم زئبق' : 'mmHg'}`
+            : null,
+          v.weight ? `${language === 'ar' ? 'الوزن' : 'Poids'} ${v.weight} ${language === 'ar' ? 'كغ' : 'kg'}` : null,
+          v.heartRate ? `${language === 'ar' ? 'النبض' : 'Pouls'} ${v.heartRate} ${language === 'ar' ? 'ن/د' : 'bpm'}` : null,
+          v.bloodSugar ? `${language === 'ar' ? 'سكر الدم' : 'Glycémie'} ${v.bloodSugar} ${language === 'ar' ? 'غ/ل' : 'g/L'}` : null,
         ].filter(Boolean);
         if (vitList.length > 0) consultDetails += ` [${vitList.join(', ')}]`;
       }

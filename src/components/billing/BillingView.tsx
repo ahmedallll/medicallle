@@ -25,7 +25,7 @@ import { BillingModal } from './BillingModal';
 import { DebtPaymentModal } from './DebtPaymentModal';
 
 export const BillingView: React.FC = () => {
-  const { t, language } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const db = StorageRepository.getDatabase();
   const patients = db.patients;
 
@@ -96,7 +96,7 @@ export const BillingView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -128,11 +128,11 @@ export const BillingView: React.FC = () => {
           <span className="text-2xs font-bold uppercase tracking-wider text-slate-500">
             {t('bill.todayTotal', "Recettes encaissées aujourd'hui")}
           </span>
-          <div className="text-2xl font-black font-mono text-emerald-600 mt-1">
+          <div dir="ltr" className="text-2xl font-black font-mono text-emerald-600 mt-1">
             {formatDZD(todayRevenue)}
           </div>
           <p className="text-2xs text-slate-400 mt-1">
-            {t('common.date', 'Date')} : {formatDate(todayStr, language)}
+            {t('common.date', 'Date')} : <span dir="ltr">{formatDate(todayStr, language)}</span>
           </p>
         </div>
 
@@ -140,7 +140,7 @@ export const BillingView: React.FC = () => {
           <span className="text-2xs font-bold uppercase tracking-wider text-slate-500">
             {t('bill.monthTotal', 'Total du mois en cours')}
           </span>
-          <div className="text-2xl font-black font-mono text-blue-600 mt-1">
+          <div dir="ltr" className="text-2xl font-black font-mono text-blue-600 mt-1">
             {formatDZD(monthRevenue)}
           </div>
           <p className="text-2xs text-slate-400 mt-1">
@@ -152,7 +152,7 @@ export const BillingView: React.FC = () => {
           <span className="text-2xs font-bold uppercase tracking-wider text-rose-500">
             {t('bill.unpaidTotal', 'Créances & Reste dû patients')}
           </span>
-          <div className="text-2xl font-black font-mono text-rose-600 mt-1">
+          <div dir="ltr" className="text-2xl font-black font-mono text-rose-600 mt-1">
             {formatDZD(totalOutstandingDebt)}
           </div>
           <p className="text-2xs text-slate-400 mt-1">
@@ -164,13 +164,13 @@ export const BillingView: React.FC = () => {
       {/* Filter and Search Bar */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+          <Search className="w-4 h-4 absolute start-3 top-2.5 text-slate-400" />
           <input
             type="text"
             placeholder={t('bill.searchPlaceholder', 'Rechercher par patient, référence FAC, mode de paiement...')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
+            className="w-full ps-9 pe-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
           />
         </div>
 
@@ -194,19 +194,19 @@ export const BillingView: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">{t('patients.colRef', 'Réf.')}</th>
-                  <th className="py-3 px-4">{t('common.date', 'Date')}</th>
-                  <th className="py-3 px-4">{t('patients.colPatient', 'Patient')}</th>
-                  <th className="py-3 px-4">{t('bill.colActs', 'Actes réalisés')}</th>
-                  <th className="py-3 px-4">{t('bill.colMethod', 'Mode')}</th>
-                  <th className="py-3 px-4 text-right">{t('bill.colTotal', 'Net à Payer')}</th>
-                  <th className="py-3 px-4 text-right">{t('bill.colPaid', 'Encaissé')}</th>
-                  <th className="py-3 px-4 text-right">{t('bill.colBalance', 'Reste dû')}</th>
+                  <th className="py-3 px-4 text-start">{t('patients.colRef', 'Réf.')}</th>
+                  <th className="py-3 px-4 text-start">{t('common.date', 'Date')}</th>
+                  <th className="py-3 px-4 text-start">{t('patients.colPatient', 'Patient')}</th>
+                  <th className="py-3 px-4 text-start">{t('bill.colActs', 'Actes réalisés')}</th>
+                  <th className="py-3 px-4 text-start">{t('bill.colMethod', 'Mode')}</th>
+                  <th className="py-3 px-4 text-end">{t('bill.colTotal', 'Net à Payer')}</th>
+                  <th className="py-3 px-4 text-end">{t('bill.colPaid', 'Encaissé')}</th>
+                  <th className="py-3 px-4 text-end">{t('bill.colBalance', 'Reste dû')}</th>
                   <th className="py-3 px-4 text-center">{t('common.status', 'Statut')}</th>
-                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -220,11 +220,11 @@ export const BillingView: React.FC = () => {
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <td className="py-3 px-4 font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                        {record.reference}
+                        <span dir="ltr">{record.reference}</span>
                       </td>
 
                       <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
-                        {formatDate(record.date, language)}
+                        <span dir="ltr">{formatDate(record.date, language)}</span>
                       </td>
 
                       <td className="py-3 px-4">
@@ -247,16 +247,16 @@ export const BillingView: React.FC = () => {
                         </span>
                       </td>
 
-                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white">
-                        {formatDZD(record.totalAmount)}
+                      <td className="py-3 px-4 text-end font-mono font-bold text-slate-900 dark:text-white">
+                        <span dir="ltr">{formatDZD(record.totalAmount)}</span>
                       </td>
 
-                      <td className="py-3 px-4 text-right font-mono font-bold text-emerald-600">
-                        {formatDZD(record.amountPaid)}
+                      <td className="py-3 px-4 text-end font-mono font-bold text-emerald-600">
+                        <span dir="ltr">{formatDZD(record.amountPaid)}</span>
                       </td>
 
-                      <td className="py-3 px-4 text-right">
-                        <div className={`font-mono font-bold ${balanceDue > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                      <td className="py-3 px-4 text-end">
+                        <div dir="ltr" className={`font-mono font-bold ${balanceDue > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
                           {balanceDue > 0 ? formatDZD(balanceDue) : '—'}
                         </div>
                         {record.paymentTransactions && record.paymentTransactions.length > 0 && (
@@ -282,7 +282,7 @@ export const BillingView: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1">
                           {balanceDue > 0 && (
                             <button
@@ -354,7 +354,7 @@ export const BillingView: React.FC = () => {
           isOpen={Boolean(recordToArchive)}
           onClose={() => setRecordToArchive(null)}
           module="billing"
-          itemName={`Facture ${recordToArchive.patientName}`}
+          itemName={`${t('billing.invoicePrefix', 'Facture')} ${recordToArchive.patientName}`}
           itemReference={recordToArchive.reference}
           onConfirm={async (reason) => {
             const res = await ArchiveService.archiveRecord('billing', recordToArchive.id, reason);

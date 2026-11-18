@@ -1,0 +1,6 @@
+{
+  "provider": "supabase",
+  "supabaseUrl": "https://YOUR-PROJECT-REF.supabase.co",
+  "supabasePublishableKey": "YOUR_SUPABASE_PUBLISHABLE_KEY",
+  "backendUrl": "https://YOUR-REAL-BACKEND-DOMAIN/api/central"
+}

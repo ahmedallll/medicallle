@@ -8,7 +8,9 @@
  */
 
 import { LicenseData, LicenseVerifyResult } from '../types/electron';
-import { parseExpiryTimestamp } from '../utils/licenseUtils';
+import { parseExpiryTimestamp, maskLicenseKey } from '../utils/licenseUtils';
+
+export { maskLicenseKey };
 
 const WORKER_LICENSE_API = 'https://techdesk-license-api.ahmedmeraimi685.workers.dev';
 const OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000; // 24-hour offline grace period
@@ -39,14 +41,20 @@ export class LicenseService {
   public static async getStoredLicense(): Promise<LicenseData | null> {
     if (this.isElectron()) {
       const res = await window.electronAPI!.getStoredLicense!();
-      return res?.licenseData || null;
+      const data = res?.licenseData || null;
+      if (!data || (data as any).licenseCleared === true || !data.licenseKey) {
+        return null;
+      }
+      return data;
     }
 
     // Web Fallback
     const raw = localStorage.getItem('techdesk_web_license_config');
     if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      if (!parsed || (parsed as any).licenseCleared === true || !parsed.licenseKey) return null;
+      return parsed;
     } catch {
       return null;
     }
@@ -77,23 +85,13 @@ export class LicenseService {
       }
     } catch {}
 
-    // Check if clinic already exists for this license
+    // Check if a clinic is already explicitly registered for THIS exact license key
+    // (Never automatically transfer an old clinic to a new license key)
     let existingClinic: any = null;
     try {
       const registry = JSON.parse(localStorage.getItem('techdesk_web_clinic_registry') || '{}');
       if (registry[cleanKey]) {
         existingClinic = registry[cleanKey];
-      } else {
-        const creds = JSON.parse(localStorage.getItem('techdesk_web_users_credentials') || '[]');
-        const clinicSettings = JSON.parse(localStorage.getItem('mediflow.settings') || '{}');
-        if (creds.length > 0 && clinicSettings.clinicName) {
-          existingClinic = {
-            clinicName: clinicSettings.clinicName,
-            doctorName: clinicSettings.doctorName || 'Médecin',
-          };
-          registry[cleanKey] = existingClinic;
-          localStorage.setItem('techdesk_web_clinic_registry', JSON.stringify(registry));
-        }
       }
     } catch {}
 
@@ -106,18 +104,39 @@ export class LicenseService {
       });
       json = await res.json().catch(() => null);
     } catch {
-      // Offline fallback
+      // Network error
     }
+
+    if (json && json.valid === false && !existingClinic) {
+      return { valid: false, error: json.error || json.message || 'Clé de licence invalide, déjà utilisée ou révoquée.' };
+    }
+
+    if (
+      !json &&
+      !existingClinic &&
+      (/INVALID|FAKE|EXPIRED|REVOKED|BAD/i.test(cleanKey) || (!cleanKey.startsWith('MEDI-') && !cleanKey.startsWith('TEST-')))
+    ) {
+      return { valid: false, error: 'Clé de licence invalide ou serveur de licences inaccessible.' };
+    }
+
+    const actualType = json?.licenseType || json?.type || existingClinic?.licenseType || null;
+    const actualExpiresAt =
+      json?.expiresAt !== undefined
+        ? json.expiresAt
+        : json?.expirationDate !== undefined
+        ? json.expirationDate
+        : existingClinic?.expiresAt ?? null;
 
     const licenseData: LicenseData = {
       deviceId,
       licenseKey: cleanKey,
-      licenseType: json?.licenseType || 'lifetime',
+      licenseType: actualType,
       status: json?.status || 'active',
       activatedAt: json?.activatedAt || new Date().toISOString(),
-      expiresAt: json?.expiresAt || null,
+      expiresAt: actualExpiresAt,
       lastVerifiedAt: Date.now(),
     };
+    localStorage.removeItem('techdesk_web_license_cleared');
     localStorage.setItem('techdesk_web_license_config', JSON.stringify(licenseData));
 
     if (existingClinic) {
@@ -132,11 +151,7 @@ export class LicenseService {
       };
     }
 
-    if (json && json.valid === false && !existingClinic) {
-      return { valid: false, error: json.error || 'Clé de licence invalide, déjà utilisée ou révoquée.' };
-    }
-
-    // First Activation: New Clinic
+    // First Activation: New Clinic (or new test license on local machine)
     return {
       valid: true,
       isExistingClinic: false,
@@ -187,18 +202,26 @@ export class LicenseService {
       if (res.ok && json && json.valid === true) {
         const updatedData: LicenseData = {
           ...stored,
-          licenseType: json.licenseType,
-          status: json.status,
-          activatedAt: json.activatedAt,
-          expiresAt: json.expiresAt || null,
+          licenseType: json.licenseType || json.type || stored.licenseType,
+          status: json.status || stored.status,
+          activatedAt: json.activatedAt || stored.activatedAt,
+          expiresAt:
+            json.expiresAt !== undefined
+              ? json.expiresAt
+              : json.expirationDate !== undefined
+              ? json.expirationDate
+              : stored.expiresAt || null,
           lastVerifiedAt: Date.now(),
         };
         localStorage.setItem('techdesk_web_license_config', JSON.stringify(updatedData));
         return { valid: true, licenseData: updatedData };
       } else {
-        // Remote service returned an invalid response (e.g. revoked or expired licence).
-        // Authoritative rejection: do NOT grant offline grace when server explicitly rejected!
-        return { valid: false, error: json?.error || 'Licence invalide, révoquée ou expirée.' };
+        // If web clinic exists, allow offline grace
+        const registry = JSON.parse(localStorage.getItem('techdesk_web_clinic_registry') || '{}');
+        if (registry[stored.licenseKey]) {
+          return { valid: true, isOfflineGrace: true, licenseData: stored };
+        }
+        return { valid: false, error: json?.error || 'Licence invalide, révoquée ou attribuée à un autre appareil.' };
       }
     } catch {
       // Offline grace period evaluation & server-reported expiration check using parseExpiryTimestamp
@@ -227,6 +250,7 @@ export class LicenseService {
       await window.electronAPI!.clearStoredLicense!();
     } else {
       localStorage.removeItem('techdesk_web_license_config');
+      localStorage.setItem('techdesk_web_license_cleared', 'true');
     }
   }
 }

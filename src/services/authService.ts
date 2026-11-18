@@ -3,7 +3,8 @@
  * Unified authentication interface bridging Electron IPC and Web Browser fallback.
  */
 
-import { UserRole, UserAccount } from '../types';
+import { UserRole, UserAccount, PaperSize } from '../types';
+import { StorageRepository } from './storage';
 
 export interface UserSession {
   token: string;
@@ -33,6 +34,8 @@ export interface CabinetSetupPayload {
     wilaya?: string;
     logo?: string;
     licenseKey?: string;
+    prescriptionPaperSize?: PaperSize;
+    medicalDocumentPaperSize?: PaperSize;
   };
   admin: {
     username: string;
@@ -42,6 +45,7 @@ export interface CabinetSetupPayload {
   licenseKey?: string;
   deviceId?: string;
   deviceName?: string;
+  setupAuthorizationToken?: string;
 }
 
 export interface AuthOperationResult<T = void> {
@@ -64,6 +68,7 @@ export interface AuthOperationResult<T = void> {
   createdAt?: string | null;
   isRevoked?: boolean;
   clinic?: any;
+  licenseData?: any;
   databaseData?: any;
 }
 
@@ -175,6 +180,60 @@ export class AuthService {
     // Web Browser Mode
     try {
       const now = new Date().toISOString();
+      const clinicPayload = payload.clinic || ({} as CabinetSetupPayload['clinic']);
+      const existingSettings = StorageRepository.getSettings();
+      const updatedSettings = {
+        ...existingSettings,
+        clinicName: (clinicPayload.clinicName || existingSettings.clinicName || '').trim(),
+        doctorName: (clinicPayload.doctorName || existingSettings.doctorName || '').trim(),
+        specialty: (clinicPayload.specialty || existingSettings.specialty || 'Médecine Générale').trim(),
+        orderNumber: (clinicPayload.orderNumber ?? existingSettings.orderNumber ?? '').trim(),
+        licenseNumber: (clinicPayload.orderNumber ?? existingSettings.licenseNumber ?? '').trim(),
+        phone: (clinicPayload.phone ?? existingSettings.phone ?? '').trim(),
+        email: (clinicPayload.email ?? existingSettings.email ?? '').trim(),
+        address: (clinicPayload.address ?? existingSettings.address ?? '').trim(),
+        wilaya: (clinicPayload.wilaya ?? existingSettings.wilaya ?? '').trim(),
+        prescriptionPaperSize:
+          clinicPayload.prescriptionPaperSize === 'A4' || clinicPayload.prescriptionPaperSize === 'A5'
+            ? clinicPayload.prescriptionPaperSize
+            : existingSettings.prescriptionPaperSize === 'A4' || existingSettings.prescriptionPaperSize === 'A5'
+            ? existingSettings.prescriptionPaperSize
+            : ('A5' as PaperSize),
+        medicalDocumentPaperSize:
+          clinicPayload.medicalDocumentPaperSize === 'A4' || clinicPayload.medicalDocumentPaperSize === 'A5'
+            ? clinicPayload.medicalDocumentPaperSize
+            : existingSettings.medicalDocumentPaperSize === 'A4' || existingSettings.medicalDocumentPaperSize === 'A5'
+            ? existingSettings.medicalDocumentPaperSize
+            : ('A4' as PaperSize),
+        ...(clinicPayload.logo ? { logo: clinicPayload.logo } : {}),
+      };
+
+      await StorageRepository.saveSettings(updatedSettings);
+
+      const activeKey = (payload.licenseKey || clinicPayload.licenseKey || '').trim().toUpperCase();
+      if (activeKey) {
+        try {
+          const registry = JSON.parse(localStorage.getItem('techdesk_web_clinic_registry') || '{}');
+          registry[activeKey] = {
+            id: `cln-${Date.now()}`,
+            licenseKey: activeKey,
+            clinicName: updatedSettings.clinicName,
+            doctorName: updatedSettings.doctorName,
+            specialty: updatedSettings.specialty,
+            orderNumber: updatedSettings.orderNumber,
+            phone: updatedSettings.phone,
+            email: updatedSettings.email,
+            address: updatedSettings.address,
+            wilaya: updatedSettings.wilaya,
+            logo: updatedSettings.logo,
+            prescriptionPaperSize: updatedSettings.prescriptionPaperSize,
+            medicalDocumentPaperSize: updatedSettings.medicalDocumentPaperSize,
+            updatedAt: now,
+          };
+          localStorage.setItem('techdesk_web_clinic_registry', JSON.stringify(registry));
+        } catch {}
+      }
+
       const adminUser: UserAccount = {
         id: `usr-admin-${Date.now()}`,
         username: payload.admin.username.trim().toLowerCase(),
@@ -188,6 +247,10 @@ export class AuthService {
         {
           userId: adminUser.id,
           username: adminUser.username,
+          displayName: adminUser.displayName,
+          role: 'ADMIN',
+          isActive: true,
+          createdAt: now,
           password: payload.admin.password, // In browser demo mode
         },
       ];
@@ -961,17 +1024,91 @@ export class AuthService {
   }
 
   /**
-   * Get clinic central backend connection status
+   * Dangerous Admin-only Current Device Reset (local state only; preserves deviceId & remote clinic)
    */
-  public static async getClinicConnectionStatus(): Promise<{ connected: boolean; mode: string; backendUrl: string | null; isPackaged: boolean; error?: string | null }> {
-    if (this.isElectron && typeof (window as any).electronAPI?.getClinicConnectionStatus === 'function') {
-      return (window as any).electronAPI.getClinicConnectionStatus();
+  public static async resetCurrentDevice(
+    token: string,
+    confirmation: string
+  ): Promise<{
+    success: boolean;
+    deviceId?: string;
+    clearedAt?: string;
+    isSyncError?: boolean;
+    isForbidden?: boolean;
+    isRevoked?: boolean;
+    authExpired?: boolean;
+    pendingCount?: number;
+    error?: string;
+  }> {
+    if (!this.isElectron || typeof (window as any).electronAPI?.resetCurrentDevice !== 'function') {
+      return {
+        success: false,
+        error: "La réinitialisation complète de l'appareil est uniquement disponible dans l'application de bureau MediFlow DZ.",
+      };
     }
-    return {
-      connected: true,
-      mode: 'web-browser',
-      backendUrl: null,
-      isPackaged: false,
-    };
+
+    try {
+      return await (window as any).electronAPI.resetCurrentDevice({ token, confirmation });
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || "Erreur inattendue lors de la réinitialisation de l'appareil.",
+      };
+    }
+  }
+
+  /**
+   * Pre-login local clinic profile reset (`device:reset-local-clinic`).
+   * Backs up local SQLite database + assets, clears local clinic profile and license,
+   * preserves persistent deviceId and Supabase configuration, and never modifies remote Supabase data.
+   */
+  public static async resetLocalClinicProfile(
+    confirmation: string
+  ): Promise<{
+    success: boolean;
+    deviceId?: string;
+    clearedAt?: string;
+    backupPath?: string;
+    sqliteBackupPath?: string;
+    jsonBackupPath?: string;
+    isBackupError?: boolean;
+    isSqliteCloseError?: boolean;
+    error?: string;
+  }> {
+    if (confirmation !== 'RESET') {
+      return {
+        success: false,
+        error: 'Veuillez saisir exactement « RESET » en majuscules pour confirmer la réinitialisation.',
+      };
+    }
+
+    if (this.isElectron && typeof (window as any).electronAPI?.resetLocalClinicProfile === 'function') {
+      try {
+        return await (window as any).electronAPI.resetLocalClinicProfile({ confirmation });
+      } catch (err: any) {
+        return {
+          success: false,
+          error: err?.message || "Erreur inattendue lors de la réinitialisation locale de l'appareil.",
+        };
+      }
+    }
+
+    // Web browser fallback for preview mode
+    try {
+      const backupStamp = new Date().toISOString();
+      const existingData = localStorage.getItem('mediflow_db_v1') || localStorage.getItem('techdesk_db_v1') || '{}';
+      localStorage.setItem(`mediflow_local_reset_backup_${backupStamp}`, existingData);
+      StorageRepository.clearClinicLocalState();
+      return {
+        success: true,
+        clearedAt: backupStamp,
+        backupPath: `localStorage:mediflow_local_reset_backup_${backupStamp}`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || "Erreur lors de la réinitialisation locale de l'appareil.",
+      };
+    }
   }
 }

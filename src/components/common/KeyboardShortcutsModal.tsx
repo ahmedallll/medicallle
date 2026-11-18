@@ -252,7 +252,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
               className="text-xs font-semibold text-blue-600 dark:text-cyan-400 hover:underline flex items-center gap-1.5 cursor-pointer"
             >
               <SettingsIcon className="w-3.5 h-3.5" />
-              <span>{isAr ? 'تخصيص المفاتيح في الإعدادات →' : 'Personnaliser les raccourcis dans les Paramètres →'}</span>
+              <span>{isAr ? 'تخصيص المفاتيح في الإعدادات ←' : 'Personnaliser les raccourcis dans les Paramètres →'}</span>
             </button>
           ) : (
             <div />

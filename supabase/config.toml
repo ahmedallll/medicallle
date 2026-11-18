@@ -1,0 +1,44 @@
+# MediFlow DZ — Supabase Project Configuration
+# Use `supabase login`, `supabase link --project-ref <REF>`, `supabase db push`, and `supabase functions deploy`
+
+project_id = "mediflow-dz"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[realtime]
+enabled = true
+
+[storage]
+enabled = true
+file_size_limit = "25MiB"
+
+[storage.buckets.clinic-attachments]
+public = false
+file_size_limit = "25MiB"
+allowed_mime_types = ["image/png", "image/jpeg", "image/webp", "application/pdf"]
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+enable_signup = false
+minimum_password_length = 10
+
+[auth.email]
+enable_signup = false
+enable_confirmations = false
+
+[functions.clinic-public]
+verify_jwt = false
+
+[functions.clinic-api]
+verify_jwt = false

@@ -34,7 +34,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   onSelectPatient,
   onStartConsultation,
 }) => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'M' | 'F'>('ALL');
   const [chronicFilter, setChronicFilter] = useState<boolean>(false);
@@ -62,7 +62,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   });
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
+    <div dir={dir} className="space-y-4 max-w-7xl mx-auto">
       {/* View Header */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -157,7 +157,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                       key={p.id}
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors group"
                     >
-                      <td className="py-3 px-4 font-mono font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap" dir="ltr">
                         {p.reference}
                       </td>
 
@@ -177,13 +177,13 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                         {calculateAge(p.birthDate)} {t('common.yearsOld', 'ans')} ({p.gender === 'M' ? t('patients.genderMShort', 'H') : t('patients.genderFShort', 'F')})
                       </td>
 
-                      <td className="py-3 px-4 font-mono whitespace-nowrap text-slate-700 dark:text-slate-300">
+                      <td className="py-3 px-4 font-mono whitespace-nowrap text-slate-700 dark:text-slate-300" dir="ltr">
                         {p.phone}
                       </td>
 
                       <td className="py-3 px-4 whitespace-nowrap">
                         {p.bloodGroup && p.bloodGroup !== 'UNKNOWN' ? (
-                          <span className="font-mono font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 text-[10px]">
+                          <span dir="ltr" className="font-mono font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 text-[10px] inline-block">
                             {p.bloodGroup}
                           </span>
                         ) : (
@@ -195,7 +195,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                         <div className="flex flex-wrap gap-1 max-w-xs">
                           {hasAllergies && (
                             <span
-                              title={`Allergies: ${p.allergies?.join(', ')}`}
+                              title={`${t('patients.allergies', 'Allergies')}: ${p.allergies?.join(', ')}`}
                               className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200 text-[10px] font-bold flex items-center gap-1"
                             >
                               <AlertTriangle className="w-3 h-3" /> {t('patients.allergicBadge', 'Allergique')}
@@ -203,7 +203,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                           )}
                           {hasChronic && (
                             <span
-                              title={`Pathologies: ${p.chronicDiseases?.join(', ')}`}
+                              title={`${t('patients.chronicDiseases', 'Pathologies')}: ${p.chronicDiseases?.join(', ')}`}
                               className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-200 text-[10px] font-semibold"
                             >
                               {t('patients.chronicBadge', 'Chronique')} ({p.chronicDiseases?.length})
@@ -243,7 +243,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                             className="px-2.5 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800 font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
                           >
                             <span>{t('patients.viewDossier', 'Dossier')}</span>
-                            <ChevronRight className="w-3 h-3" />
+                            <ChevronRight className="w-3 h-3 rtl:rotate-180" />
                           </button>
                         </div>
                       </td>

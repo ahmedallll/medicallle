@@ -14,6 +14,19 @@ import { AuthService } from '../../services/authService';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { StorageRepository } from '../../services/storage';
 import { useLicense } from '../../context/LicenseContext';
+import { PaperSizeSelector } from '../common/PaperSizeSelector';
+import { PaperSize } from '../../types';
+import {
+  DEFAULT_MEDICAL_DOCUMENT_PAPER_SIZE,
+  DEFAULT_PRESCRIPTION_PAPER_SIZE,
+} from '../../utils/printLayout';
+import {
+  DEFAULT_MEDICAL_SPECIALTY,
+  CUSTOM_SPECIALTY_VALUE,
+  CUSTOM_SPECIALTY_LABELS,
+  MEDICAL_SPECIALTY_GROUPS,
+  getSpecialtyDisplayLabel,
+} from '../../constants/medicalSpecialties';
 import {
   Building2,
   UserCheck,
@@ -42,6 +55,7 @@ interface FirstRunSetupWizardProps {
   onSetupCompleted: () => void;
   licenseKey?: string;
   deviceId?: string;
+  setupAuthorizationToken?: string;
 }
 
 const ALGERIAN_WILAYAS = [
@@ -59,11 +73,17 @@ const ALGERIAN_WILAYAS = [
   '56 - Djanet', '57 - In Salah', '58 - In Guezzam'
 ];
 
-export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseKey, deviceId: propDeviceId }: FirstRunSetupWizardProps) {
+export function FirstRunSetupWizard({
+  onSetupCompleted,
+  licenseKey: propLicenseKey,
+  deviceId: propDeviceId,
+  setupAuthorizationToken: propSetupToken,
+}: FirstRunSetupWizardProps) {
   const { t, language, dir } = useTranslation();
-  const { licenseData, deviceId: contextDeviceId } = useLicense();
+  const { licenseData, deviceId: contextDeviceId, pendingSetupToken } = useLicense();
   const effectiveLicenseKey = propLicenseKey || licenseData?.licenseKey || '';
   const effectiveDeviceId = propDeviceId || contextDeviceId || '';
+  const effectiveSetupToken = propSetupToken || pendingSetupToken || undefined;
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -74,12 +94,20 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
   // Step 1: Cabinet Information
   const [clinicName, setClinicName] = useState('');
   const [doctorName, setDoctorName] = useState('');
-  const [specialty, setSpecialty] = useState(language === 'ar' ? 'طب عام' : 'Médecine Générale');
+  const [specialty, setSpecialty] = useState(DEFAULT_MEDICAL_SPECIALTY);
+  const [isCustomSpecialty, setIsCustomSpecialty] = useState(false);
+  const [customSpecialty, setCustomSpecialty] = useState('');
   const [wilaya, setWilaya] = useState('16 - Alger');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [orderNumber, setOrderNumber] = useState('');
+  const [prescriptionPaperSize, setPrescriptionPaperSize] = useState<PaperSize>(
+    DEFAULT_PRESCRIPTION_PAPER_SIZE
+  );
+  const [medicalDocumentPaperSize, setMedicalDocumentPaperSize] = useState<PaperSize>(
+    DEFAULT_MEDICAL_DOCUMENT_PAPER_SIZE
+  );
 
   // Step 2: Cabinet Logo
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
@@ -137,7 +165,7 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
     const validation = await CabinetLogoService.validateLogoFile(file);
     if (!validation.valid || !validation.dataUrl) {
-      setError(validation.error || "Fichier image non valide.");
+      setError(validation.error || (language === 'ar' ? 'ملف صورة غير صالح.' : 'Fichier image non valide.'));
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -195,6 +223,8 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
           wilaya,
           logo: savedLogoPath,
           licenseKey: effectiveLicenseKey,
+          prescriptionPaperSize,
+          medicalDocumentPaperSize,
         },
         admin: {
           username: username.trim(),
@@ -203,11 +233,27 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
         },
         licenseKey: effectiveLicenseKey,
         deviceId: effectiveDeviceId,
-        deviceName: 'Poste Principal (Admin)',
+        deviceName: language === 'ar' ? 'الجهاز الرئيسي (المشرف)' : 'Poste Principal (Admin)',
+        setupAuthorizationToken: effectiveSetupToken,
       });
 
       if (res.success) {
         await StorageRepository.init();
+        const existingSettings = StorageRepository.getSettings();
+        await StorageRepository.saveSettings({
+          ...existingSettings,
+          clinicName: clinicName.trim(),
+          doctorName: doctorName.trim(),
+          specialty: specialty.trim(),
+          orderNumber: orderNumber.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+          address: address.trim(),
+          wilaya,
+          prescriptionPaperSize,
+          medicalDocumentPaperSize,
+          ...(savedLogoPath ? { logo: savedLogoPath } : {}),
+        });
         if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
           window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: StorageRepository.getSettings() }));
         }
@@ -218,10 +264,10 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
           onSetupCompleted();
         }
       } else {
-        setError(res.error || 'Échec de la configuration initiale.');
+        setError(res.error || (language === 'ar' ? 'فشل الإعداد الأولي.' : 'Échec de la configuration initiale.'));
       }
     } catch (err: any) {
-      setError(err?.message || 'Erreur inattendue lors de la création du cabinet.');
+      setError(err?.message || (language === 'ar' ? 'حدث خطأ غير متوقع أثناء إنشاء العيادة.' : 'Erreur inattendue lors de la création du cabinet.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -236,7 +282,10 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
   const handleDownloadRecoveryCode = () => {
     if (!emergencyRecoveryCode) return;
-    const content = `=========================================\nMEDIFLOW DZ — CODE DE SECOURS ADMINISTRATEUR\n=========================================\nCabinet: ${clinicName}\nMédecin: ${doctorName}\nAdministrateur: @${username} (${adminFullName})\nDate: ${new Date().toLocaleString('fr-DZ')}\n\nCode de récupération unique:\n${emergencyRecoveryCode}\n\nIMPORTANT: Ce code est à usage unique et strictement confidentiel.\nEn cas d'oubli de mot de passe, ce code permettra de réinitialiser\nl'accès administrateur sans connexion internet.\nConservez ce document sous pli scellé ou dans un coffre-fort.\n=========================================`;
+    const isAr = language === 'ar';
+    const content = isAr
+      ? `=========================================\nMEDIFLOW DZ — رمز الطوارئ للمسؤول\n=========================================\nالعيادة: ${clinicName}\nالطبيب: ${doctorName}\nالمشرف: @${username} (${adminFullName})\nالتاريخ: ${new Date().toLocaleString('ar-DZ')}\n\nرمز الاسترداد لمرة واحدة:\n${emergencyRecoveryCode}\n\nهام: هذا الرمز صالح للاستخدام مرة واحدة فقط وسري للغاية.\nفي حال نسيان كلمة المرور، يسمح هذا الرمز بإعادة تعيين وصول المشرف دون الحاجة إلى اتصال بالإنترنت.\nاحتفظ بهذه الوثيقة في مكان آمن ومغلق.\n=========================================`
+      : `=========================================\nMEDIFLOW DZ — CODE DE SECOURS ADMINISTRATEUR\n=========================================\nCabinet: ${clinicName}\nMédecin: ${doctorName}\nAdministrateur: @${username} (${adminFullName})\nDate: ${new Date().toLocaleString('fr-DZ')}\n\nCode de récupération unique:\n${emergencyRecoveryCode}\n\nIMPORTANT: Ce code est à usage unique et strictement confidentiel.\nEn cas d'oubli de mot de passe, ce code permettra de réinitialiser\nl'accès administrateur sans connexion internet.\nConservez ce document sous pli scellé ou dans un coffre-fort.\n=========================================`;
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -252,26 +301,27 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
     if (!emergencyRecoveryCode) return;
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
+    const isAr = language === 'ar';
     printWindow.document.write(`
-      <html>
+      <html dir="${dir}">
         <head>
-          <title>Fiche de Secours — MediFlow DZ</title>
+          <title>${isAr ? 'بطاقة الطوارئ — MediFlow DZ' : 'Fiche de Secours — MediFlow DZ'}</title>
           <style>
             body { font-family: monospace; padding: 40px; text-align: center; }
             .box { border: 2px dashed #000; padding: 30px; margin: 30px auto; max-width: 500px; }
-            .code { font-size: 24px; font-weight: bold; letter-spacing: 2px; margin: 20px 0; }
+            .code { font-size: 24px; font-weight: bold; letter-spacing: 2px; margin: 20px 0; direction: ltr; }
           </style>
         </head>
         <body>
-          <h2>MediFlow DZ — Code de Secours Administrateur</h2>
-          <p>Cabinet: ${clinicName} — Dr. ${doctorName}</p>
+          <h2>${isAr ? 'MediFlow DZ — رمز الطوارئ للمسؤول' : 'MediFlow DZ — Code de Secours Administrateur'}</h2>
+          <p>${isAr ? `العيادة: ${clinicName} — د. ${doctorName}` : `Cabinet: ${clinicName} — Dr. ${doctorName}`}</p>
           <div class="box">
-            <p>Code de récupération d'urgence (Usage unique) :</p>
+            <p>${isAr ? 'رمز الاسترداد للطوارئ (لاستخدام واحد) :' : "Code de récupération d'urgence (Usage unique) :"}</p>
             <div class="code">${emergencyRecoveryCode}</div>
-            <p>Compte : @${username}</p>
-            <p>Généré le ${new Date().toLocaleString('fr-DZ')}</p>
+            <p>${isAr ? `الحساب : @${username}` : `Compte : @${username}`}</p>
+            <p>${isAr ? `تم الإنشاء في ${new Date().toLocaleString('ar-DZ')}` : `Généré le ${new Date().toLocaleString('fr-DZ')}`}</p>
           </div>
-          <p>Document strictement confidentiel. Conservez-le sous pli fermé.</p>
+          <p>${isAr ? 'وثيقة سرية للغاية. احتفظ بها في مكان آمن ومغلق.' : 'Document strictement confidentiel. Conservez-le sous pli fermé.'}</p>
         </body>
       </html>
     `);
@@ -387,24 +437,28 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   <Building2 className="w-6 h-6" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 1 : Identité du Cabinet Médical</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Renseignez les coordonnées officielles affichées sur les ordonnances et certificats.</p>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    {language === 'ar' ? 'المرحلة 1 : هوية العيادة الطبية' : 'Étape 1 : Identité du Cabinet Médical'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'ar' ? 'أدخل البيانات الرسمية التي تظهر على الوصفات والشهادات الطبية.' : 'Renseignez les coordonnées officielles affichées sur les ordonnances et certificats.'}
+                  </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Nom du cabinet médical <span className="text-rose-500">*</span>
+                    {t('setup.clinicName')} <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <Building2 className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <Building2 className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="text"
                       value={clinicName}
                       onChange={(e) => setClinicName(e.target.value)}
-                      placeholder="ex: Cabinet Médical Al-Shifa"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      placeholder={language === 'ar' ? 'مثال: عيادة الشفاء الطبية' : 'ex: Cabinet Médical Al-Shifa'}
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                       required
                     />
                   </div>
@@ -412,34 +466,76 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Nom complet du médecin praticien <span className="text-rose-500">*</span>
+                    {t('setup.doctorName')} <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <Stethoscope className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <Stethoscope className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="text"
                       value={doctorName}
                       onChange={(e) => setDoctorName(e.target.value)}
-                      placeholder="ex: Dr. Ahmed Merami"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      placeholder={language === 'ar' ? 'مثال: د. أحمد مرايمي' : 'ex: Dr. Ahmed Merami'}
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                       required
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Spécialité médicale</label>
-                  <input
-                    type="text"
-                    value={specialty}
-                    onChange={(e) => setSpecialty(e.target.value)}
-                    placeholder="ex: Médecine Générale, Pédiatrie..."
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    {t('setup.specialty', 'Spécialité médicale')}
+                  </label>
+                  <select
+                    value={isCustomSpecialty ? CUSTOM_SPECIALTY_VALUE : specialty}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === CUSTOM_SPECIALTY_VALUE) {
+                        setIsCustomSpecialty(true);
+                        setSpecialty(customSpecialty);
+                      } else {
+                        setIsCustomSpecialty(false);
+                        setSpecialty(val);
+                      }
+                    }}
                     className="w-full px-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
-                  />
+                  >
+                    {MEDICAL_SPECIALTY_GROUPS.map((group) => (
+                      <optgroup
+                        key={group.id}
+                        label={language === 'ar' ? group.labelAr : group.labelFr}
+                      >
+                        {group.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {language === 'ar' ? opt.labelAr : opt.labelFr}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    <option value={CUSTOM_SPECIALTY_VALUE}>
+                      {language === 'ar' ? CUSTOM_SPECIALTY_LABELS.ar : CUSTOM_SPECIALTY_LABELS.fr}
+                    </option>
+                  </select>
+                  {isCustomSpecialty && (
+                    <input
+                      type="text"
+                      value={customSpecialty}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomSpecialty(val);
+                        setSpecialty(val);
+                      }}
+                      placeholder={
+                        language === 'ar'
+                          ? CUSTOM_SPECIALTY_LABELS.placeholderAr
+                          : CUSTOM_SPECIALTY_LABELS.placeholderFr
+                      }
+                      className="w-full mt-2 px-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                    />
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Wilaya</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">{t('setup.wilaya', 'Wilaya')}</label>
                   <select
                     value={wilaya}
                     onChange={(e) => setWilaya(e.target.value)}
@@ -452,61 +548,112 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Adresse du cabinet</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">{t('setup.address')}</label>
                   <div className="relative">
-                    <MapPin className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <MapPin className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="text"
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
-                      placeholder="ex: 12 Rue Didouche Mourad, Alger"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      placeholder={language === 'ar' ? 'مثال: 12 شارع ديدوش مراد، الجزائر' : 'ex: 12 Rue Didouche Mourad, Alger'}
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Téléphone <span className="text-rose-500">*</span>
+                    {t('setup.phone')} <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <Phone className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <Phone className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="text"
+                      dir="ltr"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      placeholder="ex: 0550 12 34 56"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      placeholder="0550 12 34 56"
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                       required
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Email (optionnel)</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    {t('setup.email')} ({t('common.optional')})
+                  </label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <Mail className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="email"
+                      dir="ltr"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="contact@cabinet.dz"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                     />
                   </div>
                 </div>
 
                 <div className="md:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    N° d'inscription à l'Ordre des Médecins (optionnel)
+                    {t('setup.orderNumber')} ({t('common.optional')})
                   </label>
                   <input
                     type="text"
+                    dir="ltr"
                     value={orderNumber}
                     onChange={(e) => setOrderNumber(e.target.value)}
-                    placeholder="ex: MD-16-8924"
+                    placeholder="MD-16-8924"
                     className="w-full px-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                   />
+                </div>
+
+                {/* Printing Preferences (A4 / A5 Paper Formats) */}
+                <div className="md:col-span-2 pt-4 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {t('printFormat.setupSectionTitle', "Préférences d'impression (Formats papier)")}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {t(
+                        'printFormat.setupSectionDesc',
+                        'Choisissez le format adapté à votre imprimante. Modifiable à tout moment dans les paramètres.'
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="space-y-4">
+                    <PaperSizeSelector
+                      label={t('printFormat.prescriptionLabel', 'Format des ordonnances médicales')}
+                      description={t(
+                        'printFormat.prescriptionHint',
+                        'Ordonnances médicales standard (A5 recommandé par défaut).'
+                      )}
+                      value={prescriptionPaperSize}
+                      recommendedSize="A5"
+                      onChange={setPrescriptionPaperSize}
+                      compact
+                      testIdPrefix="setup-prescription-paper"
+                    />
+
+                    <PaperSizeSelector
+                      label={t(
+                        'printFormat.medicalDocLabel',
+                        'Format des certificats et autres documents médicaux'
+                      )}
+                      description={t(
+                        'printFormat.medicalDocHint',
+                        'Certificats, arrêts de travail, courriers confrères et demandes de bilans (A4 recommandé par défaut).'
+                      )}
+                      value={medicalDocumentPaperSize}
+                      recommendedSize="A4"
+                      onChange={setMedicalDocumentPaperSize}
+                      compact
+                      testIdPrefix="setup-document-paper"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -520,7 +667,9 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   <ImageIcon className="w-6 h-6" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 2 : {t('logo.title', 'Logo du cabinet')}</h2>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    {language === 'ar' ? 'المرحلة 2 : ' : 'Étape 2 : '}{t('logo.title', 'Logo du cabinet')}
+                  </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {t('logo.setupDescription', 'Personnalisez vos ordonnances et documents médicaux avec le logo officiel de votre cabinet.')}
                   </p>
@@ -552,12 +701,12 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                         <div className="p-3 bg-white dark:bg-slate-900 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800 inline-flex items-center justify-center max-h-32 max-w-full">
                           <img
                             src={logoDataUrl}
-                            alt="Aperçu du logo"
+                            alt={language === 'ar' ? 'معاينة الشعار' : 'Aperçu du logo'}
                             className="max-h-24 max-w-[220px] object-contain"
                           />
                         </div>
                         <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate max-w-xs">
-                          {logoFileName || 'Logo sélectionné'}
+                          {logoFileName || (language === 'ar' ? 'تم اختيار الشعار' : 'Logo sélectionné')}
                         </p>
                       </div>
                     ) : (
@@ -569,7 +718,7 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                           {t('logo.choose', 'Choisir un logo')}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-1">
-                          Glissez-déposez ou cliquez pour parcourir
+                          {language === 'ar' ? 'اسحب وأفلت أو انقر للاستعراض' : 'Glissez-déposez ou cliquez pour parcourir'}
                         </p>
                       </>
                     )}
@@ -607,7 +756,9 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                       {t('logo.aspectRatioNote', 'Les logos carrés, horizontaux ou verticaux sont acceptés avec conservation parfaite des proportions.')}
                     </p>
                     <p className="italic text-slate-500 pt-0.5">
-                      Cette étape est facultative. Vous pourrez modifier le logo à tout moment depuis les Paramètres.
+                      {language === 'ar'
+                        ? 'هذه المرحلة اختيارية. يمكنك تعديل الشعار في أي وقت من الإعدادات.'
+                        : 'Cette étape est facultative. Vous pourrez modifier le logo à tout moment depuis les Paramètres.'}
                     </p>
                   </div>
                 </div>
@@ -620,38 +771,24 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   </div>
 
                   <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-xs text-xs font-sans space-y-3">
-                    <div className="border-b-2 border-blue-600 pb-3 flex items-center justify-between gap-3">
-                      <div className="shrink-0">
+                    <div className="border-b-2 border-blue-600 pb-3 flex items-center justify-center">
+                      <div>
                         {logoDataUrl ? (
                           <img
                             src={logoDataUrl}
-                            alt="Logo preview"
-                            className="max-h-12 max-w-[90px] object-contain rounded-xs"
+                            alt={language === 'ar' ? 'معاينة الشعار' : 'Logo preview'}
+                            className="max-h-20 max-w-[240px] object-contain rounded-xs mx-auto"
                           />
                         ) : (
-                          <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center">
-                            <Building2 className="w-5 h-5" />
+                          <div className="w-16 h-16 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mx-auto">
+                            <Building2 className="w-8 h-8" />
                           </div>
                         )}
-                      </div>
-                      <div className="text-end flex-1">
-                        <div className="font-bold uppercase tracking-wider text-slate-900 dark:text-white text-xs">
-                          {clinicName.trim() || 'Cabinet Médical Al-Shifa'}
-                        </div>
-                        <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
-                          {doctorName.trim() ? `Dr. ${doctorName.replace(/^Dr\.?\s*/i, '')}` : 'Dr. Praticien'}
-                        </div>
-                        <div className="text-2xs text-slate-500">
-                          {specialty || 'Médecine Générale'}
-                        </div>
-                        <div className="text-3xs text-slate-400 mt-0.5">
-                          {address || '12 Rue Didouche Mourad, Alger'} • Tél: {phone || '0550 12 34 56'}
-                        </div>
                       </div>
                     </div>
 
                     <div className="text-center py-2 text-2xs uppercase tracking-widest font-bold text-slate-700 dark:text-slate-300 border-b border-dashed border-slate-200 dark:border-slate-800">
-                      Ordonnance Médicale
+                      {t('settings.rxHeaderTitle', 'Ordonnance Médicale')}
                     </div>
 
                     <div className="space-y-1 text-2xs text-slate-400 italic">
@@ -672,24 +809,29 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   <ShieldCheck className="w-6 h-6" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 3 : Création du Compte Administrateur</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Définissez vos identifiants pour sécuriser l'accès à l'application.</p>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    {language === 'ar' ? 'المرحلة 3 : إنشاء حساب المشرف' : 'Étape 3 : Création du Compte Administrateur'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'ar' ? 'حدد بيانات الدخول لتأمين الوصول إلى التطبيق.' : "Définissez vos identifiants pour sécuriser l'accès à l'application."}
+                  </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Nom d'utilisateur <span className="text-rose-500">*</span>
+                    {t('setup.adminUsername')} <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <UserCheck className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <UserCheck className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="text"
+                      dir="ltr"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="ex: admin_cabinet"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      placeholder="admin_cabinet"
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                       required
                     />
                   </div>
@@ -697,13 +839,13 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Nom complet de l'administrateur <span className="text-rose-500">*</span>
+                    {t('setup.adminFullName')} <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
                     value={adminFullName}
                     onChange={(e) => setAdminFullName(e.target.value)}
-                    placeholder="ex: Dr. Ahmed Merami"
+                    placeholder={language === 'ar' ? 'مثال: د. أحمد مرايمي' : 'ex: Dr. Ahmed Merami'}
                     className="w-full px-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                     required
                   />
@@ -711,16 +853,16 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Mot de passe (minimum 10 caractères) <span className="text-rose-500">*</span>
+                    {t('setup.adminPassword')} <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <Lock className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••••••"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                       required
                     />
                   </div>
@@ -728,16 +870,16 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Confirmer le mot de passe <span className="text-rose-500">*</span>
+                    {t('setup.confirmPassword')} <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                    <Lock className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
                     <input
                       type="password"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="••••••••••••"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
+                      className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none dark:text-white"
                       required
                     />
                   </div>
@@ -754,8 +896,12 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Étape 4 : Confirmation des Paramètres</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Vérifiez vos informations avant d'initialiser le cabinet.</p>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    {language === 'ar' ? 'المرحلة 4 : تأكيد الإعدادات' : 'Étape 4 : Confirmation des Paramètres'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'ar' ? 'تحقق من معلوماتك قبل تهيئة العيادة.' : "Vérifiez vos informations avant d'initialiser le cabinet."}
+                  </p>
                 </div>
               </div>
 
@@ -765,11 +911,11 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <Building2 className="w-4 h-4 text-blue-600" />
-                      <span>Coordonnées du Cabinet</span>
+                      <span>{language === 'ar' ? 'بيانات العيادة' : 'Coordonnées du Cabinet'}</span>
                     </div>
                     {logoDataUrl && (
                       <span className="text-2xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-200">
-                        Logo configuré
+                        {language === 'ar' ? 'تم ضبط الشعار' : 'Logo configuré'}
                       </span>
                     )}
                   </div>
@@ -780,26 +926,26 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                     </div>
                   )}
 
-                  <div><span className="text-slate-500">Nom du cabinet:</span> <strong className="text-slate-800 dark:text-slate-200">{clinicName}</strong></div>
-                  <div><span className="text-slate-500">Médecin praticien:</span> <strong className="text-slate-800 dark:text-slate-200">{doctorName}</strong></div>
-                  <div><span className="text-slate-500">Spécialité:</span> <span className="text-slate-800 dark:text-slate-200">{specialty}</span></div>
-                  <div><span className="text-slate-500">Wilaya:</span> <span className="text-slate-800 dark:text-slate-200">{wilaya}</span></div>
-                  <div><span className="text-slate-500">Adresse:</span> <span className="text-slate-800 dark:text-slate-200">{address || 'Non spécifiée'}</span></div>
-                  <div><span className="text-slate-500">Téléphone:</span> <span className="text-slate-800 dark:text-slate-200">{phone}</span></div>
-                  {email && <div><span className="text-slate-500">Email:</span> <span className="text-slate-800 dark:text-slate-200">{email}</span></div>}
-                  {orderNumber && <div><span className="text-slate-500">N° Ordre:</span> <span className="text-slate-800 dark:text-slate-200">{orderNumber}</span></div>}
+                  <div><span className="text-slate-500">{t('setup.clinicName')}:</span> <strong className="text-slate-800 dark:text-slate-200">{clinicName}</strong></div>
+                  <div><span className="text-slate-500">{t('setup.doctorName')}:</span> <strong className="text-slate-800 dark:text-slate-200">{doctorName}</strong></div>
+                  <div><span className="text-slate-500">{t('setup.specialty')}:</span> <span className="text-slate-800 dark:text-slate-200">{getSpecialtyDisplayLabel(specialty, language) || (language === 'ar' ? 'غير محدد' : 'Non spécifiée')}</span></div>
+                  <div><span className="text-slate-500">{t('setup.wilaya', 'Wilaya')}:</span> <span className="text-slate-800 dark:text-slate-200">{wilaya}</span></div>
+                  <div><span className="text-slate-500">{t('setup.address')}:</span> <span className="text-slate-800 dark:text-slate-200">{address || (language === 'ar' ? 'غير محدد' : 'Non spécifiée')}</span></div>
+                  <div><span className="text-slate-500">{t('setup.phone')}:</span> <span dir="ltr" className="text-slate-800 dark:text-slate-200">{phone}</span></div>
+                  {email && <div><span className="text-slate-500">{t('setup.email')}:</span> <span dir="ltr" className="text-slate-800 dark:text-slate-200">{email}</span></div>}
+                  {orderNumber && <div><span className="text-slate-500">{t('setup.orderNumber')}:</span> <span dir="ltr" className="text-slate-800 dark:text-slate-200">{orderNumber}</span></div>}
                 </div>
 
                 {/* Admin Account Summary */}
                 <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700/80 space-y-2 text-xs">
                   <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2 mb-3">
                     <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                    <span>Compte Administrateur</span>
+                    <span>{language === 'ar' ? 'حساب المشرف' : 'Compte Administrateur'}</span>
                   </div>
-                  <div><span className="text-slate-500">Nom d'utilisateur:</span> <strong className="text-slate-800 dark:text-slate-200">{username}</strong></div>
-                  <div><span className="text-slate-500">Nom complet:</span> <span className="text-slate-800 dark:text-slate-200">{adminFullName}</span></div>
-                  <div><span className="text-slate-500">Rôle attribué:</span> <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold text-[10px]">ADMIN</span></div>
-                  <div><span className="text-slate-500">Mot de passe:</span> <span className="text-slate-800 dark:text-slate-200">•••••••••••• (sécurisé par scrypt)</span></div>
+                  <div><span className="text-slate-500">{t('setup.adminUsername')}:</span> <strong dir="ltr" className="text-slate-800 dark:text-slate-200">{username}</strong></div>
+                  <div><span className="text-slate-500">{t('setup.adminFullName')}:</span> <span className="text-slate-800 dark:text-slate-200">{adminFullName}</span></div>
+                  <div><span className="text-slate-500">{language === 'ar' ? 'الدور الممنوح:' : 'Rôle attribué:'}</span> <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold text-[10px]">ADMIN</span></div>
+                  <div><span className="text-slate-500">{t('auth.password')}:</span> <span className="text-slate-800 dark:text-slate-200">•••••••••••• ({language === 'ar' ? 'مشفر بتقنية scrypt' : 'sécurisé par scrypt'})</span></div>
                 </div>
               </div>
             </div>
@@ -814,19 +960,25 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
               <div className="space-y-1">
                 <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                  Code de secours administrateur (Usage unique)
+                  {language === 'ar' ? 'رمز الطوارئ للمشرف (للاستخدام مرة واحدة)' : 'Code de secours administrateur (Usage unique)'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Votre cabinet a été initialisé avec succès. Conservez ce code d'urgence pour la récupération hors-ligne.
+                  {language === 'ar'
+                    ? 'تمت تهيئة عيادتك بنجاح. احتفظ بهذا الرمز الطارئ للاسترداد دون اتصال بالإنترنت.'
+                    : "Votre cabinet a été initialisé avec succès. Conservez ce code d'urgence pour la récupération hors-ligne."}
                 </p>
               </div>
 
               <div className="p-5 bg-amber-50 dark:bg-amber-950/60 border-2 border-amber-300 dark:border-amber-800 rounded-2xl space-y-3">
-                <div className="text-2xl font-mono font-bold text-amber-900 dark:text-amber-100 tracking-wider select-all">
+                <div dir="ltr" className="text-2xl font-mono font-bold text-amber-900 dark:text-amber-100 tracking-wider select-all">
                   {emergencyRecoveryCode}
                 </div>
                 <p className="text-xs text-amber-800 dark:text-amber-300">
-                  Ce code est votre <strong>SEUL</strong> moyen de récupérer l'accès administrateur en cas d'oubli de mot de passe sans connexion internet. Il ne sera plus jamais affiché.
+                  {language === 'ar' ? (
+                    <>هذا الرمز هو وسيلتك <strong>الوحيدة</strong> لاسترداد صلاحية المشرف عند نسيان كلمة المرور دون اتصال بالإنترنت. لن يتم عرضه مجدداً أبداً.</>
+                  ) : (
+                    <>Ce code est votre <strong>SEUL</strong> moyen de récupérer l'accès administrateur en cas d'oubli de mot de passe sans connexion internet. Il ne sera plus jamais affiché.</>
+                  )}
                 </p>
               </div>
 
@@ -837,7 +989,7 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   {isCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                  <span>{isCopied ? 'Copié !' : 'Copier le code'}</span>
+                  <span>{isCopied ? t('common.copied') : t('auth.copyCode')}</span>
                 </button>
 
                 <button
@@ -846,7 +998,7 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Télécharger (.txt)</span>
+                  <span>{language === 'ar' ? 'تحميل (.txt)' : 'Télécharger (.txt)'}</span>
                 </button>
 
                 <button
@@ -898,7 +1050,7 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   disabled={isSubmitting}
                   className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
                   <span>{language === 'ar' ? 'السابق' : 'Retour'}</span>
                 </button>
               ) : <div />}
@@ -921,7 +1073,7 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                     className="px-6 py-2.5 text-xs font-bold text-white btn-brand-primary rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
                   >
                     <span>{t('logo.continue', 'Continuer')}</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                   </button>
                 </div>
               )}
@@ -933,7 +1085,7 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
                   className="px-6 py-2.5 text-xs font-bold text-white btn-brand-primary rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
                 >
                   <span>{language === 'ar' ? 'المرحلة التالية' : 'Étape suivante'}</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                 </button>
               )}
 
@@ -961,7 +1113,9 @@ export function FirstRunSetupWizard({ onSetupCompleted, licenseKey: propLicenseK
 
       {/* Footer */}
       <footer className="w-full max-w-4xl mx-auto pt-4 text-center text-xs text-slate-400 dark:text-slate-600">
-        MediFlow DZ — Solution de gestion de cabinet médical en Algérie © 2026
+        {language === 'ar'
+          ? 'MediFlow DZ — حل متكامل لإدارة العيادات الطبية في الجزائر © 2026'
+          : 'MediFlow DZ — Solution de gestion de cabinet médical en Algérie © 2026'}
       </footer>
     </div>
   );

@@ -18,7 +18,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import { MedicationModal } from './MedicationModal';
 
 export const MedicationsView: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const [medications, setMedications] = useState<Medication[]>(() =>
     StorageRepository.getMedications()
   );
@@ -64,8 +64,24 @@ export const MedicationsView: React.FC = () => {
     return matchesSearch && matchesForm && matchesFav;
   });
 
+  const getFormLabel = (form: string): string => {
+    const map: Record<string, string> = {
+      'Comprimé': t('medications.formTablet', 'Comprimé'),
+      'Gélule': t('medications.formCapsule', 'Gélule'),
+      'Sirop': t('medications.formSyrup', 'Sirop'),
+      'Suspension buvable': t('medications.formSuspension', 'Suspension buvable'),
+      'Injectable': t('medications.formInjectable', 'Injectable (IM / IV)'),
+      'Pommade / Gel': t('medications.formOintment', 'Pommade / Gel'),
+      'Gouttes / Collyre': t('medications.formDrops', 'Gouttes / Collyre'),
+      'Suppositoire': t('medications.formSuppository', 'Suppositoire'),
+      'Spray': t('medications.formSpray', 'Spray'),
+      'Sachet': t('medications.formSachet', 'Sachet'),
+    };
+    return map[form] || form;
+  };
+
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -94,13 +110,13 @@ export const MedicationsView: React.FC = () => {
       {/* Search & Filter Bar */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+          <Search className="w-4 h-4 absolute start-3 top-2.5 text-slate-400" />
           <input
             type="text"
             placeholder={t('medications.searchPlaceholder', t('meds.searchPlaceholder', 'Rechercher par nom de marque, DCI, molécule...'))}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
+            className="w-full ps-9 pe-3 py-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
           />
         </div>
 
@@ -112,7 +128,7 @@ export const MedicationsView: React.FC = () => {
           <option value="">{t('meds.filterAllForms', t('meds.allForms', 'Toutes les formes'))}</option>
           {forms.map((f) => (
             <option key={f} value={f}>
-              {f}
+              {getFormLabel(f)}
             </option>
           ))}
         </select>
@@ -139,16 +155,16 @@ export const MedicationsView: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
                   <th className="py-3 px-3 text-center w-10">{t('meds.colFav', 'Fav')}</th>
-                  <th className="py-3 px-4">{t('meds.brandName', 'Nom Commercial')}</th>
-                  <th className="py-3 px-4">{t('meds.genericName', 'DCI (Molécule)')}</th>
-                  <th className="py-3 px-4">{t('meds.colFormDosage', 'Forme & Dosage')}</th>
-                  <th className="py-3 px-4">{t('meds.colPosology', 'Posologie Standard')}</th>
-                  <th className="py-3 px-4">{t('meds.colIndications', 'Indications')}</th>
-                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
+                  <th className="py-3 px-4 text-start">{t('meds.brandName', 'Nom Commercial')}</th>
+                  <th className="py-3 px-4 text-start">{t('meds.genericName', 'DCI (Molécule)')}</th>
+                  <th className="py-3 px-4 text-start">{t('meds.colFormDosage', 'Forme & Dosage')}</th>
+                  <th className="py-3 px-4 text-start">{t('meds.colPosology', 'Posologie Standard')}</th>
+                  <th className="py-3 px-4 text-start">{t('meds.colIndications', 'Indications')}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -178,7 +194,7 @@ export const MedicationsView: React.FC = () => {
                     </td>
                     <td className="py-3 px-4">
                       <span className="px-2 py-0.5 rounded-md bg-purple-50 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-medium">
-                        {med.form} • {med.dosage}
+                        {getFormLabel(med.form)} • <span dir="ltr">{med.dosage}</span>
                       </span>
                     </td>
                     <td className="py-3 px-4 text-slate-700 dark:text-slate-300 italic">
@@ -187,10 +203,11 @@ export const MedicationsView: React.FC = () => {
                     <td className="py-3 px-4 text-slate-600 dark:text-slate-400 max-w-xs truncate">
                       {med.indications || '—'}
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-end">
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
+                          title={t('common.edit', 'Modifier')}
                           onClick={() => {
                             setSelectedMed(med);
                             setIsModalOpen(true);
@@ -201,7 +218,7 @@ export const MedicationsView: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          title="Archiver"
+                          title={t('common.archive', 'Archiver')}
                           onClick={() => setMedToArchive(med)}
                           className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
                         >
@@ -209,6 +226,7 @@ export const MedicationsView: React.FC = () => {
                         </button>
                         <button
                           type="button"
+                          title={t('common.delete', 'Supprimer')}
                           onClick={() => handleDelete(med.id)}
                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                         >
@@ -239,7 +257,7 @@ export const MedicationsView: React.FC = () => {
           isOpen={Boolean(medToArchive)}
           onClose={() => setMedToArchive(null)}
           module="medications"
-          itemName={medToArchive.commercialName || medToArchive.brandName || 'Médicament'}
+          itemName={medToArchive.commercialName || medToArchive.brandName || t('medications.itemFallback', 'Médicament')}
           itemReference={medToArchive.dci || medToArchive.genericName}
           onConfirm={async (reason) => {
             const res = await ArchiveService.archiveRecord('medications', medToArchive.id, reason);

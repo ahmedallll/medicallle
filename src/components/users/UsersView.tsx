@@ -377,7 +377,7 @@ export const UsersView: React.FC = () => {
   });
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -432,7 +432,8 @@ export const UsersView: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="ex: secretaire1, dr_karim"
+                  dir="ltr"
+                  placeholder={t('users.usernamePlaceholder', 'ex: secretaire1, dr_karim')}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
@@ -446,7 +447,7 @@ export const UsersView: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="ex: Amina Larbi"
+                  placeholder={t('users.fullNamePlaceholder', 'ex: Amina Larbi')}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
@@ -684,15 +685,15 @@ export const UsersView: React.FC = () => {
 
           {/* Users Table */}
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">{t('users.colUser', 'Utilisateur')}</th>
-                  <th className="py-3 px-4">{t('users.colUsername', 'Identifiant')}</th>
-                  <th className="py-3 px-4">{t('users.colRole', 'Rôle')}</th>
-                  <th className="py-3 px-4">{t('users.colStatus', 'Statut')}</th>
-                  <th className="py-3 px-4">{t('users.colLastLogin', 'Dernière connexion')}</th>
-                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
+                  <th className="py-3 px-4 text-start">{t('users.colUser', 'Utilisateur')}</th>
+                  <th className="py-3 px-4 text-start">{t('users.colUsername', 'Identifiant')}</th>
+                  <th className="py-3 px-4 text-start">{t('users.colRole', 'Rôle')}</th>
+                  <th className="py-3 px-4 text-start">{t('users.colStatus', 'Statut')}</th>
+                  <th className="py-3 px-4 text-start">{t('users.colLastLogin', 'Dernière connexion')}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -729,7 +730,7 @@ export const UsersView: React.FC = () => {
                         {user.displayName || user.fullName}
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">
-                        @{user.username}
+                        <span dir="ltr">@{user.username}</span>
                       </td>
                       <td className="py-3 px-4">
                         <span className={`px-2 py-0.5 rounded-md font-semibold text-2xs border ${
@@ -756,9 +757,9 @@ export const UsersView: React.FC = () => {
                         </button>
                       </td>
                       <td className="py-3 px-4 text-slate-500">
-                        {user.lastLoginAt ? formatDateTime(user.lastLoginAt) : 'N/A'}
+                        <span dir="ltr">{user.lastLoginAt ? formatDateTime(user.lastLoginAt) : t('common.notAvailable', 'N/A')}</span>
                       </td>
-                      <td className="py-3 px-4 text-right flex items-center justify-end gap-1">
+                      <td className="py-3 px-4 text-end flex items-center justify-end gap-1">
                         <button
                           type="button"
                           onClick={() => handleOpenResetEmployee(user)}
@@ -830,21 +831,22 @@ export const UsersView: React.FC = () => {
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">{language === 'ar' ? 'اسم الجهاز' : 'Poste / Appareil'}</th>
-                  <th className="py-3 px-4">{language === 'ar' ? 'معرّف الجهاز (Hardware ID)' : 'Identifiant Matériel'}</th>
-                  <th className="py-3 px-4">{language === 'ar' ? 'تاريخ الترخيص' : 'Date d\'autorisation'}</th>
-                  <th className="py-3 px-4">{language === 'ar' ? 'آخر نشاط' : 'Dernière activité'}</th>
-                  <th className="py-3 px-4">{language === 'ar' ? 'الحالة' : 'Statut'}</th>
-                  <th className="py-3 px-4 text-right">{t('common.actions', 'Actions')}</th>
+                  <th className="py-3 px-4 text-start">{language === 'ar' ? 'اسم الجهاز' : 'Poste / Appareil'}</th>
+                  <th className="py-3 px-4 text-start">{language === 'ar' ? 'الموظف المرتبط' : 'Employé assigné'}</th>
+                  <th className="py-3 px-4 text-start">{language === 'ar' ? 'معرّف الجهاز (Hardware ID)' : 'Identifiant Matériel'}</th>
+                  <th className="py-3 px-4 text-start">{language === 'ar' ? 'تاريخ الترخيص' : 'Date d\'autorisation'}</th>
+                  <th className="py-3 px-4 text-start">{language === 'ar' ? 'آخر نشاط' : 'Dernière activité'}</th>
+                  <th className="py-3 px-4 text-start">{language === 'ar' ? 'الحالة' : 'Statut'}</th>
+                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {devices.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={7} className="py-8 text-center text-slate-400 dark:text-slate-500">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <Laptop className="w-8 h-8 text-slate-300 dark:text-slate-600" />
                         <p className="font-medium text-xs">
@@ -856,20 +858,35 @@ export const UsersView: React.FC = () => {
                 ) : (
                   devices.map((device) => {
                     const isRevoked = device.status === 'revoked';
+                    const employeeLabel = device.lastUserDisplayName || device.lastUsername || null;
                     return (
                       <tr key={device.id || device.deviceId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                         <td className="py-3 px-4 font-bold text-slate-900 dark:text-white flex items-center gap-2">
                           <Laptop className={`w-4 h-4 ${isRevoked ? 'text-rose-500' : 'text-blue-600'}`} />
-                          <span>{device.deviceName || 'Poste de travail'}</span>
+                          <span>{device.deviceName || (language === 'ar' ? 'محطة عمل' : 'Poste de travail')}</span>
+                        </td>
+                        <td className="py-3 px-4 text-slate-700 dark:text-slate-200">
+                          {employeeLabel ? (
+                            <div className="flex flex-col">
+                              <span className="font-semibold text-xs">{employeeLabel}</span>
+                              {device.lastUsername && device.lastUserDisplayName && (
+                                <span dir="ltr" className="text-2xs font-mono text-slate-400">
+                                  @{device.lastUsername}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300 text-2xs">
-                          {device.deviceId}
+                          <span dir="ltr">{device.deviceId}</span>
                         </td>
                         <td className="py-3 px-4 text-slate-500">
-                          {device.registeredAt ? formatDateTime(device.registeredAt) : 'N/A'}
+                          <span dir="ltr">{device.registeredAt ? formatDateTime(device.registeredAt) : t('common.notAvailable', 'N/A')}</span>
                         </td>
                         <td className="py-3 px-4 text-slate-500">
-                          {device.lastActivityAt ? formatDateTime(device.lastActivityAt) : 'N/A'}
+                          <span dir="ltr">{device.lastActivityAt ? formatDateTime(device.lastActivityAt) : t('common.notAvailable', 'N/A')}</span>
                         </td>
                         <td className="py-3 px-4">
                           <span className={`px-2 py-0.5 rounded-md font-semibold text-2xs border ${
@@ -882,7 +899,7 @@ export const UsersView: React.FC = () => {
                               : (language === 'ar' ? 'مصرح به' : 'Actif')}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-end">
                           {!isRevoked ? (
                             <button
                               type="button"
@@ -957,13 +974,13 @@ export const UsersView: React.FC = () => {
                       placeholder={t('users.adminPasswordPlaceholder', 'Votre mot de passe administrateur')}
                       value={adminPasswordForReset}
                       onChange={(e) => setAdminPasswordForReset(e.target.value)}
-                      className="w-full px-3 py-2.5 pr-10 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                      className="w-full px-3 py-2.5 pe-10 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
                       autoFocus
                     />
                     <button
                       type="button"
                       onClick={() => setShowAdminPassword(!showAdminPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                      className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
                     >
                       {showAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -1002,7 +1019,8 @@ export const UsersView: React.FC = () => {
                   <div>
                     <p className="font-bold">{t('users.tempGeneratedTitle', 'Mot de passe temporaire généré')}</p>
                     <p className="mt-0.5 text-2xs opacity-90">
-                      Ce mot de passe temporaire a été configuré pour <strong>@{resetEmployeeUser.username}</strong>.
+                      {t('users.tempPasswordAssignedFor', 'Ce mot de passe temporaire a été configuré pour')}{' '}
+                      <strong dir="ltr">@{resetEmployeeUser.username}</strong>.
                     </p>
                   </div>
                 </div>
@@ -1012,7 +1030,7 @@ export const UsersView: React.FC = () => {
                     {t('users.tempPasswordLabel', 'Mot de passe temporaire (Usage unique)')}
                   </label>
                   <div className="flex items-center gap-2">
-                    <div className="flex-1 px-4 py-3 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 font-mono text-base font-bold tracking-wider text-slate-900 dark:text-white select-all">
+                    <div dir="ltr" className="flex-1 px-4 py-3 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 font-mono text-base font-bold tracking-wider text-slate-900 dark:text-white select-all">
                       {generatedTempPassword}
                     </div>
                     <button

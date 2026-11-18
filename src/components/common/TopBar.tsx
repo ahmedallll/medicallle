@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Search,
   UserPlus,
@@ -7,21 +7,16 @@ import {
   Tv,
   Sun,
   Moon,
-  Building2,
   Keyboard,
   LogOut,
   Lock,
   Bot,
-  Cloud,
-  CloudOff,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
-import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useLicense } from '../../context/LicenseContext';
 import { useAuth } from '../../context/AuthContext';
-import { AuthService } from '../../services/authService';
 import { LicenseCountdownBadge } from './LicenseCountdownBadge';
 import { calculateAge } from '../../utils/formatters';
 import { LanguageFlag } from './FlagIcons';
@@ -55,63 +50,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   const { theme, toggleTheme } = useTheme();
   const { licenseData } = useLicense();
   const { session, role, currentUser, logout, lockSession } = useAuth();
-  const [currentLogo, setCurrentLogo] = useState<string | undefined>(() => CabinetLogoService.getCurrentLogo());
-  const [clinicSettings, setClinicSettings] = useState(() => StorageRepository.getSettings());
-  const db = StorageRepository.getDatabase();
-
-  useEffect(() => {
-    const handleSettingsChange = () => {
-      setClinicSettings(StorageRepository.getSettings());
-      setCurrentLogo(CabinetLogoService.getCurrentLogo());
-    };
-    const handleLogoChange = (e: any) => {
-      setCurrentLogo(e.detail?.logoUrl || CabinetLogoService.getCurrentLogo());
-      setClinicSettings(StorageRepository.getSettings());
-    };
-    window.addEventListener('mediflow_settings_changed', handleSettingsChange);
-    window.addEventListener('mediflow_data_imported', handleSettingsChange);
-    window.addEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
-    return () => {
-      window.removeEventListener('mediflow_settings_changed', handleSettingsChange);
-      window.removeEventListener('mediflow_data_imported', handleSettingsChange);
-      window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
-    };
-  }, []);
-
-  const [connectionStatus, setConnectionStatus] = useState<{
-    connected: boolean;
-    mode: string;
-    backendUrl: string | null;
-    isPackaged: boolean;
-    error?: string | null;
-  } | null>(null);
-
-  useEffect(() => {
-    let isMounted = true;
-    const checkConnection = async () => {
-      try {
-        const status = await AuthService.getClinicConnectionStatus();
-        if (isMounted) setConnectionStatus(status);
-      } catch (err: any) {
-        if (isMounted) {
-          setConnectionStatus({
-            connected: false,
-            mode: 'remote',
-            backendUrl: null,
-            isPackaged: false,
-            error: err.message,
-          });
-        }
-      }
-    };
-
-    checkConnection();
-    const interval = setInterval(checkConnection, 15000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Array<{
@@ -166,39 +104,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <div dir={dir} className="z-30 sticky top-0 shrink-0 select-none">
       <header className="h-16 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 shadow-xs">
-        {/* Left: License countdown timer badge & Central Backend status */}
+        {/* Left: License countdown timer badge */}
         <div className="flex items-center gap-2.5 min-w-0 shrink-0">
           {licenseData && <LicenseCountdownBadge licenseData={licenseData} />}
-          {connectionStatus && (
-            <div
-              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-                connectionStatus.connected
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
-                  : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
-              }`}
-              title={
-                connectionStatus.connected
-                  ? `Serveur Central Connecté (${connectionStatus.backendUrl || 'in-process'})`
-                  : `Serveur Central Inaccessible: ${connectionStatus.error || 'Erreur de connexion'}`
-              }
-            >
-              {connectionStatus.connected ? (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span className="truncate max-w-[120px] font-mono">
-                    {connectionStatus.mode === 'in-process' ? 'Serveur Local' : 'Serveur Central'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                  <CloudOff className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-                  <span className="font-mono">Déconnecté</span>
-                </>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Center: Live Patient Search & Command Palette */}
@@ -259,7 +167,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           <span dir="ltr">{calculateAge(p.birthDate)} {language === 'ar' ? 'سنة' : 'ans'}</span>
                         </div>
                       </div>
-                      <span className="text-xs font-bold text-[#1265F4] dark:text-[#08B89B] group-hover:translate-x-1 transition-transform shrink-0 whitespace-nowrap">
+                      <span className="text-xs font-bold text-[#1265F4] dark:text-[#08B89B] group-hover:translate-x-1 rtl:group-hover:-translate-x-1 transition-transform shrink-0 whitespace-nowrap">
                         {language === 'ar' ? 'فتح الملف ←' : 'Ouvrir dossier →'}
                       </span>
                     </button>
@@ -354,29 +262,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
 
-          {/* Doctor / Clinic Badge with Cabinet Logo */}
-          <div className="hidden lg:flex items-center gap-2.5 ps-2 border-s border-slate-200 dark:border-slate-800">
-            {currentLogo ? (
-              <div className="h-8 max-w-[80px] p-0.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 shadow-2xs flex items-center justify-center overflow-hidden shrink-0">
-                <img
-                  src={currentLogo}
-                  alt="Logo Cabinet"
-                  className="max-h-full max-w-full object-contain"
-                  onError={() => setCurrentLogo(undefined)}
-                />
-              </div>
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1265F4] to-[#10B981] text-white font-bold flex items-center justify-center text-xs shadow-xs shrink-0">
-                {clinicSettings.doctorName ? clinicSettings.doctorName.replace(/^Dr\.?\s*/i, '').trim().slice(0, 2).toUpperCase() : 'MD'}
-              </div>
-            )}
-            <div className="text-start">
-              <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight flex items-center gap-1.5">
-                <span>{clinicSettings.clinicName || clinicSettings.doctorName || t('app.defaultClinicName', 'Cabinet Médical')}</span>
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 capitalize">
-                {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : todayFormatted}
-              </div>
+          {/* Date Display */}
+          <div className="hidden lg:flex items-center ps-2 border-s border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 capitalize">
+              {todayFormatted}
             </div>
           </div>
 
@@ -384,7 +273,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="flex items-center gap-2 ps-2 border-s border-slate-200 dark:border-slate-800">
             <div className="hidden sm:flex flex-col text-end">
               <span className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                {session?.displayName || currentUser?.displayName || session?.username || 'Utilisateur'}
+                {session?.displayName || currentUser?.displayName || session?.username || t('common.userFallback')}
               </span>
               <span className={`text-[10px] font-semibold self-end px-1.5 py-0.2 rounded-full border ${
                 role === 'DOCTOR'

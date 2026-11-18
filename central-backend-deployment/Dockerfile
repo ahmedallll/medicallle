@@ -1,37 +1,28 @@
-FROM node:22-bullseye-slim
+FROM node:22-bookworm-slim
 
-# Install system dependencies required for native SQLite compilation
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     make \
     g++ \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Copy dependency specifications
 COPY package.json ./
-
-# Install production dependencies
 RUN npm install --omit=dev
 
-# Copy server and backend code
-COPY server.cjs ./
-COPY centralBackend.cjs ./
+COPY centralBackend.cjs server.cjs ./
 
-# Create persistent storage mount directory
-RUN mkdir -p /data && chown -R node:node /data /app
-
-USER node
-
+RUN mkdir -p /data
 ENV NODE_ENV=production
-ENV PORT=4000
-ENV MEDIFLOW_CENTRAL_DB_PATH=/data/mediflow-central.db
+ENV PORT=8080
+ENV HOST=0.0.0.0
+ENV MEDIFLOW_CENTRAL_DB_PATH=/data/mediflow-central-authoritative.db
+ENV MEDIFLOW_LICENSE_API_URL=https://techdesk-license-api.ahmedmeraimi685.workers.dev
 
-EXPOSE 4000
+EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD curl -f http://localhost:4000/api/central/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 CMD ["node", "server.cjs"]

@@ -580,19 +580,31 @@ class ShortcutRegistry {
   /**
    * Validate a proposed key combination against browser restrictions and existing shortcut conflicts.
    */
-  public validateCustomKey(shortcutId: string, candidateKey: string): { valid: boolean; reason?: string } {
+  public validateCustomKey(
+    shortcutId: string,
+    candidateKey: string,
+    language: 'fr' | 'ar' = 'fr'
+  ): { valid: boolean; reason?: string } {
+    const isAr = language === 'ar';
     const normalizedCandidate = this.normalizeKey(candidateKey).toUpperCase();
 
     // Check for empty or invalid
     if (!candidateKey || !candidateKey.trim()) {
-      return { valid: false, reason: 'La combinaison de touches ne peut pas être vide.' };
+      return {
+        valid: false,
+        reason: isAr
+          ? 'لا يمكن أن تكون توليفة المفاتيح فارغة.'
+          : 'La combinaison de touches ne peut pas être vide.',
+      };
     }
 
     // Check for reserved browser keys
     if (BROWSER_RESERVED_KEYS.has(normalizedCandidate)) {
       return {
         valid: false,
-        reason: `La combinaison « ${candidateKey} » est réservée par le navigateur ou le système (onglet, rechargement, presse-papiers).`,
+        reason: isAr
+          ? `التوليفة « ${candidateKey} » محجوزة من قبل المتصفح أو النظام (تبويب، إعادة تحميل، حافظة).`
+          : `La combinaison « ${candidateKey} » est réservée par le navigateur ou le système (onglet, rechargement, presse-papiers).`,
       };
     }
 
@@ -613,9 +625,12 @@ class ShortcutRegistry {
           candidateContext === 'global';
 
         if (canConflict) {
+          const conflictLabel = isAr && auth.labelAr ? auth.labelAr : auth.defaultLabel;
           return {
             valid: false,
-            reason: `Cette combinaison est déjà attribuée à « ${auth.defaultLabel} » (${auth.context}).`,
+            reason: isAr
+              ? `هذه التوليفة مستخدمة بالفعل للإجراء « ${conflictLabel} » (${auth.context}).`
+              : `Cette combinaison est déjà attribuée à « ${auth.defaultLabel} » (${auth.context}).`,
           };
         }
       }
@@ -624,8 +639,12 @@ class ShortcutRegistry {
     return { valid: true };
   }
 
-  public setCustomShortcut(id: string, newKey: string): { success: boolean; error?: string } {
-    const validation = this.validateCustomKey(id, newKey);
+  public setCustomShortcut(
+    id: string,
+    newKey: string,
+    language: 'fr' | 'ar' = 'fr'
+  ): { success: boolean; error?: string } {
+    const validation = this.validateCustomKey(id, newKey, language);
     if (!validation.valid) {
       return { success: false, error: validation.reason };
     }

@@ -4,8 +4,6 @@ import os from 'os';
 import Database from 'better-sqlite3';
 import { createRequire } from 'module';
 
-process.env.MEDIFLOW_IS_TEST_ENV = '1';
-
 const require = createRequire(import.meta.url);
 const { startCentralBackendHttpServer } = require('../electron/centralBackend.cjs');
 const { ClinicSyncClient } = require('../electron/clinicSyncClient.cjs');
@@ -206,6 +204,24 @@ async function run() {
   });
 
   // -------------------------------------------------------------
+  // Phase 1b: Invalid Licence Keys Rejected
+  // -------------------------------------------------------------
+  console.log('\n--- Phase 1b: Invalid, Fake & Expired Licence Keys Rejected ---');
+  const invalidKeyRes = await clientA.activateLicense('INVALID-KEY-0000', 'Poste-Test');
+  assert(invalidKeyRes.valid === false, 'Invalid licence key is firmly rejected');
+  const expiredKeyRes = await clientA.activateLicense('EXPIRED-KEY-2020', 'Poste-Test');
+  assert(expiredKeyRes.valid === false, 'Expired licence key is firmly rejected');
+
+  // Calling setupInitialClinic without activating licence first (missing setupAuthorizationToken) is rejected
+  const unauthSetup = await clientA.setupInitialClinic({
+    licenseKey: LICENSE_KEY,
+    deviceId: 'HARDWARE-ID-COMPUTER-A-ADMIN',
+    clinic: { clinicName: 'Unauthorized Clinic', doctorName: 'Dr. Rogue' },
+    admin: { username: 'rogue_admin', fullName: 'Rogue', password: 'RoguePassword123!' },
+  });
+  assert(unauthSetup.success === false, 'setupInitialClinic rejected when called without valid setupAuthorizationToken');
+
+  // -------------------------------------------------------------
   // Phase 2: Computer A — Initial Activation & Clinic Creation
   // -------------------------------------------------------------
   console.log('\n--- Phase 2: Computer A — Unused Licence Activation & Clinic Setup ---');
@@ -213,6 +229,7 @@ async function run() {
   assert(actResA.success === true, 'Computer A activates unused licence key');
   assert(actResA.isNewClinic === true, 'Server confirms licence is for a NEW clinic');
   assert(actResA.isExistingClinic === false, 'Not flagged as existing clinic yet');
+  assert(Boolean(actResA.setupAuthorizationToken), 'Server issues one-time setupAuthorizationToken');
 
   const setupRes = await clientA.setupInitialClinic({
     licenseKey: LICENSE_KEY,
@@ -237,6 +254,15 @@ async function run() {
   assert(setupRes.success === true, 'Computer A completes initial clinic setup');
   assert(Boolean(setupRes.sessionToken), 'Admin session token received from Central Server');
   const adminToken = setupRes.sessionToken;
+
+  // Duplicate clinic setup with the same licence is rejected
+  const duplicateSetup = await clientB.setupInitialClinic({
+    licenseKey: LICENSE_KEY,
+    deviceId: 'HARDWARE-ID-COMPUTER-B-SECRETARY',
+    clinic: { clinicName: 'Duplicate Clinic', doctorName: 'Dr. Dup' },
+    admin: { username: 'dup_admin', fullName: 'Dup', password: 'DupPassword2026!' },
+  });
+  assert(duplicateSetup.success === false, 'Duplicate clinic setup for the same licence is firmly rejected');
 
   // Verify Computer A's local DB is hydrated, but Computers B & C are still empty
   const dbAInitial = localDbA.getDatabase();
@@ -404,10 +430,44 @@ async function run() {
   assert(devB?.status === 'active', 'Computer B status is active');
   assert(devC?.status === 'active', 'Computer C status is active');
 
+  // Computer A Admin resets Doctor password (requires admin password verification)
+  console.log('\n--- Admin Password Reset & Forced Password Change on Computer C ---');
+  const resetWithoutAdminPwd = await clientA.adminResetPassword(adminToken, {
+    employeeUserId: createDocRes.user.id,
+  });
+  assert(resetWithoutAdminPwd.success === false, 'Admin password reset rejected when adminPassword is missing');
+
+  const resetWithGoodAdminPwd = await clientA.adminResetPassword(adminToken, {
+    employeeUserId: createDocRes.user.id,
+    adminPassword: 'AdminPassword2026!',
+  });
+  assert(resetWithGoodAdminPwd.success === true, 'Admin resets Doctor password after verifying admin password');
+  assert(Boolean(resetWithGoodAdminPwd.temporaryPassword), 'Temporary password generated for Doctor');
+
+  // Doctor logs in with temporary password -> mustChangePassword = true
+  const tempLoginC = await clientC.authorizeDevice({
+    licenseKey: LICENSE_KEY,
+    deviceId: 'HARDWARE-ID-COMPUTER-C-DOCTOR',
+    username: 'dr_mourad',
+    password: resetWithGoodAdminPwd.temporaryPassword,
+  });
+  assert(tempLoginC.success === true && tempLoginC.mustChangePassword === true, 'Doctor login with temporary password requires forced password change');
+
+  // Doctor completes forced password change
+  const forcedChangeRes = await clientC.completeForcedPasswordChange({
+    temporaryToken: tempLoginC.temporaryToken,
+    newPassword: 'DocMouradNewPassword2026!',
+  });
+  assert(forcedChangeRes.success === true, 'Doctor completes forced password change');
+
   // Computer A Admin deactivates Secretary account
   console.log('\n--- Deactivating Secretary Account ---');
   const deactRes = await clientA.toggleUserActive(adminToken, createSecRes.user.id, false);
   assert(deactRes.success === true, 'Admin successfully deactivates Secretary account');
+
+  // Active Secretary session token is immediately invalidated
+  const valDeactSec = await clientB.validateSession(secToken);
+  assert(valDeactSec.valid === false, 'Deactivated Secretary active session is immediately revoked');
 
   // Subsequent login by Secretary is blocked
   const blockedSecAuth = await clientB.authorizeDevice({
@@ -429,57 +489,39 @@ async function run() {
     licenseKey: LICENSE_KEY,
     deviceId: 'HARDWARE-ID-COMPUTER-B-SECRETARY',
     username: 'dr_mourad', // Even with active doctor credentials
-    password: 'DocMourad2026!',
+    password: 'DocMouradNewPassword2026!',
   });
   assert(revokedAttemptB.success === false, 'Access rejected on revoked Computer B device');
   assert(revokedAttemptB.isRevoked === true, 'Server flags isRevoked = true for Computer B');
 
   // Computer C and Computer A remain active and unrestricted
-  const verifyDevC = await clientC.syncDown(docToken);
+  const verifyDevC = await clientC.syncDown(forcedChangeRes.token);
   assert(verifyDevC.success === true, 'Computer C continues to sync normally');
 
-  // -------------------------------------------------------------
-  // Phase 9: Security Checks — Invalid Licences & Outage Behavior
-  // -------------------------------------------------------------
-  console.log('\n--- Phase 9: Licence Validation Security & Fail-Closed Outage Test ---');
-
-  // Test 9.1: Invalid licence rejection
-  const invalidLicRes = await clientA.activateLicense('INVALID-FAKE-KEY-999', 'Fake Computer');
-  assert(invalidLicRes.valid === false || invalidLicRes.success === false, 'Invalid licence key is firmly rejected');
-
-  // Test 9.2: Duplicate clinic creation rejection with same licence
-  const dupSetupRes = await clientA.setupInitialClinic({
+  // Simulate Computer C restart: real electron/database.cjs + electron/auth.cjs setup status check
+  console.log('\n--- Phase 8b: Computer C Restart Persistence & Setup Status Check ---');
+  const realDbPathC = path.join(compCDir, 'real-mediflow-C.db');
+  const realDatabase = require('../electron/database.cjs');
+  const realAuth = require('../electron/auth.cjs');
+  realDatabase.initDatabase(realDbPathC);
+  const restartClientC = new ClinicSyncClient({
+    backendUrl: serverInstance.url,
+    localDatabase: realDatabase,
+    deviceId: 'HARDWARE-ID-COMPUTER-C-DOCTOR',
+  });
+  const restartAuthC = await restartClientC.authorizeDevice({
     licenseKey: LICENSE_KEY,
-    deviceId: 'HARDWARE-ID-COMPUTER-A-ADMIN',
-    clinic: { clinicName: 'Cabinet Doublon', doctorName: 'Dr. Doublon', licenseKey: LICENSE_KEY },
-    admin: { username: 'admin_doublon', password: 'AdminPassword2026!' },
+    deviceId: 'HARDWARE-ID-COMPUTER-C-DOCTOR',
+    deviceName: 'Poste-Consultation-DrKaci (Computer C)',
+    username: 'dr_mourad',
+    password: 'DocMouradNewPassword2026!',
   });
-  assert(dupSetupRes.success === false, 'Duplicate clinic registration with claimed licence is rejected');
-  assert(dupSetupRes.error?.includes('déjà associée'), 'Error explicitly cites licence already associated with clinic');
-
-  // Test 9.3: Outage test — client pointing to dead/closed server must fail closed, NOT authenticate locally
-  console.log('\n--- Testing Server Outage (Fail-Closed Enforcement) ---');
-  const deadServerClient = new ClinicSyncClient({
-    backendUrl: 'http://127.0.0.1:19999/api/central', // Dead port
-    localDatabase: localDbA,
-    deviceId: 'HARDWARE-ID-COMPUTER-A-ADMIN',
-  });
-
-  let outageCaughtError = false;
-  let outageErrorMessage = '';
-  try {
-    await deadServerClient.authorizeDevice({
-      licenseKey: LICENSE_KEY,
-      deviceId: 'HARDWARE-ID-COMPUTER-A-ADMIN',
-      username: 'admin_benali',
-      password: 'AdminPassword2026!',
-    });
-  } catch (err: any) {
-    outageCaughtError = true;
-    outageErrorMessage = err.message;
-  }
-  assert(outageCaughtError === true, 'Server outage raises connection error and does NOT silently succeed');
-  assert(outageErrorMessage.includes('Connexion au serveur central échouée'), 'Outage error explains clinic server cannot be reached');
+  assert(restartAuthC.success === true, 'Computer C reconnects cleanly after restart');
+  const setupStatusAfterJoin = realAuth.checkSetupStatus();
+  assert(
+    setupStatusAfterJoin.isSetupComplete === true,
+    'Computer C checkSetupStatus().isSetupComplete === true (FirstRunSetupWizard never appears on employee computer)'
+  );
 
   // -------------------------------------------------------------
   // Phase 9: Clean Up

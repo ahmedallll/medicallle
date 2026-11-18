@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { playPatientCallSound } from '../../utils/audio';
 import {
   formatDZD,
   formatDateTime,
@@ -37,7 +38,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onQuickAction,
   onSelectPatient,
 }) => {
-  const { t, language } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const [clinicSettings, setClinicSettings] = useState(() => StorageRepository.getSettings());
 
   useEffect(() => {
@@ -80,13 +81,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleCallNext = async () => {
     const res = await StorageRepository.callNextPatient();
     if (res.success && res.data) {
+      if (clinicSettings.soundAlertsEnabled !== false) {
+        const p = db.patients.find((pt) => pt.id === res.data!.patientId);
+        const displayName = p
+          ? `${p.lastName} ${p.firstName}`.trim()
+          : res.data.patientName?.trim() || undefined;
+        playPatientCallSound({
+          ticketNumber: res.data.ticketNumber,
+          patientName: displayName,
+          language,
+          style: clinicSettings.callChimeStyle || 'hospital_pa',
+          announceVoice: clinicSettings.callVoiceAnnouncement ?? true,
+          soundEnabled: true,
+          callSignature: `${res.data.id}:${res.data.calledAt || ''}`,
+        });
+      }
       // Refresh by trigger or navigate
       onNavigate('waiting_room');
     }
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div dir={dir} className="space-y-6 max-w-7xl mx-auto">
       {/* Top Banner / Welcome Strip */}
       <div className="bg-gradient-to-r from-[#1265F4] via-[#087FCB] to-[#10B981] text-white p-5 rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -94,7 +110,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {clinicSettings.clinicName || t('app.defaultClinicName', 'Cabinet Médical')}
           </h1>
           <p className="text-xs md:text-sm text-blue-100 mt-1">
-            {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : t('app.doctorNotConfigured', 'Médecin non configuré')} • {clinicSettings.specialty || t('app.specialtyNotConfigured', 'Spécialité non configurée')} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+            {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `${language === 'ar' ? 'د.' : 'Dr.'} ${clinicSettings.doctorName}`) : t('app.doctorNotConfigured', 'Médecin non configuré')} • {clinicSettings.specialty || t('app.specialtyNotConfigured', 'Spécialité non configurée')} • {new Date().toLocaleDateString(language === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
 
@@ -221,7 +237,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <CreditCard className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-black font-mono text-white mt-2 tracking-tight">
+          <div dir="ltr" className="text-2xl font-black font-mono text-white mt-2 tracking-tight text-start">
             {formatDZD(todayRevenue)}
           </div>
           <div className="text-[11px] text-blue-100 mt-1 flex items-center gap-1">
@@ -364,7 +380,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
             >
               <span>{t('dash.viewCalendar')}</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
             </button>
           </div>
 
@@ -382,14 +398,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             ) : (
               todayAppointments.map((appt) => {
-                const badge = getAppointmentStatusBadge(appt.status);
+                const badge = getAppointmentStatusBadge(appt.status, language);
                 return (
                   <div
                     key={appt.id}
                     className="p-3.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-12 text-center py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono font-bold text-xs text-blue-700 dark:text-blue-300 shrink-0">
+                      <div dir="ltr" className="w-12 text-center py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono font-bold text-xs text-blue-700 dark:text-blue-300 shrink-0">
                         {appt.startTime}
                       </div>
                       <div className="min-w-0">
@@ -442,7 +458,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
             >
               <span>{t('dash.manageQueue', 'Gérer la file')}</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
             </button>
           </div>
 
@@ -460,14 +476,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             ) : (
               waitingQueueActive.map((entry) => {
-                const badge = getWaitingStatusBadge(entry.status);
+                const badge = getWaitingStatusBadge(entry.status, language);
                 return (
                   <div
                     key={entry.id}
                     className="p-3.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-amber-500 text-white font-mono font-black text-sm flex items-center justify-center shrink-0 shadow-xs">
+                      <div dir="ltr" className="w-9 h-9 rounded-xl bg-amber-500 text-white font-mono font-black text-sm flex items-center justify-center shrink-0 shadow-xs">
                         #{entry.ticketNumber}
                       </div>
                       <div className="min-w-0">
@@ -480,7 +496,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3 text-slate-400" />
-                            {formatWaitingDuration(entry.arrivalTime)}
+                            <span>{formatWaitingDuration(entry.arrivalTime, language)}</span>
                           </span>
                           {entry.isWalkIn ? (
                             <span className="text-[10px] text-slate-400 font-medium">{t('waiting.walkIn', 'Sans RDV')}</span>
@@ -524,7 +540,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
           >
             <span>{t('dash.viewPatients')}</span>
-            <ChevronRight className="w-3.5 h-3.5" />
+            <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
           </button>
         </div>
 
@@ -542,8 +558,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="p-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[10px] mb-1">
-                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{c.reference}</span>
-                    <span>{formatDateTime(c.date)}</span>
+                    <span dir="ltr" className="font-mono font-bold text-blue-600 dark:text-blue-400">{c.reference}</span>
+                    <span dir="ltr">{formatDateTime(c.date)}</span>
                   </div>
                   <div className="font-bold text-slate-900 dark:text-white truncate">
                     {c.patientName}
@@ -561,8 +577,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="p-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[10px] mb-1">
-                    <span className="font-mono font-bold text-purple-600 dark:text-purple-400">{rx.reference}</span>
-                    <span>{rx.date}</span>
+                    <span dir="ltr" className="font-mono font-bold text-purple-600 dark:text-purple-400">{rx.reference}</span>
+                    <span dir="ltr">{rx.date}</span>
                   </div>
                   <div className="font-bold text-slate-900 dark:text-white truncate">
                     {rx.patientName}

@@ -160,3 +160,90 @@
   }
 }
 
+/* ==========================================================================
+   Waiting Room TV Broadcast Mode Animations
+   ========================================================================== */
+@keyframes tv-ticker-ltr {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes tv-ticker-rtl {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tv-ticket-announce {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(0, 12px, 0) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tv-live-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+.tv-ticker-viewport {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
+
+.tv-ticker-track-ltr {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: tv-ticker-ltr 52s linear infinite;
+}
+
+.tv-ticker-track-rtl {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: tv-ticker-rtl 52s linear infinite;
+}
+
+.tv-ticket-announce {
+  animation: tv-ticket-announce 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tv-live-dot {
+  animation: tv-live-dot 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-ticker-track-ltr,
+  .tv-ticker-track-rtl {
+    animation: none !important;
+    transform: none !important;
+    width: 100% !important;
+  }
+
+  .tv-ticker-duplicate {
+    display: none !important;
+  }
+
+  .tv-ticket-announce,
+  .tv-live-dot {
+    animation: none !important;
+  }
+}

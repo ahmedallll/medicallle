@@ -114,6 +114,14 @@ export const MODULE_CONFIG: Record<
 };
 
 export class ArchiveService {
+  private static isAr(): boolean {
+    try {
+      return StorageRepository.getSettings()?.language === 'ar';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Check if an archived item is eligible for safe permanent deletion.
    * Enforces medical immutability, legal compliance, and relationship integrity.
@@ -122,18 +130,21 @@ export class ArchiveService {
     module: ArchivableModule,
     recordId: string
   ): { canDelete: boolean; reason?: string } {
+    const isAr = this.isAr();
     const db = StorageRepository.getDatabase();
 
     if (module === 'patients') {
       const patient = db.patients.find((p) => p.id === recordId);
-      if (!patient) return { canDelete: false, reason: 'Patient introuvable.' };
+      if (!patient) return { canDelete: false, reason: isAr ? 'المريض غير موجود.' : 'Patient introuvable.' };
 
       // 1. Check linked consultations
       const consultations = db.consultations.filter((c) => c.patientId === recordId);
       if (consultations.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : Ce patient possède ${consultations.length} consultation(s) médicale(s). L'historique clinique doit être légalement préservé.`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: يمتلك هذا المريض ${consultations.length} استشارة(ات) طبية. يجب حفظ السجل السريري قانونياً.`
+            : `Suppression définitive impossible : Ce patient possède ${consultations.length} consultation(s) médicale(s). L'historique clinique doit être légalement préservé.`,
         };
       }
 
@@ -142,7 +153,9 @@ export class ArchiveService {
       if (prescriptions.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : Ce patient possède ${prescriptions.length} ordonnance(s) délivrée(s).`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: يمتلك هذا المريض ${prescriptions.length} وصفة(ات) طبية صادرة.`
+            : `Suppression définitive impossible : Ce patient possède ${prescriptions.length} ordonnance(s) délivrée(s).`,
         };
       }
 
@@ -151,7 +164,9 @@ export class ArchiveService {
       if (docs.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : Ce patient possède ${docs.length} document(s) médical(aux) rattaché(s).`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: يمتلك هذا المريض ${docs.length} وثيقة(وثائق) طبية مرتبطة.`
+            : `Suppression définitive impossible : Ce patient possède ${docs.length} document(s) médical(aux) rattaché(s).`,
         };
       }
 
@@ -160,7 +175,9 @@ export class ArchiveService {
       if (bills.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : Ce patient possède ${bills.length} facture(s) ou encaissement(s) en comptabilité.`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: يمتلك هذا المريض ${bills.length} فاتورة(فواتير) أو مدفوعات مسجلة في المحاسبة.`
+            : `Suppression définitive impossible : Ce patient possède ${bills.length} facture(s) ou encaissement(s) en comptabilité.`,
         };
       }
 
@@ -169,7 +186,9 @@ export class ArchiveService {
       if (appts.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : Ce patient a ${appts.length} rendez-vous dans le planning.`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: لدى هذا المريض ${appts.length} موعد(مواعيد) في الجدول.`
+            : `Suppression définitive impossible : Ce patient a ${appts.length} rendez-vous dans le planning.`,
         };
       }
 
@@ -178,7 +197,9 @@ export class ArchiveService {
       if (wait.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : Ce patient est présent dans la file d'attente.`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: هذا المريض مسجل في قائمة الانتظار.`
+            : `Suppression définitive impossible : Ce patient est présent dans la file d'attente.`,
         };
       }
 
@@ -187,12 +208,14 @@ export class ArchiveService {
 
     if (module === 'consultations') {
       const cons = db.consultations.find((c) => c.id === recordId);
-      if (!cons) return { canDelete: false, reason: 'Consultation introuvable.' };
+      if (!cons) return { canDelete: false, reason: isAr ? 'الاستشارة غير موجودة.' : 'Consultation introuvable.' };
 
       if (cons.status === 'FINALIZED') {
         return {
           canDelete: false,
-          reason: "Suppression définitive impossible : Cette consultation médicale est finalisée et scellée pour des raisons légales et d'immutabilité du dossier médical.",
+          reason: isAr
+            ? 'يتعذر الحذف النهائي: هذه الاستشارة الطبية معتمدة ومختومة لأسباب قانونية ولضمان ثبات الملف الطبي.'
+            : "Suppression définitive impossible : Cette consultation médicale est finalisée et scellée pour des raisons légales et d'immutabilité du dossier médical.",
         };
       }
 
@@ -200,7 +223,9 @@ export class ArchiveService {
       if (rx.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : ${rx.length} ordonnance(s) sont rattachée(s) à cette consultation.`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: توجد ${rx.length} وصفة(ات) مرتبطة بهذه الاستشارة.`
+            : `Suppression définitive impossible : ${rx.length} ordonnance(s) sont rattachée(s) à cette consultation.`,
         };
       }
 
@@ -208,7 +233,9 @@ export class ArchiveService {
       if (docs.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : ${docs.length} document(s) sont rattaché(s) à cette consultation.`,
+          reason: isAr
+            ? `يتعذر الحذف النهائي: توجد ${docs.length} وثيقة(وثائق) مرتبطة بهذه الاستشارة.`
+            : `Suppression définitive impossible : ${docs.length} document(s) sont rattaché(s) à cette consultation.`,
         };
       }
 
@@ -216,7 +243,9 @@ export class ArchiveService {
       if (bills.length > 0) {
         return {
           canDelete: false,
-          reason: `Suppression définitive impossible : Une facture a été émise pour cette consultation.`,
+          reason: isAr
+            ? 'يتعذر الحذف النهائي: تم إصدار فاتورة مرتبطة بهذه الاستشارة.'
+            : `Suppression définitive impossible : Une facture a été émise pour cette consultation.`,
         };
       }
 
@@ -225,12 +254,14 @@ export class ArchiveService {
 
     if (module === 'billing') {
       const bill = db.billingRecords.find((b) => b.id === recordId);
-      if (!bill) return { canDelete: false, reason: 'Facture introuvable.' };
+      if (!bill) return { canDelete: false, reason: isAr ? 'الفاتورة غير موجودة.' : 'Facture introuvable.' };
 
       if (Number(bill.amountPaid) > 0) {
         return {
           canDelete: false,
-          reason: 'Suppression définitive impossible : Cette facture comporte des encaissements enregistrés en comptabilité.',
+          reason: isAr
+            ? 'يتعذر الحذف النهائي: تتضمن هذه الفاتورة مدفوعات مسجلة في المحاسبة.'
+            : 'Suppression définitive impossible : Cette facture comporte des encaissements enregistrés en comptabilité.',
         };
       }
       return { canDelete: true };
@@ -245,7 +276,9 @@ export class ArchiveService {
       if (isPrescribed) {
         return {
           canDelete: false,
-          reason: "Suppression définitive impossible : Ce médicament figure dans l'historique d'ordonnances déjà délivrées.",
+          reason: isAr
+            ? 'يتعذر الحذف النهائي: هذا الدواء مدرج في سجل وصفات طبية صادرة مسبقاً.'
+            : "Suppression définitive impossible : Ce médicament figure dans l'historique d'ordonnances déjà délivrées.",
         };
       }
       return { canDelete: true };
@@ -258,7 +291,9 @@ export class ArchiveService {
       if (isBilled) {
         return {
           canDelete: false,
-          reason: 'Suppression définitive impossible : Cet acte médical est référencé dans des factures existantes.',
+          reason: isAr
+            ? 'يتعذر الحذف النهائي: هذا العمل الطبي مرتبط بفواتير مسجلة.'
+            : 'Suppression définitive impossible : Cet acte médical est référencé dans des factures existantes.',
         };
       }
       return { canDelete: true };
@@ -266,14 +301,16 @@ export class ArchiveService {
 
     if (module === 'users') {
       const user = db.users.find((u) => u.id === recordId);
-      if (!user) return { canDelete: false, reason: 'Utilisateur introuvable.' };
+      if (!user) return { canDelete: false, reason: isAr ? 'المستخدم غير موجود.' : 'Utilisateur introuvable.' };
 
       if (user.role === 'ADMIN') {
         const adminCount = db.users.filter((u) => u.role === 'ADMIN' && !u.archived).length;
         if (adminCount <= 1) {
           return {
             canDelete: false,
-            reason: 'Suppression définitive impossible : Impossible de supprimer le dernier compte administrateur du cabinet.',
+            reason: isAr
+              ? 'يتعذر الحذف النهائي: لا يمكن حذف آخر حساب مشرف للعيادة.'
+              : 'Suppression définitive impossible : Impossible de supprimer le dernier compte administrateur du cabinet.',
           };
         }
       }
@@ -292,6 +329,7 @@ export class ArchiveService {
     reason?: string,
     userId: string = 'admin'
   ): Promise<{ success: boolean; error?: string }> {
+    const isAr = this.isAr();
     return StorageRepository.withWriteLock(async () => {
       // 1. If running under Electron, invoke native IPC handler
       if (typeof window !== 'undefined' && (window as any).electronAPI?.archiveRecord) {
@@ -303,7 +341,7 @@ export class ArchiveService {
             reason
           );
           if (res.success) {
-            // Also refresh local cached state
+            // Also refresh local cached state without triggering a duplicate IPC write
             const db = StorageRepository.getDatabase();
             const listKey = MODULE_CONFIG[module].keyInDb;
             const target = (db[listKey] as any[]).find((item) => item.id === recordId);
@@ -312,9 +350,12 @@ export class ArchiveService {
               target.archivedAt = new Date().toISOString();
               target.archivedBy = userId;
               target.archiveReason = reason;
-              await StorageRepository.saveDatabase(db);
+              StorageRepository.applySyncedDatabase(db);
             }
             return { success: true };
+          }
+          if ((res.isRevoked || res.authExpired) && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: res.isRevoked, error: res.error } }));
           }
           return { success: false, error: res.error };
         } catch (ipcErr: any) {
@@ -328,7 +369,10 @@ export class ArchiveService {
       const target = (db[listKey] as any[]).find((item) => item.id === recordId);
 
       if (!target) {
-        return { success: false, error: `Élément introuvable (ID: ${recordId}).` };
+        return {
+          success: false,
+          error: isAr ? `العنصر غير موجود (المعرّف: ${recordId}).` : `Élément introuvable (ID: ${recordId}).`,
+        };
       }
 
       target.archived = true;
@@ -353,6 +397,7 @@ export class ArchiveService {
     recordId: string,
     userId: string = 'admin'
   ): Promise<{ success: boolean; error?: string }> {
+    const isAr = this.isAr();
     return StorageRepository.withWriteLock(async () => {
       // 1. If running under Electron, invoke native IPC handler
       if (typeof window !== 'undefined' && (window as any).electronAPI?.restoreRecord) {
@@ -367,9 +412,12 @@ export class ArchiveService {
               delete target.archivedAt;
               delete target.archivedBy;
               delete target.archiveReason;
-              await StorageRepository.saveDatabase(db);
+              StorageRepository.applySyncedDatabase(db);
             }
             return { success: true };
+          }
+          if ((res.isRevoked || res.authExpired) && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: res.isRevoked, error: res.error } }));
           }
           return { success: false, error: res.error };
         } catch (ipcErr: any) {
@@ -383,7 +431,10 @@ export class ArchiveService {
       const target = (db[listKey] as any[]).find((item) => item.id === recordId);
 
       if (!target) {
-        return { success: false, error: `Élément archivé introuvable (ID: ${recordId}).` };
+        return {
+          success: false,
+          error: isAr ? `العنصر المؤرشف غير موجود (المعرّف: ${recordId}).` : `Élément archivé introuvable (ID: ${recordId}).`,
+        };
       }
 
       target.archived = false;
@@ -409,10 +460,13 @@ export class ArchiveService {
     recordId: string,
     userRole: string = 'ADMIN'
   ): Promise<{ success: boolean; error?: string }> {
+    const isAr = this.isAr();
     if (userRole !== 'ADMIN') {
       return {
         success: false,
-        error: 'Autorisation refusée : Seul un administrateur peut supprimer définitivement un enregistrement archivé.',
+        error: isAr
+          ? 'تم رفض الصلاحية: المشرف فقط يمكنه حذف سجل مؤرشف نهائياً.'
+          : 'Autorisation refusée : Seul un administrateur peut supprimer définitivement un enregistrement archivé.',
       };
     }
 
@@ -436,8 +490,11 @@ export class ArchiveService {
             (db[listKey] as any[]) = (db[listKey] as any[]).filter(
               (item) => item.id !== recordId
             );
-            await StorageRepository.saveDatabase(db);
+            StorageRepository.applySyncedDatabase(db);
             return { success: true };
+          }
+          if (res.isRevoked && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: res.isRevoked, error: res.error } }));
           }
           return { success: false, error: res.error };
         } catch (ipcErr: any) {
@@ -451,7 +508,10 @@ export class ArchiveService {
       const idx = (db[listKey] as any[]).findIndex((item) => item.id === recordId);
 
       if (idx === -1) {
-        return { success: false, error: `Élément introuvable (ID: ${recordId}).` };
+        return {
+          success: false,
+          error: isAr ? `العنصر غير موجود (المعرّف: ${recordId}).` : `Élément introuvable (ID: ${recordId}).`,
+        };
       }
 
       (db[listKey] as any[]).splice(idx, 1);
@@ -469,6 +529,7 @@ export class ArchiveService {
    * Retrieves all archived items across all modules in normalized summary format.
    */
   public static getAllArchivedRecords(moduleFilter?: ArchivableModule): ArchivedItemSummary[] {
+    const isAr = this.isAr();
     const db = StorageRepository.getDatabase();
     const modulesToScan: ArchivableModule[] = moduleFilter
       ? [moduleFilter]
@@ -490,47 +551,69 @@ export class ArchiveService {
         if (mod === 'patients') {
           const p = item as Patient;
           title = `${p.lastName.toUpperCase()} ${p.firstName}`;
-          subtitle = p.phone ? `Tél: ${p.phone} • Né(e) le ${p.birthDate}` : `Né(e) le ${p.birthDate}`;
+          subtitle = isAr
+            ? (p.phone ? `الهاتف: ${p.phone} • الميلاد: ${p.birthDate}` : `الميلاد: ${p.birthDate}`)
+            : (p.phone ? `Tél: ${p.phone} • Né(e) le ${p.birthDate}` : `Né(e) le ${p.birthDate}`);
         } else if (mod === 'consultations') {
           const c = item as Consultation;
-          title = c.patientName || 'Patient Inconnu';
-          subtitle = `Motif: ${c.reason || 'Consultation'} • Diagnostic: ${c.diagnosis || '-'}`;
+          title = c.patientName || (isAr ? 'مريض غير معروف' : 'Patient Inconnu');
+          subtitle = isAr
+            ? `السبب: ${c.reason || 'استشارة'} • التشخيص: ${c.diagnosis || '-'}`
+            : `Motif: ${c.reason || 'Consultation'} • Diagnostic: ${c.diagnosis || '-'}`;
         } else if (mod === 'prescriptions') {
           const rx = item as Prescription;
-          title = rx.patientName || 'Patient Inconnu';
-          subtitle = `${rx.items?.length || 0} médicament(s) • Dr. ${rx.doctorName || 'Médecin'}`;
+          title = rx.patientName || (isAr ? 'مريض غير معروف' : 'Patient Inconnu');
+          subtitle = isAr
+            ? `${rx.items?.length || 0} دواء • د. ${rx.doctorName || 'طبيب'}`
+            : `${rx.items?.length || 0} médicament(s) • Dr. ${rx.doctorName || 'Médecin'}`;
         } else if (mod === 'appointments') {
           const a = item as Appointment;
-          title = a.patientName || 'Patient Inconnu';
-          subtitle = `Date: ${a.date} à ${a.startTime} • Motif: ${a.reason}`;
+          title = a.patientName || (isAr ? 'مريض غير معروف' : 'Patient Inconnu');
+          subtitle = isAr
+            ? `التاريخ: ${a.date} الساعة ${a.startTime} • السبب: ${a.reason}`
+            : `Date: ${a.date} à ${a.startTime} • Motif: ${a.reason}`;
         } else if (mod === 'waiting_queue') {
           const w = item as WaitingQueueEntry;
-          title = `Ticket #${w.ticketNumber} — ${w.patientName}`;
-          subtitle = `Arrivée: ${w.arrivalTime ? new Date(w.arrivalTime).toLocaleTimeString() : '-'} • Statut: ${w.status}`;
+          title = isAr ? `تذكرة #${w.ticketNumber} — ${w.patientName}` : `Ticket #${w.ticketNumber} — ${w.patientName}`;
+          subtitle = isAr
+            ? `الوصول: ${w.arrivalTime ? new Date(w.arrivalTime).toLocaleTimeString('ar-DZ') : '-'} • الحالة: ${w.status}`
+            : `Arrivée: ${w.arrivalTime ? new Date(w.arrivalTime).toLocaleTimeString() : '-'} • Statut: ${w.status}`;
         } else if (mod === 'medical_documents') {
           const d = item as MedicalDocument;
-          title = d.title || d.type || 'Document';
-          subtitle = `Patient: ${d.patientName} • Date: ${d.date}`;
+          title = d.title || d.type || (isAr ? 'وثيقة' : 'Document');
+          subtitle = isAr
+            ? `المريض: ${d.patientName} • التاريخ: ${d.date}`
+            : `Patient: ${d.patientName} • Date: ${d.date}`;
         } else if (mod === 'billing') {
           const b = item as BillingRecord;
-          title = `Facture ${b.reference} — ${b.patientName}`;
-          subtitle = `Total: ${b.totalAmount} DA • Payé: ${b.amountPaid} DA • Reste: ${b.balanceDue} DA`;
+          title = isAr ? `فاتورة ${b.reference} — ${b.patientName}` : `Facture ${b.reference} — ${b.patientName}`;
+          subtitle = isAr
+            ? `الإجمالي: ${b.totalAmount} دج • المدفوع: ${b.amountPaid} دج • المتبقي: ${b.balanceDue} دج`
+            : `Total: ${b.totalAmount} DA • Payé: ${b.amountPaid} DA • Reste: ${b.balanceDue} DA`;
         } else if (mod === 'medications') {
           const m = item as Medication;
-          title = m.brandName || m.commercialName || 'Médicament';
-          subtitle = `DCI: ${m.genericName || m.dci || '-'} • Forme: ${m.form} • Dosage: ${m.strength || m.dosage || '-'}`;
+          title = m.brandName || m.commercialName || (isAr ? 'دواء' : 'Médicament');
+          subtitle = isAr
+            ? `الاسم العلمي: ${m.genericName || m.dci || '-'} • الشكل: ${m.form} • العيار: ${m.strength || m.dosage || '-'}`
+            : `DCI: ${m.genericName || m.dci || '-'} • Forme: ${m.form} • Dosage: ${m.strength || m.dosage || '-'}`;
         } else if (mod === 'medical_acts') {
           const act = item as MedicalAct;
-          title = act.name || 'Acte médical';
-          subtitle = `Code: ${act.code} • Tarif: ${act.defaultPrice} DA • Catégorie: ${act.category}`;
+          title = act.name || (isAr ? 'عمل طبي' : 'Acte médical');
+          subtitle = isAr
+            ? `الرمز: ${act.code} • التعريفة: ${act.defaultPrice} دج • الفئة: ${act.category}`
+            : `Code: ${act.code} • Tarif: ${act.defaultPrice} DA • Catégorie: ${act.category}`;
         } else if (mod === 'messages') {
           const msg = item as InternalMessage;
-          title = `De: ${msg.fromUser || msg.senderRole} → À: ${msg.toUser || 'Tous'}`;
+          title = isAr
+            ? `من: ${msg.fromUser || msg.senderRole} ← إلى: ${msg.toUser || 'الجميع'}`
+            : `De: ${msg.fromUser || msg.senderRole} → À: ${msg.toUser || 'Tous'}`;
           subtitle = msg.content?.slice(0, 80) || '-';
         } else if (mod === 'users') {
           const u = item as UserAccount;
           title = `${u.displayName} (@${u.username})`;
-          subtitle = `Rôle: ${u.role} • Statut: ${u.isActive ? 'Actif' : 'Inactif'}`;
+          subtitle = isAr
+            ? `الدور: ${u.role} • الحالة: ${u.isActive ? 'نشط' : 'غير نشط'}`
+            : `Rôle: ${u.role} • Statut: ${u.isActive ? 'Actif' : 'Inactif'}`;
         }
 
         const deleteCheck = this.canPermanentlyDelete(mod, item.id);
@@ -538,7 +621,7 @@ export class ArchiveService {
         summaries.push({
           id: item.id,
           module: mod,
-          moduleLabel: config.labelFr,
+          moduleLabel: isAr ? config.labelAr : config.labelFr,
           reference,
           title,
           subtitle,

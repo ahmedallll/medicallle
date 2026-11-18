@@ -232,12 +232,12 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
                   onChange={(e) => setPaymentMethod(e.target.value as any)}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold cursor-pointer"
                 >
-                  <option value="ESPECES">{t('billing.methodCash', 'Espèces')}</option>
-                  <option value="CIB">{t('billing.methodCard', 'Carte CIB')}</option>
-                  <option value="EDAHABIA">Carte Edahabia (الذهبية)</option>
-                  <option value="BARIDIMOB">BaridiMob (بريدي موب)</option>
+                  <option value="ESPECES">{t('bill.methodCash', 'Espèces')}</option>
+                  <option value="CIB">{t('bill.methodCIB', 'Carte CIB')}</option>
+                  <option value="EDAHABIA">{t('bill.methodEdahabia', 'Carte EDAHABIA')}</option>
+                  <option value="BARIDIMOB">{t('bill.methodBaridiMob', 'BaridiMob')}</option>
                   <option value="VIREMENT">{t('billing.methodTransfer', 'Virement / Chèque')}</option>
-                  <option value="AUTRE">{t('common.all', 'Autre moyen')}</option>
+                  <option value="AUTRE">{t('bill.methodOther', 'Autre moyen')}</option>
                 </select>
               </div>
             </div>
@@ -282,7 +282,7 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
                     >
                       <div>
                         <span dir="ltr" className="font-mono font-bold text-slate-900 dark:text-white">{tx.receiptNumber}</span>
-                        <span dir="ltr" className="text-slate-400 ms-2">{formatDate(tx.date.slice(0, 10))}</span>
+                        <span dir="ltr" className="text-slate-400 ms-2">{formatDate(tx.date.slice(0, 10), language)}</span>
                       </div>
                       <div dir="ltr" className="font-mono font-bold text-emerald-600">
                         +{formatDZD(tx.amount)}
@@ -326,7 +326,7 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
               <div className="space-y-1.5 font-sans text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-500">{t('billing.receiptDate', 'Date du versement')} :</span>
-                  <span dir="ltr" className="font-semibold">{formatDate(receiptToPrint.tx.date.slice(0, 10))} {receiptToPrint.tx.date.slice(11, 16)}</span>
+                  <span dir="ltr" className="font-semibold">{formatDate(receiptToPrint.tx.date.slice(0, 10), language)} {receiptToPrint.tx.date.slice(11, 16)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">{t('patients.fullName', 'Patient')} :</span>
@@ -338,7 +338,19 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">{t('billing.paymentMethod', 'Moyen de règlement')} :</span>
-                  <span className="font-semibold">{receiptToPrint.tx.paymentMethod}</span>
+                  <span className="font-semibold">
+                    {receiptToPrint.tx.paymentMethod === 'ESPECES'
+                      ? t('bill.methodCash', 'Espèces')
+                      : receiptToPrint.tx.paymentMethod === 'CIB'
+                      ? t('bill.methodCIB', 'Carte CIB')
+                      : receiptToPrint.tx.paymentMethod === 'EDAHABIA'
+                      ? t('bill.methodEdahabia', 'Carte EDAHABIA')
+                      : receiptToPrint.tx.paymentMethod === 'BARIDIMOB'
+                      ? t('bill.methodBaridiMob', 'BaridiMob')
+                      : receiptToPrint.tx.paymentMethod === 'VIREMENT'
+                      ? t('billing.methodTransfer', 'Virement / Chèque')
+                      : t('bill.methodOther', 'Autre')}
+                  </span>
                 </div>
                 {receiptToPrint.tx.notes && (
                   <div className="flex justify-between text-slate-600 italic">

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { shortcutRegistry } from '../../services/shortcutRegistry';
+import { useTranslation } from '../../i18n/LanguageContext';
 
 interface ModalProps {
   isOpen: boolean;
@@ -19,6 +20,8 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   maxWidth = '2xl',
 }) => {
+  const { t, dir } = useTranslation();
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -29,7 +32,7 @@ export const Modal: React.FC<ModalProps> = ({
     const unregisterEscape = shortcutRegistry.register({
       id: `modal-escape-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       key: 'Escape',
-      label: 'Fermer le dialogue',
+      label: t('common.closeDialog'),
       category: 'general',
       context: 'modal',
       allowInInput: true,
@@ -40,7 +43,7 @@ export const Modal: React.FC<ModalProps> = ({
       unregisterEscape();
       unregisterModal();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, t]);
 
   if (!isOpen) return null;
 
@@ -55,7 +58,7 @@ export const Modal: React.FC<ModalProps> = ({
   }[maxWidth];
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center pt-16 pb-6 px-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs overflow-y-auto animate-fade-in">
+    <div dir={dir} className="fixed inset-0 z-[100] flex items-center justify-center pt-16 pb-6 px-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs overflow-y-auto animate-fade-in">
       <div
         className={`w-full ${maxWidthClasses} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl overflow-hidden flex flex-col max-h-[90vh] my-auto`}
         onClick={(e) => e.stopPropagation()}
@@ -74,6 +77,8 @@ export const Modal: React.FC<ModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            title={t('common.close')}
+            aria-label={t('common.close')}
             className="p-1 rounded text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />

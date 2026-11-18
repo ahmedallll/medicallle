@@ -11,14 +11,12 @@ import {
   CreditCard,
   BarChart3,
   MessageSquare,
-  Database,
   Settings,
   ShieldCheck,
   ChevronLeft,
   ChevronRight,
   Info,
   Archive,
-  Building2,
   LogOut,
   User,
 } from 'lucide-react';
@@ -28,6 +26,7 @@ import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { MediFlowLogo } from './MediFlowLogo';
+import { useNormalizedLogo } from '../../utils/normalizeLogoImage';
 
 interface SidebarProps {
   activeModule: string;
@@ -48,6 +47,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Read live counters for waiting room and today's appointments
   const [clinicSettings, setClinicSettings] = React.useState(() => StorageRepository.getSettings());
   const [currentLogo, setCurrentLogo] = React.useState<string | undefined>(() => CabinetLogoService.getCurrentLogo());
+  const displayLogo = useNormalizedLogo(currentLogo);
+  const [showCabinetLogo, setShowCabinetLogo] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     const handleSettingsChange = () => {
@@ -63,6 +64,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       window.removeEventListener('mediflow_cabinet_logo_changed', handleSettingsChange);
     };
   }, []);
+
+  // Alternate smoothly between MediFlow logo and uploaded cabinet logo when available
+  React.useEffect(() => {
+    if (!currentLogo) {
+      setShowCabinetLogo(false);
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      setShowCabinetLogo((prev) => !prev);
+    }, 4000);
+
+    return () => window.clearInterval(interval);
+  }, [currentLogo]);
 
   const db = StorageRepository.getDatabase();
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -128,7 +143,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           badge: archivedCount > 0 ? archivedCount : undefined,
           badgeClass: 'bg-teal-600 text-white font-bold',
         },
-        { id: 'backup', label: t('nav.backup', 'Sauvegarde & Données'), icon: Database },
         { id: 'settings', label: t('nav.settings', 'Paramètres du cabinet'), icon: Settings },
         { id: 'users', label: t('nav.users', 'Gestion des utilisateurs'), icon: ShieldCheck },
         { id: 'about_license', label: t('nav.aboutLicense', 'Licence & À propos'), icon: Info },
@@ -141,7 +155,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isItemAllowed = (itemId: string): boolean => {
     if (userRole === 'ADMIN') return true;
     if (userRole === 'DOCTOR') {
-      return !['users', 'settings', 'backup'].includes(itemId);
+      return !['users', 'settings'].includes(itemId);
     }
     if (userRole === 'SECRETARY') {
       return ['dashboard', 'patients', 'appointments', 'waiting_room', 'billing', 'messages', 'about_license'].includes(itemId);
@@ -164,43 +178,53 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }`}
     >
       {/* Brand Header */}
-      <div
-        className="px-3.5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center shrink-0 gap-2"
-      >
+      <div className="px-2.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0">
         <button
+          type="button"
           onClick={() => onSelectModule('dashboard')}
-          className="focus:outline-none cursor-pointer flex items-center justify-center w-full"
+          aria-label={clinicSettings.clinicName || 'MediFlow DZ'}
+          className={`focus:outline-none cursor-pointer relative flex items-center justify-center w-full overflow-hidden ${
+            isCollapsed ? 'h-10' : 'h-14'
+          }`}
         >
-          <MediFlowLogo isCollapsed={isCollapsed} size="sm" />
-        </button>
-
-        {/* Dedicated Clinic Logo & Name in Sidebar */}
-        {!isCollapsed && (
-          <div className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-            {currentLogo ? (
-              <div className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
-                <img
-                  src={currentLogo}
-                  alt="Logo Cabinet"
-                  className="max-h-full max-w-full object-contain"
-                  onError={() => setCurrentLogo(undefined)}
-                />
-              </div>
-            ) : (
-              <div className="w-7 h-7 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                <Building2 className="w-4 h-4" />
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate leading-tight">
-                {clinicSettings.clinicName || t('app.defaultClinicName', 'Cabinet Médical')}
-              </p>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-                {clinicSettings.doctorName ? (clinicSettings.doctorName.toLowerCase().startsWith('dr') ? clinicSettings.doctorName : `Dr. ${clinicSettings.doctorName}`) : t('users.roleDoctor', 'Médecin')}
-              </p>
-            </div>
+          {/* MediFlow DZ Software Logo */}
+          <div
+            aria-hidden={Boolean(displayLogo && showCabinetLogo)}
+            className={`absolute inset-0 flex items-center justify-center transition-all duration-700 ease-in-out ${
+              displayLogo && showCabinetLogo
+                ? 'opacity-0 scale-95 pointer-events-none'
+                : 'opacity-100 scale-100'
+            }`}
+          >
+            <MediFlowLogo isCollapsed={isCollapsed} size="sm" />
           </div>
-        )}
+
+          {/* Uploaded Cabinet Logo (Alternates in same space, never shown simultaneously) */}
+          {displayLogo && (
+            <div
+              aria-hidden={!showCabinetLogo}
+              className={`absolute inset-0 flex items-center justify-center transition-all duration-700 ease-in-out ${
+                showCabinetLogo
+                  ? 'opacity-100 scale-100'
+                  : 'opacity-0 scale-95 pointer-events-none'
+              }`}
+            >
+              <img
+                src={displayLogo}
+                alt={clinicSettings.clinicName || 'Logo Cabinet'}
+                className={
+                  isCollapsed
+                    ? 'block w-9 h-9 max-w-full max-h-full object-contain object-center mx-auto'
+                    : 'block w-full h-full max-w-full max-h-full object-contain object-center'
+                }
+                onError={() => {
+                  setCurrentLogo(undefined);
+                  setShowCabinetLogo(false);
+                }}
+              />
+            </div>
+          )}
+        </button>
       </div>
 
       {/* Navigation Menu */}
@@ -229,7 +253,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   {/* Active indicator bar using brand gradient */}
                   {isActive && (
-                    <span className="absolute start-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#1265F4] via-[#087FCB] to-[#10B981] rounded-r shadow-xs" />
+                    <span className="absolute start-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#1265F4] via-[#087FCB] to-[#10B981] rounded-e shadow-xs" />
                   )}
 
                   <Icon

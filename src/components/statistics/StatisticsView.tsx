@@ -14,7 +14,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDZD } from '../../utils/formatters';
 
 export const StatisticsView: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const db = StorageRepository.getDatabase();
 
   const patients = db.patients.filter((p) => !p.archived);
@@ -65,7 +65,7 @@ export const StatisticsView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       {/* Top Header */}
       <div>
         <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -84,8 +84,8 @@ export const StatisticsView: React.FC = () => {
             <span className="text-2xs font-bold uppercase tracking-wider">{t('statistics.totalPatients', 'Patientèle Totale')}</span>
             <Users className="w-4 h-4 text-blue-600" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white">{patients.length}</p>
-          <span className="text-2xs text-slate-400">{t('statistics.activeFiles', 'Dossiers actifs')}</span>
+          <p dir="ltr" className="text-2xl font-black text-slate-900 dark:text-white inline-block">{patients.length}</p>
+          <span className="block text-2xs text-slate-400">{t('statistics.activeFiles', 'Dossiers actifs')}</span>
         </div>
 
         <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -93,8 +93,8 @@ export const StatisticsView: React.FC = () => {
             <span className="text-2xs font-bold uppercase tracking-wider">{t('statistics.consultationsCount', 'Consultations')}</span>
             <Stethoscope className="w-4 h-4 text-emerald-600" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white">{consultations.length}</p>
-          <span className="text-2xs text-slate-400">{t('statistics.clinicalActsLogged', 'Actes cliniques consignés')}</span>
+          <p dir="ltr" className="text-2xl font-black text-slate-900 dark:text-white inline-block">{consultations.length}</p>
+          <span className="block text-2xs text-slate-400">{t('statistics.clinicalActsLogged', 'Actes cliniques consignés')}</span>
         </div>
 
         <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -102,8 +102,8 @@ export const StatisticsView: React.FC = () => {
             <span className="text-2xs font-bold uppercase tracking-wider">{t('statistics.apptAttendanceRate', 'Taux de Présence RDV')}</span>
             <CalendarCheck className="w-4 h-4 text-purple-600" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white">{attendanceRate}%</p>
-          <span className="text-2xs text-slate-400">{completedAppts} {t('dash.confirmed', 'honorés')} / {cancelledAppts} {t('appt.statusCancelled', 'annulés')}</span>
+          <p dir="ltr" className="text-2xl font-black text-slate-900 dark:text-white inline-block">{attendanceRate}%</p>
+          <span className="block text-2xs text-slate-400">{completedAppts} {t('dash.confirmed', 'honorés')} / {cancelledAppts} {t('appt.statusCancelled', 'annulés')}</span>
         </div>
 
         <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -111,8 +111,8 @@ export const StatisticsView: React.FC = () => {
             <span className="text-2xs font-bold uppercase tracking-wider">{t('statistics.globalRevenue', 'Recette Globale')}</span>
             <CreditCard className="w-4 h-4 text-amber-600" />
           </div>
-          <p className="text-xl font-black font-mono text-emerald-600">{formatDZD(totalRevenue)}</p>
-          <span className="text-2xs text-slate-400">{t('statistics.totalReceipts', 'Total des encaissements')}</span>
+          <p dir="ltr" className="text-xl font-black font-mono text-emerald-600 inline-block">{formatDZD(totalRevenue)}</p>
+          <span className="block text-2xs text-slate-400">{t('statistics.totalReceipts', 'Total des encaissements')}</span>
         </div>
       </div>
 
@@ -198,7 +198,7 @@ export const StatisticsView: React.FC = () => {
             {Object.entries(revenueByMethod).map(([method, amount]) => (
               <div key={method} className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-700/60">
                 <span className="text-2xs font-semibold text-slate-500 uppercase">{getPaymentMethodDisplay(method)}</span>
-                <p className="text-base font-bold font-mono text-slate-900 dark:text-white mt-1">
+                <p dir="ltr" className="text-base font-bold font-mono text-slate-900 dark:text-white mt-1">
                   {formatDZD(amount)}
                 </p>
                 <span className="text-3xs text-slate-400">

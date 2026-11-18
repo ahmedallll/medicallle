@@ -27,16 +27,26 @@
     "test:clinic-licensing": "tsx scripts/run-clinic-licensing-tests.ts",
     "test:three-computers": "tsx scripts/test-three-computers-clinic-sync.ts",
     "test:ipc-multidevice": "tsx scripts/test-production-ipc-multidevice.ts",
-    "test": "npm run test:shortcuts && npm run test:license && npm run test:updater && npm run test:i18n && npm run test:vision && npm run test:archive && npm run test:logo && npm run test:medical && npm run test:recovery && npm run test:icon && npm run test:users && npm run test:clinic-licensing && npm run test:three-computers && npm run test:ipc-multidevice",
+    "test:e2e-multidevice": "tsx scripts/test-e2e-one-license-multidevice.ts",
+    "test:central-config": "node scripts/test-central-backend-config.cjs",
+    "test:supabase": "tsx scripts/test-supabase-integration.ts",
+    "test:supabase-multidevice": "tsx scripts/test-supabase-multidevice-staging.ts",
+    "test:device-reset": "tsx scripts/test-device-reset-flow.ts",
+    "test:ai-assistant": "tsx scripts/test-ai-assistant-upgrade.ts",
+    "test": "npm run test:shortcuts && npm run test:license && npm run test:updater && npm run test:i18n && npm run test:vision && npm run test:ai-assistant && npm run test:archive && npm run test:logo && npm run test:medical && npm run test:recovery && npm run test:icon && npm run test:users && npm run test:clinic-licensing && npm run test:three-computers && npm run test:ipc-multidevice && npm run test:e2e-multidevice && npm run test:central-config && npm run test:supabase && npm run test:device-reset",
     "lint": "tsc --noEmit",
+    "prepare:supabase-config": "node scripts/prepare-supabase-config.cjs",
     "electron:dev": "npm run build:scanner && concurrently -k -s first \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
     "electron:rebuild": "electron-rebuild -f -w better-sqlite3",
-    "electron:pack": "npm run build && electron-builder --dir",
-    "electron:dist": "npm run build && electron-builder --win",
-    "electron:release": "npm run build && electron-builder --win --publish never",
+    "electron:pack": "node scripts/prepare-supabase-config.cjs && npm run build && electron-builder --dir",
+    "electron:dist": "node scripts/prepare-supabase-config.cjs && npm run build && electron-builder --win",
+    "electron:release": "node scripts/prepare-supabase-config.cjs && npm run build && electron-builder --win --publish never",
+    "electron:pack:local": "node scripts/prepare-supabase-config.cjs --offline && npm run build && electron-builder --dir",
+    "electron:dist:local": "node scripts/prepare-supabase-config.cjs --offline && npm run build && electron-builder --win",
     "electron:start": "electron ."
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/jsbarcode": "^3.11.4",
     "@vitejs/plugin-react": "^6.1.1",
@@ -61,6 +71,7 @@
     "tailwind-merge": "^3.7.0",
     "tesseract.js": "^7.0.0",
     "vite": "^8.3.0",
+    "ws": "^8.23.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
@@ -92,7 +103,22 @@
       "dist/**/*",
       "electron/**/*",
       "public/**/*",
+      "*.traineddata",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build-resources/central-backend-config.json",
+        "to": "central-backend-config.json"
+      },
+      {
+        "from": "public/tessdata",
+        "to": "tessdata"
+      },
+      {
+        "from": "public/examples",
+        "to": "examples"
+      }
     ],
     "asarUnpack": [
       "**/node_modules/better-sqlite3/**/*"

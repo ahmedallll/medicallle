@@ -105,7 +105,16 @@ function checkSetupStatus() {
 
     const userCount = userRow ? userRow.count : 0;
     const credCount = credRow ? credRow.count : 0;
-    const isSetupComplete = userCount > 0 && credCount > 0 && hasClinicName;
+    const syncVerRow = db.prepare("SELECT value FROM settings WHERE key = 'central_sync_version'").get();
+    const clinicCountRow = db.prepare('SELECT COUNT(*) as count FROM clinics').get();
+    const hasRemoteOrClinicContext = Boolean(
+      (syncVerRow && syncVerRow.value !== undefined && syncVerRow.value !== null) ||
+      (clinicCountRow && clinicCountRow.count > 0)
+    );
+    const isSetupComplete =
+      userCount > 0 &&
+      (credCount > 0 || hasRemoteOrClinicContext) &&
+      (hasClinicName || Boolean(clinicCountRow && clinicCountRow.count > 0));
 
     return {
       isInitialized: true,
@@ -135,6 +144,8 @@ function setupInitialCabinetAndAdmin(payload) {
     address: payload?.address,
     wilaya: payload?.wilaya,
     logo: payload?.logo,
+    prescriptionPaperSize: payload?.prescriptionPaperSize,
+    medicalDocumentPaperSize: payload?.medicalDocumentPaperSize,
   };
   const admin = payload?.admin || {
     username: payload?.username || payload?.adminUsername,
@@ -155,6 +166,14 @@ function setupInitialCabinetAndAdmin(payload) {
   try {
     const setupTx = db.transaction(() => {
       const now = new Date().toISOString();
+      const prescriptionPaperSize =
+        clinic.prescriptionPaperSize === 'A4' || clinic.prescriptionPaperSize === 'A5'
+          ? clinic.prescriptionPaperSize
+          : 'A5';
+      const medicalDocumentPaperSize =
+        clinic.medicalDocumentPaperSize === 'A4' || clinic.medicalDocumentPaperSize === 'A5'
+          ? clinic.medicalDocumentPaperSize
+          : 'A4';
       // 1. Save clinic settings
       const settingsObj = {
         clinicName: clinic.clinicName.trim(),
@@ -170,6 +189,8 @@ function setupInitialCabinetAndAdmin(payload) {
         language: 'fr',
         logo: clinic.logo?.trim() || undefined,
         soundAlertsEnabled: true,
+        prescriptionPaperSize,
+        medicalDocumentPaperSize,
         workingHours: {
           start: '08:30',
           end: '17:00',

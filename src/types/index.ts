@@ -411,6 +411,9 @@ export interface ClinicWorkingHours {
   workingDays: number[]; // 0=Sunday, 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, 6=Saturday
 }
 
+export type PaperSize = 'A4' | 'A5';
+export type CallChimeStyle = 'hospital_pa' | 'warm_bell' | 'reception_ding';
+
 export interface ClinicSettings {
   clinicName: string;
   doctorName: string;
@@ -425,11 +428,15 @@ export interface ClinicSettings {
   language: 'fr' | 'ar';
   logo?: string;
   soundAlertsEnabled: boolean;
+  callChimeStyle?: CallChimeStyle;
+  callVoiceAnnouncement?: boolean;
   workingHours: ClinicWorkingHours;
   printHeaderTitle?: string;
   printHeaderSubtitle?: string;
   printFooterNote?: string;
   licenseNumber?: string;
+  prescriptionPaperSize?: PaperSize;
+  medicalDocumentPaperSize?: PaperSize;
 }
 
 /** Structured Patient Medical History */
@@ -546,6 +553,8 @@ export interface MedicalAttachment {
   fileType: string; // e.g. "image/jpeg", "image/png", "application/pdf"
   fileSize: number;
   dataUrl?: string; // base64 or storage url
+  storageBucket?: string;
+  storagePath?: string;
   examinationDate: string; // YYYY-MM-DD
   modality: ImagingModality;
   anatomicalRegion: string;

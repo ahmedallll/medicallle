@@ -230,7 +230,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
             {latestWeight?.weight ? `${latestWeight.weight} kg` : '—'}
             {latestBmi && (
               <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 ms-2">
-                (IMC {latestBmi})
+                ({t('vitals.shortBmi', 'IMC')} {latestBmi})
               </span>
             )}
           </div>
@@ -341,7 +341,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
             </span>
           </span>
           <span className="text-[11px] text-slate-400">
-            {chartPoints.length} {t('common.details', 'mesures')}
+            {chartPoints.length} {t('vitals.measurementsUnit', 'mesures')}
           </span>
         </div>
 
@@ -537,7 +537,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
                   <td className="py-2.5 px-3" dir="ltr">
                     {v.weight ? `${v.weight} kg` : '—'}
                     {v.height ? ` / ${v.height} cm` : ''}
-                    {v.bmi ? ` (IMC ${v.bmi})` : ''}
+                    {v.bmi ? ` (${t('vitals.shortBmi', 'IMC')} ${v.bmi})` : ''}
                   </td>
                   <td className="py-2.5 px-3 font-mono" dir="ltr">
                     {v.heartRate ? `${v.heartRate} bpm` : '—'}
@@ -732,7 +732,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder={t('common.notes', 'Observations / Circonstance...')}
+                  placeholder={t('vitals.clinicalNotesPlaceholder', 'Observations / Circonstance...')}
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
@@ -749,7 +749,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
                   type="submit"
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer"
                 >
-                  {t('common.save', 'Enregistrer la constante')}
+                  {t('vitals.saveMeasurementBtn', 'Enregistrer la constante')}
                 </button>
               </div>
             </form>

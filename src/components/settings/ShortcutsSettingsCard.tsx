@@ -138,9 +138,9 @@ export const ShortcutsSettingsCard: React.FC = () => {
     setRecordedKey(candidate);
 
     if (editingId) {
-      const validation = shortcutRegistry.validateCustomKey(editingId, candidate);
+      const validation = shortcutRegistry.validateCustomKey(editingId, candidate, isAr ? 'ar' : 'fr');
       if (!validation.valid) {
-        setValidationError(validation.reason || 'Combinaison non valide');
+        setValidationError(validation.reason || (isAr ? 'توليفة غير صالحة' : 'Combinaison non valide'));
       } else {
         setValidationError(null);
       }
@@ -149,15 +149,15 @@ export const ShortcutsSettingsCard: React.FC = () => {
 
   const handleApplyCustomKey = (id: string) => {
     if (!recordedKey) return;
-    const res = shortcutRegistry.setCustomShortcut(id, recordedKey);
+    const res = shortcutRegistry.setCustomShortcut(id, recordedKey, isAr ? 'ar' : 'fr');
     if (!res.success) {
-      setValidationError(res.error || 'Erreur lors de l\'enregistrement');
+      setValidationError(res.error || (isAr ? 'حدث خطأ أثناء الحفظ' : "Erreur lors de l'enregistrement"));
     } else {
       setEditingId(null);
       setRecordedKey('');
       setValidationError(null);
       setSaveFeedback(
-        isAr ? 'تم تحديث الاختصار بنجاح' : `Raccourci mis à jour : ${recordedKey}`
+        isAr ? `تم تحديث الاختصار: ${recordedKey}` : `Raccourci mis à jour : ${recordedKey}`
       );
       setTimeout(() => setSaveFeedback(null), 3000);
     }
@@ -166,9 +166,9 @@ export const ShortcutsSettingsCard: React.FC = () => {
   const handleRestoreDefault = (id: string) => {
     const auth = AUTHORITATIVE_SHORTCUTS.find((s) => s.id === id);
     if (auth) {
-      shortcutRegistry.setCustomShortcut(id, auth.defaultKey);
+      shortcutRegistry.setCustomShortcut(id, auth.defaultKey, isAr ? 'ar' : 'fr');
       setSaveFeedback(
-        isAr ? 'تمت استعادة الاختصار الافتراضي' : `Raccourci par défaut rétabli (${auth.defaultKey})`
+        isAr ? `تمت استعادة الاختصار الافتراضي (${auth.defaultKey})` : `Raccourci par défaut rétabli (${auth.defaultKey})`
       );
       setTimeout(() => setSaveFeedback(null), 3000);
     }

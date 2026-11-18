@@ -10,6 +10,7 @@ import type {
   Patient,
   Consultation,
   Prescription,
+  PrescriptionType,
   Medication,
   Appointment,
   WaitingQueueEntry,
@@ -77,6 +78,13 @@ export class StorageRepository {
       await prev;
       if (typeof window !== 'undefined' && (window as any).electronAPI?.isElectron) {
         const getRes = await (window as any).electronAPI.getDatabase();
+        if (!getRes.success && (getRes.isRevoked || getRes.authExpired)) {
+          window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: getRes.isRevoked, error: getRes.error } }));
+          return {
+            success: false,
+            error: getRes.error || 'Session invalide ou poste révoqué.',
+          };
+        }
         if (getRes.success && getRes.data) {
           this.cachedDb = getRes.data;
         }
@@ -395,6 +403,9 @@ export class StorageRepository {
     if (isElectronEnv) {
       const electronRes = await (window as any).electronAPI.saveDatabase(candidateDb);
       if (!electronRes.success) {
+        if ((electronRes.isRevoked || electronRes.authExpired) && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: electronRes.isRevoked, error: electronRes.error } }));
+        }
         return {
           success: false,
           error: electronRes.error || 'Erreur lors de l\'enregistrement dans la base SQLite.',
@@ -415,6 +426,45 @@ export class StorageRepository {
       }
     }
     return saveResult;
+  }
+
+  /** Update in-memory cache from an already-persisted central/SQLite snapshot without triggering a duplicate write */
+  public static applySyncedDatabase(syncedDb: DatabaseSchema): void {
+    if (!this.hasMinimumDatabaseShape(syncedDb)) return;
+    this.cachedDb = this.cloneDatabase(syncedDb);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && syncedDb.settings) {
+      window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: syncedDb.settings }));
+    }
+  }
+
+  /** Clears in-memory DB cache and clinic-scoped browser storage after a trusted device reset */
+  public static clearClinicLocalState(): void {
+    this.cachedDb = undefined;
+    this.isWriteBlocked = false;
+    this.isInitialized = false;
+
+    if (typeof sessionStorage !== 'undefined') {
+      try {
+        sessionStorage.removeItem('mediflow.activeModule');
+        sessionStorage.removeItem('mediflow_dz_session_v1');
+      } catch {}
+    }
+
+    if (typeof localStorage !== 'undefined') {
+      const clinicStorageKeys = [
+        STORAGE_KEY,
+        RAW_BACKUP_KEY,
+        RAW_BACKUP_ARCHIVE_KEY,
+        RECOVERY_PENDING_KEY,
+        'mediflow_cabinet_logo_v1',
+        'techdesk_web_license_config',
+      ];
+      for (const key of clinicStorageKeys) {
+        try {
+          localStorage.removeItem(key);
+        } catch {}
+      }
+    }
   }
 
   /** Check database health in Electron or Web mode */
@@ -542,16 +592,38 @@ export class StorageRepository {
   // ==================== CLINIC SETTINGS ====================
 
   public static getSettings(): ClinicSettings {
-    return this.getDatabase().settings;
+    const raw = this.getDatabase().settings;
+    return {
+      ...raw,
+      prescriptionPaperSize:
+        raw?.prescriptionPaperSize === 'A4' || raw?.prescriptionPaperSize === 'A5'
+          ? raw.prescriptionPaperSize
+          : 'A5',
+      medicalDocumentPaperSize:
+        raw?.medicalDocumentPaperSize === 'A4' || raw?.medicalDocumentPaperSize === 'A5'
+          ? raw.medicalDocumentPaperSize
+          : 'A4',
+    };
   }
 
   public static async saveSettings(settings: ClinicSettings): Promise<StorageOperationResult<void>> {
     return this.withWriteLock(async () => {
       const db = this.cloneDatabase(this.getDatabase());
-      db.settings = settings;
+      const normalizedSettings: ClinicSettings = {
+        ...settings,
+        prescriptionPaperSize:
+          settings?.prescriptionPaperSize === 'A4' || settings?.prescriptionPaperSize === 'A5'
+            ? settings.prescriptionPaperSize
+            : 'A5',
+        medicalDocumentPaperSize:
+          settings?.medicalDocumentPaperSize === 'A4' || settings?.medicalDocumentPaperSize === 'A5'
+            ? settings.medicalDocumentPaperSize
+            : 'A4',
+      };
+      db.settings = normalizedSettings;
       const res = await this.saveDatabase(db);
       if (res.success && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-        window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: settings }));
+        window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: normalizedSettings }));
       }
       return res;
     });
@@ -763,6 +835,23 @@ export class StorageRepository {
     return this.getDatabase().prescriptions.filter((rx) => rx.patientId === patientId && !rx.archived);
   }
 
+  private static readonly VALID_PRESCRIPTION_TYPES: readonly PrescriptionType[] = [
+    'STANDARD',
+    'CHRONIQUE',
+    'URGENCE',
+    'RENOUVELLEMENT',
+  ];
+
+  private static normalizePrescriptionType(type: unknown): PrescriptionType {
+    if (
+      typeof type === 'string' &&
+      (this.VALID_PRESCRIPTION_TYPES as readonly string[]).includes(type)
+    ) {
+      return type as PrescriptionType;
+    }
+    return 'STANDARD';
+  }
+
   public static async addPrescription(
     prescriptionData: Omit<Prescription, 'id' | 'reference' | 'createdAt'>
   ): Promise<StorageOperationResult<Prescription>> {
@@ -777,6 +866,7 @@ export class StorageRepository {
       const db = this.cloneDatabase(this.getDatabase());
       const newPrescription: Prescription = {
         ...prescriptionData,
+        type: this.normalizePrescriptionType(prescriptionData.type),
         id: `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('ORD'),
         createdAt: new Date().toISOString(),
@@ -835,6 +925,7 @@ export class StorageRepository {
         createdAt: existing.createdAt, // Preserve original creation timestamp
         patientId: targetPatientId,
         patientName,
+        type: this.normalizePrescriptionType(updates.type ?? existing.type),
         items: updatedItems,
       };
 
@@ -872,13 +963,14 @@ export class StorageRepository {
     medData: Omit<Medication, 'id'>
   ): Promise<StorageOperationResult<Medication>> {
     return this.withWriteLock(async () => {
-      if (!medData.brandName?.trim() || !medData.genericName?.trim()) {
-        return { success: false, error: 'Le nom commercial et la DCI sont obligatoires.' };
+      if (!medData.brandName?.trim()) {
+        return { success: false, error: 'Le nom commercial est obligatoire.' };
       }
 
       const db = this.cloneDatabase(this.getDatabase());
       const newMed: Medication = {
         ...medData,
+        genericName: medData.genericName?.trim() || '',
         id: `med-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       };
 
@@ -945,19 +1037,21 @@ export class StorageRepository {
     apptData: Omit<Appointment, 'id' | 'reference' | 'createdAt'>
   ): Promise<StorageOperationResult<Appointment>> {
     return this.withWriteLock(async () => {
-      if (!apptData.patientName?.trim() || !apptData.date || !apptData.startTime) {
-        return { success: false, error: 'Le patient, la date et l\'heure sont obligatoires.' };
+      if (!apptData.patientName?.trim() || !apptData.date) {
+        return { success: false, error: 'Le patient et la date sont obligatoires.' };
       }
 
       const db = this.cloneDatabase(this.getDatabase());
 
-      // Check for overlapping appointments
-      const existingAtSameSlot = db.appointments.find(
-        (a) =>
-          a.date === apptData.date &&
-          a.startTime === apptData.startTime &&
-          a.status !== 'CANCELLED'
-      );
+      // Check for overlapping appointments only when startTime is specified
+      const existingAtSameSlot = apptData.startTime
+        ? db.appointments.find(
+            (a) =>
+              a.date === apptData.date &&
+              a.startTime === apptData.startTime &&
+              a.status !== 'CANCELLED'
+          )
+        : undefined;
       if (existingAtSameSlot) {
         return {
           success: false,
@@ -1133,13 +1227,14 @@ export class StorageRepository {
     docData: Omit<MedicalDocument, 'id' | 'reference' | 'createdAt'>
   ): Promise<StorageOperationResult<MedicalDocument>> {
     return this.withWriteLock(async () => {
-      if (!docData.patientName?.trim() || !docData.content?.trim()) {
-        return { success: false, error: 'Le patient et le contenu du document sont requis.' };
+      if (!docData.patientName?.trim() || (!docData.title?.trim() && !docData.content?.trim())) {
+        return { success: false, error: 'Le patient et le titre ou contenu du document sont requis.' };
       }
 
       const db = this.cloneDatabase(this.getDatabase());
       const newDoc: MedicalDocument = {
         ...docData,
+        content: docData.content ?? '',
         id: `doc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('DOC'),
         createdAt: new Date().toISOString(),
@@ -1432,10 +1527,12 @@ export class StorageRepository {
     const patientName = patient ? `${patient.lastName.toUpperCase()} ${patient.firstName}` : data.patientName || 'Patient';
 
     if (existingIdx !== -1) {
+      const existing = db.prescriptions[existingIdx];
       const updated: Prescription = {
-        ...db.prescriptions[existingIdx],
+        ...existing,
         ...data,
         patientName,
+        type: this.normalizePrescriptionType(data.type ?? existing.type),
       };
       db.prescriptions[existingIdx] = updated;
       this.saveDatabase(db);
@@ -1446,6 +1543,7 @@ export class StorageRepository {
         id: `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('ORD'),
         patientName,
+        type: this.normalizePrescriptionType(data.type),
         createdAt: new Date().toISOString(),
       };
       db.prescriptions.unshift(newPrescription);
@@ -1528,16 +1626,20 @@ export class StorageRepository {
     }
   }
 
-  public static deleteAppointment(id: string): void {
-    const db = this.cloneDatabase(this.getDatabase());
-    db.appointments = db.appointments.filter((a) => a.id !== id);
-    this.saveDatabase(db);
+  public static async deleteAppointment(id: string): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      db.appointments = db.appointments.filter((a) => a.id !== id);
+      return this.saveDatabase(db);
+    });
   }
 
-  public static removeFromWaitingQueue(id: string): void {
-    const db = this.cloneDatabase(this.getDatabase());
-    db.waitingQueue = db.waitingQueue.filter((q) => q.id !== id);
-    this.saveDatabase(db);
+  public static async removeFromWaitingQueue(id: string): Promise<StorageOperationResult<void>> {
+    return this.withWriteLock(async () => {
+      const db = this.cloneDatabase(this.getDatabase());
+      db.waitingQueue = db.waitingQueue.filter((q) => q.id !== id);
+      return this.saveDatabase(db);
+    });
   }
 
   public static saveMedicalDocument(data: any): MedicalDocument {
@@ -1673,6 +1775,25 @@ export class StorageRepository {
     if (!parsed || !Array.isArray(parsed.patients)) {
       throw new Error('Format de fichier de sauvegarde invalide.');
     }
+    if (parsed.settings && typeof parsed.settings === 'object') {
+      parsed.settings = {
+        ...parsed.settings,
+        prescriptionPaperSize:
+          parsed.settings.prescriptionPaperSize === 'A4' || parsed.settings.prescriptionPaperSize === 'A5'
+            ? parsed.settings.prescriptionPaperSize
+            : 'A5',
+        medicalDocumentPaperSize:
+          parsed.settings.medicalDocumentPaperSize === 'A4' || parsed.settings.medicalDocumentPaperSize === 'A5'
+            ? parsed.settings.medicalDocumentPaperSize
+            : 'A4',
+      };
+    }
+    if (Array.isArray(parsed.prescriptions)) {
+      parsed.prescriptions = parsed.prescriptions.map((rx: Prescription) => ({
+        ...rx,
+        type: this.normalizePrescriptionType(rx?.type),
+      }));
+    }
     this.saveDatabase(parsed);
     return true;
   }
@@ -1780,6 +1901,7 @@ export class StorageRepository {
         
         const newPrescription: Prescription = {
           ...rxData,
+          type: this.normalizePrescriptionType(rxData.type),
           id: `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           reference: this.generateUniqueRef('ORD'),
           createdAt: now,
@@ -2076,6 +2198,19 @@ export class StorageRepository {
       .sort((a, b) => (b.examinationDate || b.createdAt).localeCompare(a.examinationDate || a.createdAt));
   }
 
+  public static async resolveMedicalAttachmentUrl(attachment: MedicalAttachment): Promise<string | null> {
+    if (!attachment) return null;
+    if (attachment.storagePath && typeof window !== 'undefined' && window.electronAPI?.getMedicalAttachmentUrl) {
+      try {
+        const res = await window.electronAPI.getMedicalAttachmentUrl(attachment.storagePath);
+        if (res?.success && res.signedUrl) {
+          return res.signedUrl;
+        }
+      } catch {}
+    }
+    return attachment.dataUrl || null;
+  }
+
   public static async addMedicalAttachment(
     attachment: Omit<MedicalAttachment, 'id' | 'createdAt'>
   ): Promise<StorageOperationResult<MedicalAttachment>> {
@@ -2083,17 +2218,54 @@ export class StorageRepository {
       if (!attachment.patientId || !attachment.originalName) {
         return { success: false, error: 'Fichier et patient requis.' };
       }
-      const db = this.cloneDatabase(this.getDatabase());
-      if (!db.medicalAttachments) db.medicalAttachments = [];
-      const newAtt: MedicalAttachment = {
+      const attachmentId = `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      let persistedAttachment: MedicalAttachment = {
         ...attachment,
-        id: `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        id: attachmentId,
         createdAt: new Date().toISOString(),
       };
-      db.medicalAttachments.unshift(newAtt);
+
+      if (
+        attachment.dataUrl &&
+        typeof window !== 'undefined' &&
+        window.electronAPI?.uploadMedicalAttachment
+      ) {
+        try {
+          const uploadRes = await window.electronAPI.uploadMedicalAttachment({
+            patientId: attachment.patientId,
+            attachmentId,
+            fileName: attachment.originalName || attachment.fileName,
+            mimeType: attachment.fileType || 'image/jpeg',
+            dataUrl: attachment.dataUrl,
+          });
+          if (uploadRes && !uploadRes.fallbackLocal) {
+            if (!uploadRes.success) {
+              return {
+                success: false,
+                error: uploadRes.error || 'Échec du téléversement sécurisé vers Supabase Storage.',
+              };
+            }
+            const { dataUrl: _omitInline, ...rest } = persistedAttachment;
+            persistedAttachment = {
+              ...rest,
+              storageBucket: uploadRes.storageBucket || 'clinic-attachments',
+              storagePath: uploadRes.storagePath,
+            };
+          }
+        } catch (err: any) {
+          return {
+            success: false,
+            error: err?.message || 'Erreur lors du téléversement du fichier médical.',
+          };
+        }
+      }
+
+      const db = this.cloneDatabase(this.getDatabase());
+      if (!db.medicalAttachments) db.medicalAttachments = [];
+      db.medicalAttachments.unshift(persistedAttachment);
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };
-      return { success: true, data: newAtt };
+      return { success: true, data: persistedAttachment };
     });
   }
 
@@ -2101,6 +2273,12 @@ export class StorageRepository {
     return this.withWriteLock(async () => {
       const db = this.cloneDatabase(this.getDatabase());
       if (!db.medicalAttachments) return { success: true };
+      const target = db.medicalAttachments.find((a) => a.id === id);
+      if (target?.storagePath && typeof window !== 'undefined' && window.electronAPI?.deleteMedicalAttachment) {
+        try {
+          await window.electronAPI.deleteMedicalAttachment(target.storagePath);
+        } catch {}
+      }
       db.medicalAttachments = db.medicalAttachments.filter((a) => a.id !== id);
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };

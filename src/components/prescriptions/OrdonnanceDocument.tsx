@@ -1,20 +1,21 @@
 /**
  * MediFlow DZ — Traditional Algerian Medical Ordonnance Component
- * Faithfully matches traditional Algerian medical prescription letterheads:
- * 1. Three-Part Header: Left (French doctor info), Center (Cabinet Logo), Right (Arabic doctor info, RTL).
- * 2. 2px Blue Horizontal Separator.
- * 3. Simple Patient Info Section: Le : [Date], Nom : [Surname], Prénom : [First Name], Age : [Age] ans.
- * 4. Centered Underlined "Ordonnance Médicale" Title (Blue, Bold, ~22-24px).
- * 5. Large 35% Opacity Cabinet Logo Watermark centered in background.
- * 6. Clean Numbered Medication List (no cards, no background shading, no borders).
- * 7. Cachet et Signature section at bottom right.
- * 8. 2px Blue Footer Separator and centered clinic address at bottom.
+ * Supports two genuinely reorganized physical layouts:
+ * - A5 (148 × 210 mm, default): Compact traditional Algerian demi-feuillet prescription layout.
+ * - A4 (210 × 297 mm): Spacious executive A4 clinical prescription layout with framed patient strip,
+ *   structured medication hierarchy, N° Ordre display, and balanced full-sheet footer/signature.
+ *
+ * Neither layout uses CSS transform scaling; typography, spacing, logo footprint, header grid,
+ * patient info section, and multi-page pagination breaks adapt directly to the paper format.
  */
 
 import React from 'react';
-import { ClinicSettings, PrescriptionItem, Patient } from '../../types';
+import { ClinicSettings, PrescriptionItem, Patient, PaperSize } from '../../types';
 import { PrescriptionWatermark } from './PrescriptionWatermark';
 import { formatDate, calculateAge } from '../../utils/formatters';
+import { getArabicPrescriptionSpecialty } from '../../constants/medicalSpecialties';
+import { useNormalizedLogo } from '../../utils/normalizeLogoImage';
+import { getPrescriptionPaperSize } from '../../utils/printLayout';
 
 interface OrdonnanceDocumentProps {
   settings: ClinicSettings;
@@ -25,29 +26,11 @@ interface OrdonnanceDocumentProps {
   items: PrescriptionItem[];
   notes?: string;
   language?: 'fr' | 'ar';
+  paperSize?: PaperSize;
 }
 
 function getSpecialtyAr(specialtyFr?: string): string {
-  if (!specialtyFr) return 'طب عام';
-  const s = specialtyFr.toLowerCase();
-  if (s.includes('général') || s.includes('general')) return 'طب عام';
-  if (s.includes('cardio')) return 'أمراض القلب والشرايين';
-  if (s.includes('pédiatr') || s.includes('pediatr')) return 'طب الأطفال';
-  if (s.includes('gynéco') || s.includes('gyneco') || s.includes('obstét')) return 'أمراض النساء والتوليد';
-  if (s.includes('dermat')) return 'أمراض الجلد والحساسية';
-  if (s.includes('ophtalm')) return 'طب وجراحة العيون';
-  if (s.includes('orl') || s.includes('oto-rhino')) return 'أمراض الأذن والأنف والحنجرة';
-  if (s.includes('dent') || s.includes('stomat')) return 'طب وجراحة الأسنان';
-  if (s.includes('pneumo')) return 'أمراض الصدر والجهاز التنفسي';
-  if (s.includes('gastro') || s.includes('hépato')) return 'أمراض الجهاز الهضمي والكبد';
-  if (s.includes('neurolog')) return 'أمراض الأعصاب';
-  if (s.includes('psychiat')) return 'الطب النفسي';
-  if (s.includes('orthopéd') || s.includes('traumat')) return 'جراحة العظام والمفاصل';
-  if (s.includes('urolog')) return 'جراحة الكلى والمسالك البولية';
-  if (s.includes('endocrino') || s.includes('diabét')) return 'أمراض الغدد الصماء والسكري';
-  if (s.includes('rhumat')) return 'أمراض الروماتيزم والمفاصل';
-  if (s.includes('chirurg')) return 'جراحة عامة';
-  return 'طب عام';
+  return getArabicPrescriptionSpecialty(specialtyFr);
 }
 
 export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
@@ -59,14 +42,33 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
   items,
   notes,
   language = 'fr',
+  paperSize,
 }) => {
+  const resolvedPaperSize: PaperSize = paperSize || getPrescriptionPaperSize(settings);
+  const isA4 = resolvedPaperSize === 'A4';
   const patientAge = patient?.birthDate ? calculateAge(patient.birthDate) : undefined;
-  const cleanDoctorName = settings.doctorName ? settings.doctorName.replace(/^Dr\.?\s*/i, '') : 'Nom Prénom';
+  const cleanDoctorName = settings.doctorName ? settings.doctorName.replace(/^Dr\.?\s*|^د\.\s*/i, '') : 'Nom Prénom';
+  const normalizedLogoUrl = useNormalizedLogo(logoUrl);
+
+  const footerItems = [
+    settings.address,
+    settings.wilaya,
+    settings.phone && `${language === 'ar' ? 'الهاتف : ' : 'Tél : '}${settings.phone}`,
+    isA4 && settings.email ? settings.email : null,
+  ]
+    .filter(Boolean)
+    .join(' • ');
 
   return (
     <div
       id="printable-ordonnance-card"
-      className="relative w-full max-w-2xl bg-white text-[#18283D] p-8 sm:p-10 font-sans print:w-full print:max-w-none print:p-8 print:m-0"
+      data-paper-size={resolvedPaperSize}
+      data-testid="ordonnance-document"
+      className={
+        isA4
+          ? 'relative w-full max-w-[760px] bg-white text-[#18283D] p-8 sm:p-12 rounded-xl shadow-lg border border-slate-200 font-sans print:w-full print:max-w-none print:p-3 print:m-0 print:rounded-none print:shadow-none print:border-none'
+          : 'relative w-full max-w-[540px] bg-white text-[#18283D] p-5 sm:p-7 rounded-xl shadow-lg border border-slate-200 font-sans print:w-full print:max-w-none print:p-2 print:m-0 print:rounded-none print:shadow-none print:border-none'
+      }
       style={{
         printColorAdjust: 'exact',
         WebkitPrintColorAdjust: 'exact',
@@ -74,47 +76,92 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
         color: '#18283D',
       }}
     >
-      {/* 1. Central Cabinet Logo Watermark (Layer z-0, Opacity 35%) */}
-      <PrescriptionWatermark logoUrl={logoUrl} opacity={0.35} />
+      {/* 1. Central Cabinet Logo Watermark (Layer z-0, Exact Opacity 15%) */}
+      <PrescriptionWatermark
+        logoUrl={normalizedLogoUrl}
+        paperSize={resolvedPaperSize}
+        opacity={0.15}
+      />
 
       {/* 2. Foreground Content Container (Layer z-10) */}
-      <div className="relative z-10 flex flex-col justify-between min-h-[680px]">
+      <div
+        className={
+          isA4
+            ? 'relative z-10 flex flex-col justify-between min-h-[960px] print:min-h-[268mm]'
+            : 'relative z-10 flex flex-col justify-between min-h-[640px] print:min-h-[186mm]'
+        }
+      >
         <div>
-          {/* Header Section — Three-Part Layout */}
-          <div className="grid grid-cols-3 items-center gap-4 pb-3">
+          {/* Header Section — Reorganized Three-Part Layout by Paper Size */}
+          <div
+            className={
+              isA4
+                ? 'grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-4 pb-2.5'
+                : 'grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)] items-center gap-2 pb-1'
+            }
+          >
             {/* LEFT SECTION — French Information */}
             <div className="text-left leading-snug">
-              <h2 className="text-base sm:text-lg font-bold text-[#1675B5]">
+              <h2
+                className={
+                  isA4
+                    ? 'text-lg sm:text-xl font-bold text-[#1675B5]'
+                    : 'text-sm sm:text-base font-bold text-[#1675B5]'
+                }
+              >
                 Dr. {cleanDoctorName}
               </h2>
-              <p className="text-xs sm:text-sm font-semibold text-[#1675B5] mt-0.5">
+              <p
+                className={
+                  isA4
+                    ? 'text-sm sm:text-base font-semibold text-[#1675B5] mt-0.5'
+                    : 'text-xs font-semibold text-[#1675B5] mt-0.5'
+                }
+              >
                 {settings.specialty || 'Médecine Générale'}
               </p>
+              {isA4 && settings.orderNumber && (
+                <p className="text-xs font-mono text-[#1675B5]/85 mt-0.5">
+                  N° Ordre : {settings.orderNumber}
+                </p>
+              )}
               {settings.phone && (
-                <p className="text-xs text-[#1675B5] mt-1">
+                <p className={isA4 ? 'text-xs sm:text-sm text-[#1675B5] mt-1.5' : 'text-[11px] text-[#1675B5] mt-1'}>
                   <span className="font-semibold">Tél :</span> {settings.phone}
                 </p>
               )}
               {settings.email && (
-                <p className="text-xs text-[#1675B5] truncate">
+                <p className={isA4 ? 'text-xs sm:text-sm text-[#1675B5] truncate' : 'text-[11px] text-[#1675B5] truncate'}>
                   {settings.email}
                 </p>
               )}
             </div>
 
-            {/* CENTRE SECTION — Medical Cabinet Logo */}
-            <div className="flex justify-center items-center px-2">
-              {logoUrl ? (
+            {/* CENTRE SECTION — Medical Cabinet Logo (Uniform Fixed Footprint per Paper Format) */}
+            <div
+              className={
+                isA4
+                  ? 'flex justify-center items-center w-full h-[126px] sm:h-[144px] print:h-[134px] overflow-hidden'
+                  : 'flex justify-center items-center w-full h-[96px] sm:h-[112px] print:h-[104px] overflow-hidden'
+              }
+            >
+              {normalizedLogoUrl ? (
                 <img
-                  src={logoUrl}
+                  src={normalizedLogoUrl}
                   alt="Logo du Cabinet"
-                  className="w-[110px] sm:w-[130px] max-h-[90px] object-contain"
+                  className="block w-full h-full max-w-full max-h-full object-contain object-center"
                   onError={(e) => {
                     (e.target as HTMLElement).style.display = 'none';
                   }}
                 />
               ) : (
-                <div className="text-center text-[#1675B5] font-bold text-xs uppercase tracking-wider">
+                <div
+                  className={
+                    isA4
+                      ? 'text-center text-[#1675B5] font-bold text-sm uppercase tracking-wider px-2'
+                      : 'text-center text-[#1675B5] font-bold text-xs uppercase tracking-wider px-2'
+                  }
+                >
                   {settings.clinicName || 'Cabinet Médical'}
                 </div>
               )}
@@ -122,19 +169,44 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
 
             {/* RIGHT SECTION — Arabic Information */}
             <div className="text-right leading-snug" dir="rtl">
-              <h2 className="text-base sm:text-lg font-bold text-[#1675B5]">
+              <h2
+                className={
+                  isA4
+                    ? 'text-lg sm:text-xl font-bold text-[#1675B5]'
+                    : 'text-sm sm:text-base font-bold text-[#1675B5]'
+                }
+              >
                 د. {cleanDoctorName}
               </h2>
-              <p className="text-xs sm:text-sm font-semibold text-[#1675B5] mt-0.5">
+              <p
+                className={
+                  isA4
+                    ? 'text-sm sm:text-base font-semibold text-[#1675B5] mt-0.5'
+                    : 'text-xs font-semibold text-[#1675B5] mt-0.5'
+                }
+              >
                 {getSpecialtyAr(settings.specialty)}
               </p>
+              {isA4 && settings.orderNumber && (
+                <p className="text-xs font-mono text-[#1675B5]/85 mt-0.5">
+                  <span dir="rtl">رقم التسجيل : </span>
+                  <span dir="ltr">{settings.orderNumber}</span>
+                </p>
+              )}
               {settings.phone && (
-                <p className="text-xs text-[#1675B5] mt-1" dir="ltr">
-                  <span className="font-semibold" dir="rtl">الهاتف : </span>{settings.phone}
+                <p
+                  className={isA4 ? 'text-xs sm:text-sm text-[#1675B5] mt-1.5' : 'text-[11px] text-[#1675B5] mt-1'}
+                  dir="ltr"
+                >
+                  <span className="font-semibold" dir="rtl">الهاتف : </span>
+                  {settings.phone}
                 </p>
               )}
               {settings.email && (
-                <p className="text-xs text-[#1675B5] truncate" dir="ltr">
+                <p
+                  className={isA4 ? 'text-xs sm:text-sm text-[#1675B5] truncate' : 'text-[11px] text-[#1675B5] truncate'}
+                  dir="ltr"
+                >
                   {settings.email}
                 </p>
               )}
@@ -142,50 +214,126 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
           </div>
 
           {/* Header Separator — 2px Blue Line */}
-          <div className="w-full border-t-2 border-[#1675B5] my-3"></div>
+          <div className={isA4 ? 'w-full border-t-2 border-[#1675B5] mt-2 mb-4' : 'w-full border-t-2 border-[#1675B5] mt-1.5 mb-2.5'} />
 
-          {/* Patient Information Section */}
-          <div className="my-4 text-xs sm:text-sm text-[#1675B5] space-y-2" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-            {/* First row: Le : [Date] */}
-            <div>
-              <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'بتاريخ : ' : 'Le : '}</span>
-              <span className="font-bold text-[#12345A]">{formatDate(prescriptionDate, language)}</span>
+          {/* Patient Information Section — Dedicated A4 Banner vs Compact A5 Block */}
+          {isA4 ? (
+            <div
+              data-testid="ordonnance-patient-a4-banner"
+              className="my-4 rounded-lg border border-[#1675B5]/25 bg-[#F4F9FD]/75 px-5 py-3.5 text-sm text-[#1675B5] space-y-2.5 print:bg-[#F4F9FD]"
+              dir={language === 'ar' ? 'rtl' : 'ltr'}
+            >
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <span className="font-bold text-[#1675B5]">
+                    {language === 'ar' ? 'بتاريخ : ' : 'Le : '}
+                  </span>
+                  <span className="font-bold text-[#12345A]">
+                    {formatDate(prescriptionDate, language)}
+                  </span>
+                </div>
+                {reference && (
+                  <span className="text-xs font-mono font-semibold text-[#1675B5]/80" dir="ltr">
+                    {reference}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 pt-2 border-t border-[#1675B5]/15 items-center">
+                <div>
+                  <span className="font-bold text-[#1675B5]">
+                    {language === 'ar' ? 'اللقب : ' : 'Nom : '}
+                  </span>
+                  <span className="font-bold text-[#12345A]">
+                    {patient ? patient.lastName.toUpperCase() : '—'}
+                  </span>
+                </div>
+                <div className="text-center">
+                  <span className="font-bold text-[#1675B5]">
+                    {language === 'ar' ? 'الاسم : ' : 'Prénom : '}
+                  </span>
+                  <span className="font-bold text-[#12345A]">
+                    {patient ? patient.firstName : '—'}
+                  </span>
+                </div>
+                <div className="text-end">
+                  <span className="font-bold text-[#1675B5]">
+                    {language === 'ar' ? 'السن : ' : 'Age : '}
+                  </span>
+                  <span className="font-bold text-[#12345A]" dir="ltr">
+                    {patientAge !== undefined ? `${patientAge} ${language === 'ar' ? 'سنة' : 'ans'}` : '—'}
+                  </span>
+                </div>
+              </div>
             </div>
-
-            {/* Second row: Nom | Prénom | Age */}
-            <div className="grid grid-cols-3 gap-2 items-center">
+          ) : (
+            <div
+              data-testid="ordonnance-patient-a5-compact"
+              className="my-2.5 text-xs text-[#1675B5] space-y-1.5"
+              dir={language === 'ar' ? 'rtl' : 'ltr'}
+            >
               <div>
-                <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'اللقب : ' : 'Nom : '}</span>
+                <span className="font-bold text-[#1675B5]">
+                  {language === 'ar' ? 'بتاريخ : ' : 'Le : '}
+                </span>
                 <span className="font-bold text-[#12345A]">
-                  {patient ? patient.lastName.toUpperCase() : '—'}
+                  {formatDate(prescriptionDate, language)}
                 </span>
               </div>
-              <div className="text-center">
-                <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'الاسم : ' : 'Prénom : '}</span>
-                <span className="font-bold text-[#12345A]">
-                  {patient ? patient.firstName : '—'}
-                </span>
-              </div>
-              <div className={language === 'ar' ? 'text-start' : 'text-right'}>
-                <span className="font-bold text-[#1675B5]">{language === 'ar' ? 'السن : ' : 'Age : '}</span>
-                <span className="font-bold text-[#12345A]" dir="ltr">
-                  {patientAge !== undefined ? `${patientAge} ${language === 'ar' ? 'سنة' : 'ans'}` : '—'}
-                </span>
+
+              <div className="grid grid-cols-3 gap-2 items-center">
+                <div>
+                  <span className="font-bold text-[#1675B5]">
+                    {language === 'ar' ? 'اللقب : ' : 'Nom : '}
+                  </span>
+                  <span className="font-bold text-[#12345A]">
+                    {patient ? patient.lastName.toUpperCase() : '—'}
+                  </span>
+                </div>
+                <div className="text-center">
+                  <span className="font-bold text-[#1675B5]">
+                    {language === 'ar' ? 'الاسم : ' : 'Prénom : '}
+                  </span>
+                  <span className="font-bold text-[#12345A]">
+                    {patient ? patient.firstName : '—'}
+                  </span>
+                </div>
+                <div className="text-end">
+                  <span className="font-bold text-[#1675B5]">
+                    {language === 'ar' ? 'السن : ' : 'Age : '}
+                  </span>
+                  <span className="font-bold text-[#12345A]" dir="ltr">
+                    {patientAge !== undefined ? `${patientAge} ${language === 'ar' ? 'سنة' : 'ans'}` : '—'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Ordonnance Title */}
-          <div className="text-center my-6 sm:my-8">
-            <h1 className="text-xl sm:text-2xl font-bold text-[#1675B5] inline-block border-b-2 border-[#1675B5] pb-1 tracking-wide">
+          <div className={isA4 ? 'text-center my-7 sm:my-9' : 'text-center my-4 sm:my-5'}>
+            <h1
+              className={
+                isA4
+                  ? 'text-2xl sm:text-[26px] font-bold text-[#1675B5] inline-block border-b-2 border-[#1675B5] pb-1.5 tracking-wide'
+                  : 'text-lg sm:text-xl font-bold text-[#1675B5] inline-block border-b-2 border-[#1675B5] pb-1 tracking-wide'
+              }
+            >
               {language === 'ar' ? 'وصفة طبية' : 'Ordonnance Médicale'}
             </h1>
           </div>
 
-          {/* Medication List (Clean Numbered List) */}
-          <div className="space-y-6 my-6 min-h-[260px]" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+          {/* Medication List — Expanded A4 Hierarchy vs Compact A5 List */}
+          <div
+            className={
+              isA4
+                ? 'space-y-6 my-6 min-h-[380px]'
+                : 'space-y-4 my-4 min-h-[210px]'
+            }
+            dir={language === 'ar' ? 'rtl' : 'ltr'}
+          >
             {items.length === 0 ? (
-              <div className="text-center py-12 text-slate-400 text-xs italic">
+              <div className={isA4 ? 'text-center py-16 text-slate-400 text-sm italic' : 'text-center py-10 text-slate-400 text-xs italic'}>
                 {language === 'ar' ? 'لم يتم إضافة أي دواء بعد.' : 'Aucun médicament ajouté.'}
               </div>
             ) : (
@@ -200,12 +348,32 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
                 const posologyStr = posologyParts.join(' ');
 
                 return (
-                  <div key={item.id || index} className="text-start">
-                    <div className="text-base sm:text-lg font-bold text-[#12345A]">
+                  <div
+                    key={item.id || index}
+                    className="text-start break-inside-avoid print:break-inside-avoid"
+                  >
+                    <div
+                      className={
+                        isA4
+                          ? 'text-lg font-bold text-[#12345A] leading-snug'
+                          : 'text-sm sm:text-[15px] font-bold text-[#12345A] leading-snug'
+                      }
+                    >
                       {index + 1}. {item.medicationName} {item.dosage || ''} {item.form ? `(${item.form})` : ''}
                     </div>
+                    {isA4 && item.dci && item.dci.toLowerCase() !== item.medicationName.toLowerCase() && (
+                      <div className="ps-6 text-xs text-[#1675B5]/85 font-medium mt-0.5">
+                        {item.dci}
+                      </div>
+                    )}
                     {posologyStr && (
-                      <div className="ps-6 text-sm sm:text-base text-[#18283D] font-medium mt-1">
+                      <div
+                        className={
+                          isA4
+                            ? 'ps-6 text-[15px] text-[#18283D] font-medium mt-1.5 leading-relaxed'
+                            : 'ps-5 text-xs sm:text-sm text-[#18283D] font-medium mt-0.5 leading-snug'
+                        }
+                      >
                         - {posologyStr}
                       </div>
                     )}
@@ -215,33 +383,57 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
             )}
 
             {notes && (
-              <div className="mt-6 text-xs sm:text-sm text-[#18283D] italic">
-                <span className="font-bold not-italic text-[#1675B5]">{language === 'ar' ? 'توصيات وملاحظات : ' : 'Recommandations : '}</span>
+              <div
+                className={
+                  isA4
+                    ? 'mt-8 pt-3 border-t border-[#1675B5]/15 text-sm text-[#18283D] italic break-inside-avoid print:break-inside-avoid'
+                    : 'mt-5 text-xs text-[#18283D] italic break-inside-avoid print:break-inside-avoid'
+                }
+              >
+                <span className="font-bold not-italic text-[#1675B5]">
+                  {language === 'ar' ? 'توصيات وملاحظات : ' : 'Recommandations : '}
+                </span>
                 {notes}
               </div>
             )}
           </div>
         </div>
 
-        {/* Bottom Section: Signature & Footer */}
-        <div className="mt-8">
+        {/* Bottom Section: Signature & Footer (Never Splits Across Pages) */}
+        <div className={isA4 ? 'mt-10 pt-4 break-inside-avoid print:break-inside-avoid' : 'mt-6 break-inside-avoid print:break-inside-avoid'}>
           {/* Cachet et Signature Area */}
-          <div className="flex justify-end mb-6 text-end">
+          <div className={isA4 ? 'flex justify-end mb-8 text-end' : 'flex justify-end mb-4 text-end'}>
             <div className="text-center pe-4">
-              <p className="font-bold text-[#1675B5] text-xs sm:text-sm mb-12">
+              <p
+                className={
+                  isA4
+                    ? 'font-bold text-[#1675B5] text-sm mb-14'
+                    : 'font-bold text-[#1675B5] text-xs mb-9'
+                }
+              >
                 {language === 'ar' ? 'الختم والتوقيع' : 'Cachet et Signature'}
               </p>
-              <div className="w-36 border-b border-dashed border-[#1675B5]/60 mx-auto"></div>
+              <div
+                className={
+                  isA4
+                    ? 'w-48 border-b border-dashed border-[#1675B5]/60 mx-auto'
+                    : 'w-32 border-b border-dashed border-[#1675B5]/60 mx-auto'
+                }
+              />
             </div>
           </div>
 
           {/* Thin Footer Separator — 2px Blue Line */}
-          <div className="w-full border-t-2 border-[#1675B5] pt-2">
-            {/* Centered Clinic Address */}
-            <p className="text-center text-xs sm:text-sm text-[#1675B5] font-medium" dir="ltr">
-              {[settings.address, settings.wilaya, settings.phone && `${language === 'ar' ? 'الهاتف : ' : 'Tél : '}${settings.phone}`]
-                .filter(Boolean)
-                .join(' • ')}
+          <div className={isA4 ? 'w-full border-t-2 border-[#1675B5] pt-3' : 'w-full border-t-2 border-[#1675B5] pt-2'}>
+            <p
+              className={
+                isA4
+                  ? 'text-center text-xs sm:text-sm text-[#1675B5] font-medium'
+                  : 'text-center text-[11px] text-[#1675B5] font-medium'
+              }
+              dir="ltr"
+            >
+              {footerItems}
             </p>
           </div>
         </div>

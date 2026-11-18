@@ -22,13 +22,20 @@ import {
 import { StorageRepository } from '../../services/storage';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { MedicineCatalogueService } from '../../services/medicineCatalogueService';
-import { Prescription, PrescriptionItem, Patient, NationalMedicineItem, Gender } from '../../types';
+import { Prescription, PrescriptionItem, PrescriptionType, Patient, NationalMedicineItem, Gender } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDate, calculateAge } from '../../utils/formatters';
 import { useShortcutContext } from '../../context/ShortcutContext';
 import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
 import { PrescriptionWatermark } from './PrescriptionWatermark';
 import { OrdonnanceDocument } from './OrdonnanceDocument';
+import {
+  PRINT_PORTAL_ATTR,
+  cleanupDynamicPrintStyle,
+  getPaperFormatSpec,
+  getPrescriptionPaperSize,
+  printWithPaperSize,
+} from '../../utils/printLayout';
 
 interface PrescriptionModalProps {
   isOpen: boolean;
@@ -47,7 +54,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
   prescriptionToEdit,
   onSaved,
 }) => {
-  const { t, language } = useTranslation();
+  const { t, language, dir } = useTranslation();
   const { pushModalContext } = useShortcutContext();
 
   const [currentSettings, setCurrentSettings] = useState(() => StorageRepository.getSettings());
@@ -55,17 +62,38 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
     return CabinetLogoService.getCurrentLogo() || StorageRepository.getSettings().logo;
   });
   const settings = currentSettings;
+  const prescriptionPaperSize = getPrescriptionPaperSize(currentSettings);
+  const paperSpec = getPaperFormatSpec(prescriptionPaperSize);
 
-  // React to logo updates or removals from Settings without reload
+  // React to logo, settings, or backup import changes without reload
   useEffect(() => {
-    const handleLogoChange = (e: any) => {
-      const updatedLogo = e.detail?.logoUrl !== undefined ? e.detail.logoUrl : CabinetLogoService.getCurrentLogo();
+    const syncSettings = (e?: any) => {
+      const latestSettings = StorageRepository.getSettings();
+      setCurrentSettings(latestSettings);
+      const updatedLogo =
+        e?.detail?.logoUrl !== undefined
+          ? e.detail.logoUrl
+          : CabinetLogoService.getCurrentLogo() || latestSettings.logo;
       setCurrentLogo(updatedLogo);
-      setCurrentSettings(StorageRepository.getSettings());
     };
-    window.addEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
-    return () => window.removeEventListener('mediflow_cabinet_logo_changed', handleLogoChange);
+    window.addEventListener('mediflow_cabinet_logo_changed', syncSettings);
+    window.addEventListener('mediflow_settings_changed', syncSettings);
+    window.addEventListener('mediflow_data_imported', syncSettings);
+    return () => {
+      window.removeEventListener('mediflow_cabinet_logo_changed', syncSettings);
+      window.removeEventListener('mediflow_settings_changed', syncSettings);
+      window.removeEventListener('mediflow_data_imported', syncSettings);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      cleanupDynamicPrintStyle();
+    }
+    return () => {
+      cleanupDynamicPrintStyle();
+    };
+  }, [isOpen]);
 
   // Active patient list
   const [patientList, setPatientList] = useState<Patient[]>([]);
@@ -360,11 +388,11 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
   const handleSaveQuickPatient = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newLastName.trim() || !newFirstName.trim()) {
-      setQuickPatientError('Le nom et le prénom du patient sont obligatoires.');
+      setQuickPatientError(t('prescriptions.quickPatientNameRequired', 'Le nom et le prénom du patient sont obligatoires.'));
       return;
     }
     if (!newBirthDate) {
-      setQuickPatientError('La date de naissance est obligatoire.');
+      setQuickPatientError(t('prescriptions.quickPatientDobRequired', 'La date de naissance est obligatoire.'));
       return;
     }
 
@@ -383,7 +411,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
       });
 
       if (!res.success || !res.data) {
-        setQuickPatientError(res.error || 'Erreur lors de la création du patient.');
+        setQuickPatientError(res.error || t('prescriptions.quickPatientSaveError', 'Erreur lors de la création du patient.'));
         return;
       }
 
@@ -402,7 +430,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
       setNewEmail('');
       setNewAddress('');
     } catch (err: any) {
-      setQuickPatientError(err?.message || 'Erreur inattendue lors de la sauvegarde.');
+      setQuickPatientError(err?.message || t('prescriptions.unexpectedSaveError', 'Erreur inattendue lors de la sauvegarde.'));
     } finally {
       setIsSavingPatient(false);
     }
@@ -414,7 +442,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
       return;
     }
     if (items.length === 0) {
-      setError(t('prescriptions.atLeastOneItem', 'Veuillez ajouter au moins un médicament à l\'ordonnance.'));
+      setError(t('prescriptions.atLeastOneItem', "Veuillez ajouter au moins un médicament à l'ordonnance."));
       return;
     }
 
@@ -423,16 +451,17 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
     try {
       const targetPatient = patientList.find((p) => p.id === patientId);
-      const patientName = targetPatient ? `${targetPatient.lastName.toUpperCase()} ${targetPatient.firstName}` : 'Patient';
+      const patientName = targetPatient ? `${targetPatient.lastName.toUpperCase()} ${targetPatient.firstName}` : t('patients.colPatient', 'Patient');
 
       const prescriptionData = {
         patientId,
         patientName,
         consultationId: consultationId || undefined,
         date,
-        doctorName: settings.doctorName || 'Dr. Praticien',
+        doctorName: settings.doctorName || t('consultations.doctorFallback', 'Dr. Praticien'),
         diagnosis: diagnosis.trim() || undefined,
         notes: notes.trim() || undefined,
+        type: (prescriptionToEdit?.type || 'STANDARD') as PrescriptionType,
         items,
       };
 
@@ -444,25 +473,30 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
       }
 
       if (!res.success || !res.data) {
-        setError(res.error || 'Erreur lors de l\'enregistrement de l\'ordonnance.');
+        setError(res.error || t('prescriptions.saveError', "Erreur lors de l'enregistrement de l'ordonnance."));
         return;
       }
 
       onSaved(res.data);
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'Erreur inattendue lors de l\'enregistrement.');
+      setError(err?.message || t('prescriptions.unexpectedSaveError', "Erreur inattendue lors de l'enregistrement."));
     } finally {
       setIsSaving(false);
     }
   };
 
   const handlePrint = () => {
-    window.print();
+    printWithPaperSize(prescriptionPaperSize, {
+      documentSelector: '#printable-ordonnance-card',
+      isolatePortal: true,
+    });
   };
 
   return createPortal(
     <div
+      dir={dir}
+      {...{ [PRINT_PORTAL_ATTR]: 'true' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -475,7 +509,9 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
         aria-modal="true"
         aria-labelledby="prescription-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden my-auto animate-in fade-in duration-150 relative z-[1001] pointer-events-auto print:max-w-none print:max-h-none print:shadow-none print:border-none print:rounded-none print:m-0 print:p-0 print:bg-white print:overflow-visible"
+        className={`bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full ${
+          showPreview && prescriptionPaperSize === 'A4' ? 'max-w-5xl' : 'max-w-4xl'
+        } max-h-[92vh] flex flex-col overflow-hidden my-auto animate-in fade-in duration-150 relative z-[1001] pointer-events-auto print:max-w-none print:max-h-none print:shadow-none print:border-none print:rounded-none print:m-0 print:p-0 print:bg-white print:overflow-visible`}
       >
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40 print:hidden">
@@ -488,7 +524,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 {prescriptionToEdit ? t('prescriptions.edit', 'Modifier l\'ordonnance') : t('prescriptions.new', 'Nouvelle Ordonnance Médicale')}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {settings.doctorName || 'Dr. Praticien'} • {settings.specialty || 'Médecine Générale'}
+                {settings.doctorName || t('consultations.doctorFallback', 'Dr. Praticien')} • {settings.specialty || t('about.specialtyFallback', 'Médecine Générale')}
               </p>
             </div>
           </div>
@@ -497,10 +533,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
             <button
               type="button"
               onClick={() => setShowPreview(!showPreview)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <Eye className="w-4 h-4 text-slate-500" />
-              {showPreview ? t('common.edit', 'Édition') : t('common.preview', 'Aperçu A5')}
+              {showPreview
+                ? t('common.edit', 'Édition')
+                : `${t('printFormat.previewPrefix', 'Aperçu')} ${prescriptionPaperSize}`}
             </button>
             <button
               type="button"
@@ -513,7 +551,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
         </div>
 
         {/* Modal Content Body */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-6">
+        <div className="p-6 overflow-y-auto flex-1 space-y-6 print:p-0 print:overflow-visible print:space-y-0">
           {error && (
             <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl flex items-center gap-2 text-rose-700 dark:text-rose-300 text-xs font-semibold">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -540,7 +578,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                       <option value="">-- {t('prescriptions.selectPatient', 'Sélectionner un patient')} --</option>
                       {patientList.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} ans) - {p.reference}
+                          {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} {t('common.yearsOld', 'ans')}) - {p.reference}
                         </option>
                       ))}
                     </select>
@@ -553,7 +591,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                       className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0"
                     >
                       <UserPlus className="w-4 h-4" />
-                      {showQuickPatientForm ? 'Masquer formulaire patient' : '+ Nouveau patient'}
+                      {showQuickPatientForm ? t('prescriptions.hideQuickPatientForm', 'Masquer formulaire patient') : `+ ${t('patients.newPatient', 'Nouveau patient')}`}
                     </button>
                   </div>
 
@@ -563,6 +601,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                     </label>
                     <input
                       type="date"
+                      dir="ltr"
                       value={date}
                       onFocus={() => setShowDropdown(false)}
                       onChange={(e) => setDate(e.target.value)}
@@ -574,7 +613,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 {patientList.length === 0 && (
                   <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
                     <Info className="w-4 h-4 shrink-0 text-amber-600" />
-                    <span>Aucun patient enregistré. Cliquez sur « + Nouveau patient » pour créer immédiatement une fiche patient.</span>
+                    <span>{t('prescriptions.noPatientsPrompt', 'Aucun patient enregistré. Cliquez sur « + Nouveau patient » pour créer immédiatement une fiche patient.')}</span>
                   </div>
                 )}
 
@@ -584,14 +623,14 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
                         <UserPlus className="w-4 h-4" />
-                        Création rapide d'une nouvelle fiche patient
+                        {t('prescriptions.quickCreateTitle', "Création rapide d'une nouvelle fiche patient")}
                       </h4>
                       <button
                         type="button"
                         onClick={() => setShowQuickPatientForm(false)}
                         className="text-slate-400 hover:text-slate-600 text-xs font-semibold"
                       >
-                        Annuler
+                        {t('common.cancel', 'Annuler')}
                       </button>
                     </div>
 
@@ -605,12 +644,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                     <form onSubmit={handleSaveQuickPatient} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                       <div>
                         <label className="block text-2xs font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                          Nom de famille *
+                          {t('patients.lastName')} *
                         </label>
                         <input
                           type="text"
                           required
-                          placeholder="ex: BENALI"
+                          placeholder={t('patients.lastNamePlaceholder', 'ex: BENALI')}
                           value={newLastName}
                           onChange={(e) => setNewLastName(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
@@ -619,12 +658,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                       <div>
                         <label className="block text-2xs font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                          Prénom *
+                          {t('patients.firstName')} *
                         </label>
                         <input
                           type="text"
                           required
-                          placeholder="ex: Yassine"
+                          placeholder={t('patients.firstNamePlaceholder', 'ex: Yassine')}
                           value={newFirstName}
                           onChange={(e) => setNewFirstName(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
@@ -633,10 +672,11 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                       <div>
                         <label className="block text-2xs font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                          Date de naissance *
+                          {t('patients.birthDate')} *
                         </label>
                         <input
                           type="date"
+                          dir="ltr"
                           required
                           value={newBirthDate}
                           onChange={(e) => setNewBirthDate(e.target.value)}
@@ -646,25 +686,26 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                       <div>
                         <label className="block text-2xs font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                          Sexe *
+                          {t('patients.gender')} *
                         </label>
                         <select
                           value={newGender}
                           onChange={(e) => setNewGender(e.target.value as Gender)}
                           className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
                         >
-                          <option value="M">Masculin (M)</option>
-                          <option value="F">Féminin (F)</option>
+                          <option value="M">{t('patients.male', 'Masculin')} (M)</option>
+                          <option value="F">{t('patients.female', 'Féminin')} (F)</option>
                         </select>
                       </div>
 
                       <div>
                         <label className="block text-2xs font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                          Téléphone (optionnel)
+                          {t('patients.phone')} ({t('common.optional', 'optionnel')})
                         </label>
                         <input
                           type="text"
-                          placeholder="ex: 0550 12 34 56"
+                          dir="ltr"
+                          placeholder="0550 12 34 56"
                           value={newPhone}
                           onChange={(e) => setNewPhone(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
@@ -673,10 +714,11 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                       <div>
                         <label className="block text-2xs font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                          Email (optionnel)
+                          {t('patients.email')} ({t('common.optional', 'optionnel')})
                         </label>
                         <input
                           type="email"
+                          dir="ltr"
                           placeholder="patient@email.com"
                           value={newEmail}
                           onChange={(e) => setNewEmail(e.target.value)}
@@ -686,11 +728,11 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                       <div className="sm:col-span-2">
                         <label className="block text-2xs font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                          Adresse (optionnelle)
+                          {t('patients.address')} ({t('common.optional', 'optionnelle')})
                         </label>
                         <input
                           type="text"
-                          placeholder="Commune, Wilaya"
+                          placeholder={t('patients.addressPlaceholder', 'Commune, Wilaya')}
                           value={newAddress}
                           onChange={(e) => setNewAddress(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
@@ -703,7 +745,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                           onClick={() => setShowQuickPatientForm(false)}
                           className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
                         >
-                          Annuler
+                          {t('common.cancel', 'Annuler')}
                         </button>
                         <button
                           type="submit"
@@ -711,7 +753,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                           className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
                         >
                           {isSavingPatient ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                          Enregistrer et sélectionner
+                          {t('prescriptions.saveAndSelectPatient', 'Enregistrer et sélectionner')}
                         </button>
                       </div>
                     </form>
@@ -724,21 +766,21 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-4 text-xs">
                   <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-medium">
                     <User className="w-3.5 h-3.5 text-blue-600" />
-                    <span>{selectedPatient.lastName.toUpperCase()} {selectedPatient.firstName} ({calculateAge(selectedPatient.birthDate)} ans)</span>
+                    <span>{selectedPatient.lastName.toUpperCase()} {selectedPatient.firstName} ({calculateAge(selectedPatient.birthDate)} {t('common.yearsOld', 'ans')})</span>
                   </div>
                   {selectedPatient.bloodGroup && (
                     <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-semibold">
-                      Groupe: {selectedPatient.bloodGroup}
+                      {t('patients.bloodGroup')}: <span dir="ltr">{selectedPatient.bloodGroup}</span>
                     </span>
                   )}
                   {selectedPatient.allergies && selectedPatient.allergies.length > 0 && (
                     <span className="px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-semibold flex items-center gap-1">
-                      ⚠️ Allergies: {selectedPatient.allergies.join(', ')}
+                      ⚠️ {t('patients.allergies')}: {selectedPatient.allergies.join(', ')}
                     </span>
                   )}
                   {selectedPatient.chronicDiseases && selectedPatient.chronicDiseases.length > 0 && (
                     <span className="text-slate-500 dark:text-slate-400">
-                      Maladies chroniques: {selectedPatient.chronicDiseases.join(', ')}
+                      {t('patients.chronicDiseases')}: {selectedPatient.chronicDiseases.join(', ')}
                     </span>
                   )}
                 </div>
@@ -748,10 +790,10 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
               <div className="px-3.5 py-2 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 rounded-xl flex items-center justify-between text-2xs text-blue-800 dark:text-blue-300">
                 <span className="flex items-center gap-1.5 font-medium">
                   <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  Référence issue de la nomenclature nationale — édition juin 2026.
+                  {t('prescriptions.nomenclatureNote', 'Référence issue de la nomenclature nationale — édition juin 2026.')}
                 </span>
                 <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">
-                  Prescription sous la responsabilité exclusive du médecin praticien.
+                  {t('prescriptions.practitionerResponsibilityNote', 'Prescription sous la responsabilité exclusive du médecin praticien.')}
                 </span>
               </div>
 
@@ -763,29 +805,29 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                     {t('prescriptions.addMedication', 'Ajouter un médicament')}
                   </h3>
                   <span className="text-2xs text-slate-500">
-                    Recherche dans le catalogue national (5 381 médicaments) ou saisie libre
+                    {t('prescriptions.catalogueNote', 'Recherche dans le catalogue national (5 381 médicaments) ou saisie libre')}
                   </span>
                 </div>
 
                 {/* Catalogue Search Autocomplete */}
                 <div ref={searchContainerRef} className="relative">
                   <div className="relative">
-                    <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                    <Search className="w-4 h-4 absolute start-3 top-2.5 text-slate-400" />
                     <input
                       type="text"
                       autoComplete="off"
-                      placeholder="Rechercher par nom commercial, DCI ou dosage (ex: Doliprane, Paracetamol, Amoxicilline, ARTIZ)..."
+                      placeholder={t('prescriptions.searchMedPlaceholder', 'Rechercher par nom commercial, DCI ou dosage (ex: Doliprane, Paracetamol, Amoxicilline, ARTIZ)...')}
                       value={medSearch}
                       onChange={handleSearchChange}
                       onKeyDown={handleSearchKeyDown}
                       onFocus={() => {
                         if (searchResults.length > 0) setShowDropdown(true);
                       }}
-                      className="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                      className="w-full ps-9 pe-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
                     />
                     {isSearching && (
-                      <span className="absolute right-3 top-2.5 text-2xs text-slate-400 animate-pulse">
-                        Recherche...
+                      <span className="absolute end-3 top-2.5 text-2xs text-slate-400 animate-pulse">
+                        {t('prescriptions.searching', 'Recherche...')}
                       </span>
                     )}
                   </div>
@@ -794,7 +836,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                   {showDropdown && (
                     <div
                       ref={dropdownRef}
-                      className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-[1050] max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700/60"
+                      className="absolute top-full inset-x-0 mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-[1050] max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700/60"
                     >
                       {searchResults.length > 0 ? (
                         searchResults.map((med, idx) => (
@@ -802,7 +844,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                             key={med.id + '-' + idx}
                             type="button"
                             onClick={() => handleSelectNationalMedication(med)}
-                            className={`w-full px-3.5 py-2 text-left flex items-center justify-between text-xs transition-colors ${
+                            className={`w-full px-3.5 py-2 text-start flex items-center justify-between text-xs transition-colors ${
                               focusedIdx === idx
                                 ? 'bg-blue-100/70 dark:bg-blue-900/60 text-blue-900 dark:text-blue-100'
                                 : 'hover:bg-blue-50/70 dark:hover:bg-blue-950/40 text-slate-800 dark:text-slate-200'
@@ -814,7 +856,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                                   {med.brandName}
                                 </span>
                                 {med.dosage && (
-                                  <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold">
+                                  <span dir="ltr" className="text-2xs font-mono px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold">
                                     {med.dosage}
                                   </span>
                                 )}
@@ -839,15 +881,15 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                               )}
                             </div>
 
-                            <span className="text-3xs px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 font-medium shrink-0 ml-2">
-                              Sélectionner
+                            <span className="text-3xs px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 font-medium shrink-0 ms-2">
+                              {t('prescriptions.selectBtn', 'Sélectionner')}
                             </span>
                           </button>
                         ))
                       ) : (
                         <div className="p-3.5 text-center text-xs space-y-2">
                           <p className="text-slate-500 dark:text-slate-400">
-                            Aucun résultat dans le catalogue national pour « {medSearch} ».
+                            {t('prescriptions.noNationalResult', 'Aucun résultat dans le catalogue national pour')} « {medSearch} ».
                           </p>
                           <button
                             type="button"
@@ -855,7 +897,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                             className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            Utiliser en Saisie Libre (« {medSearch} »)
+                            {t('prescriptions.useFreeEntry', 'Utiliser en Saisie Libre')} (« {medSearch} »)
                           </button>
                         </div>
                       )}
@@ -877,7 +919,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                       onClick={() => setSelectedNationalMed(null)}
                       className="text-emerald-600 hover:text-emerald-800 dark:hover:text-emerald-200 text-2xs font-semibold underline"
                     >
-                      Effacer la sélection
+                      {t('prescriptions.clearSelection', 'Effacer la sélection')}
                     </button>
                   </div>
                 )}
@@ -886,13 +928,13 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-1">
                   <div className="sm:col-span-2">
                     <label className="block text-2xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
-                      Nom commercial du médicament *
+                      {t('prescriptions.medCommercialLabel', 'Nom commercial du médicament')} *
                     </label>
                     <input
                       type="text"
                       required
                       autoComplete="off"
-                      placeholder="ex: DOLIPRANE, AMOXICILLINE"
+                      placeholder="DOLIPRANE, AMOXICILLINE..."
                       value={customMedName}
                       onFocus={() => setShowDropdown(false)}
                       onChange={(e) => {
@@ -907,12 +949,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                   <div>
                     <label className="block text-2xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
-                      Dosage / Force
+                      {t('prescriptions.dosageLabel', 'Dosage / Force')}
                     </label>
                     <input
                       type="text"
                       autoComplete="off"
-                      placeholder="ex: 1000 mg, 500 mg"
+                      placeholder="1000 mg, 500 mg"
                       value={dosage}
                       onFocus={() => setShowDropdown(false)}
                       onChange={(e) => setDosage(e.target.value)}
@@ -922,12 +964,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                   <div>
                     <label className="block text-2xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
-                      Quantité prescrite
+                      {t('prescriptions.quantityLabel', 'Quantité prescrite')}
                     </label>
                     <input
                       type="text"
                       autoComplete="off"
-                      placeholder="ex: 1 boîte, 2 flacons"
+                      placeholder={t('prescriptions.quantityPlaceholder', 'ex: 1 boîte, 2 flacons')}
                       value={quantity}
                       onFocus={() => setShowDropdown(false)}
                       onChange={(e) => setQuantity(e.target.value)}
@@ -937,14 +979,14 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                   <div className="sm:col-span-2">
                     <label className="block text-2xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
-                      Posologie / Prises (saisie libre du médecin) *
+                      {t('prescriptions.posologyLabel', 'Posologie / Prises (saisie libre du médecin)')} *
                     </label>
                     <input
                       ref={frequencyInputRef}
                       type="text"
                       required
                       autoComplete="off"
-                      placeholder="ex: 1 comprimé 3 fois par jour"
+                      placeholder={t('prescriptions.posologyPlaceholder', 'ex: 1 comprimé 3 fois par jour')}
                       value={frequency}
                       onFocus={() => setShowDropdown(false)}
                       onChange={(e) => setFrequency(e.target.value)}
@@ -954,12 +996,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                   <div>
                     <label className="block text-2xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
-                      Durée du traitement
+                      {t('prescriptions.durationLabel', 'Durée du traitement')}
                     </label>
                     <input
                       type="text"
                       autoComplete="off"
-                      placeholder="ex: 7 jours, 1 mois"
+                      placeholder={t('prescriptions.durationPlaceholder', 'ex: 7 jours, 1 mois')}
                       value={duration}
                       onFocus={() => setShowDropdown(false)}
                       onChange={(e) => setDuration(e.target.value)}
@@ -974,7 +1016,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                       className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors shadow-xs"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Ajouter à l'ordonnance
+                      {t('prescriptions.addMedication', "Ajouter à l'ordonnance")}
                     </button>
                   </div>
                 </div>
@@ -983,12 +1025,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
               {/* Items List */}
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2">
-                  Médicaments prescrits ({items.length})
+                  {t('prescriptions.prescribedMedsHeader', 'Médicaments prescrits')} ({items.length})
                 </h3>
 
                 {items.length === 0 ? (
                   <div className="p-8 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl text-slate-400 text-xs">
-                    Aucun médicament ajouté pour l'instant. Utilisez le formulaire ci-dessus pour composer l'ordonnance.
+                    {t('prescriptions.noMedsAdded', "Aucun médicament ajouté pour l'instant. Utilisez le formulaire ci-dessus pour composer l'ordonnance.")}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -1007,7 +1049,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                                 {item.medicationName}
                               </span>
                               {item.dosage && (
-                                <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono">
+                                <span dir="ltr" className="text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono">
                                   {item.dosage}
                                 </span>
                               )}
@@ -1018,12 +1060,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                               )}
                             </div>
                             <p className="text-xs text-blue-600 dark:text-blue-400 font-medium mt-0.5">
-                              👉 {item.frequency}
-                              {item.duration ? ` pendant ${item.duration}` : ''}
+                              {item.frequency}
+                              {item.duration ? ` ${t('prescriptions.duringDuration', 'pendant')} ${item.duration}` : ''}
                             </p>
                             {item.instructions && (
                               <p className="text-2xs text-slate-500 dark:text-slate-400 italic">
-                                Note: {item.instructions}
+                                {t('common.notes', 'Note')}: {item.instructions}
                               </p>
                             )}
                           </div>
@@ -1046,12 +1088,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Indication / Diagnostic (optionnel)
+                    {t('prescriptions.diagnosisOptionalLabel', 'Indication / Diagnostic (optionnel)')}
                   </label>
                   <input
                     type="text"
                     autoComplete="off"
-                    placeholder="ex: Rhinopharyngite aiguë, HTA"
+                    placeholder={t('prescriptions.diagnosisPlaceholder', 'ex: Rhinopharyngite aiguë, HTA')}
                     value={diagnosis}
                     onFocus={() => setShowDropdown(false)}
                     onChange={(e) => setDiagnosis(e.target.value)}
@@ -1061,12 +1103,12 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Conseils hygiéno-diététiques / Recommandations
+                    {t('prescriptions.adviceLabel', 'Conseils hygiéno-diététiques / Recommandations')}
                   </label>
                   <input
                     type="text"
                     autoComplete="off"
-                    placeholder="ex: Boire beaucoup d'eau, repos 3 jours"
+                    placeholder={t('prescriptions.advicePlaceholder', "ex: Boire beaucoup d'eau, repos 3 jours")}
                     value={notes}
                     onFocus={() => setShowDropdown(false)}
                     onChange={(e) => setNotes(e.target.value)}
@@ -1076,8 +1118,18 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
               </div>
             </>
           ) : (
-            /* Printable Algerian Ordonnance Preview (Redesigned) */
+            /* Printable Algerian Ordonnance Preview (A4 / A5 Configured) */
             <div className="flex flex-col items-center w-full">
+              <div className="mb-3 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 print:hidden">
+                <span>{t('printFormat.activePaperLabel', 'Format configuré :')}</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {prescriptionPaperSize}
+                </span>
+                <span className="font-mono text-[11px]" dir="ltr">
+                  ({paperSpec.dimensionsLabel})
+                </span>
+              </div>
+
               <OrdonnanceDocument
                 settings={currentSettings}
                 logoUrl={currentLogo}
@@ -1087,16 +1139,17 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 items={items}
                 notes={notes}
                 language={language}
+                paperSize={prescriptionPaperSize}
               />
 
               <div className="mt-4 flex gap-2 print:hidden">
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm"
+                  className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  Imprimer l'ordonnance (A5)
+                  {`${t('printFormat.printPrescriptionBase', "Imprimer l'ordonnance")} (${prescriptionPaperSize})`}
                 </button>
               </div>
             </div>

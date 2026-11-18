@@ -622,23 +622,9 @@ function runMigrations(db) {
           created_at TEXT NOT NULL,
           UNIQUE(clinic_id, device_id)
         );
-        CREATE TABLE IF NOT EXISTS pending_sync_queue (
-          id TEXT PRIMARY KEY,
-          payload_json TEXT NOT NULL,
-          attempt_count INTEGER DEFAULT 0,
-          last_attempt_at TEXT,
-          last_error TEXT,
-          created_at TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS pending_deletions (
-          id TEXT PRIMARY KEY,
-          table_name TEXT NOT NULL,
-          record_id TEXT NOT NULL,
-          deleted_at TEXT NOT NULL,
-          synced_to_central INTEGER DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS idx_pending_del_synced ON pending_deletions(synced_to_central);
+        CREATE INDEX IF NOT EXISTS idx_devices_clinic ON devices(clinic_id);
+        CREATE INDEX IF NOT EXISTS idx_devices_device ON devices(device_id);
+        CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status);
       `);
 
       // Seed current clinic into clinics table if existing settings and admin exist
@@ -670,6 +656,33 @@ function runMigrations(db) {
       console.log('[Migration V10] Clinic-based licensing & multi-device authorization schema applied successfully.');
     } catch (err) {
       console.error('Migration V10 failed:', err);
+    }
+  }
+
+  // Migration V11: Durable Pending Sync Queue for Remote Clinic Mode offline resilience
+  if (!appliedVersions.has(11)) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS pending_sync_queue (
+          id TEXT PRIMARY KEY,
+          action TEXT NOT NULL,
+          table_name TEXT,
+          record_id TEXT,
+          payload TEXT,
+          base_version INTEGER,
+          created_at TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_psq_created ON pending_sync_queue(created_at);
+      `);
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (11, datetime('now'));
+      `);
+      console.log('[Migration V11] Pending sync queue schema applied successfully.');
+    } catch (err) {
+      console.error('Migration V11 failed:', err);
     }
   }
 }
@@ -1003,6 +1016,19 @@ function getDatabasePaths(electronApp) {
   };
 }
 
+const VALID_PRESCRIPTION_TYPES = new Set(['STANDARD', 'CHRONIQUE', 'URGENCE', 'RENOUVELLEMENT']);
+
+function normalizePrescriptionRecord(rx, columnType) {
+  if (!rx || typeof rx !== 'object') return rx;
+  const candidate =
+    typeof rx.type === 'string' && VALID_PRESCRIPTION_TYPES.has(rx.type)
+      ? rx.type
+      : typeof columnType === 'string' && VALID_PRESCRIPTION_TYPES.has(columnType)
+      ? columnType
+      : 'STANDARD';
+  return rx.type === candidate ? rx : { ...rx, type: candidate };
+}
+
 /**
  * Reads full schema from an open SQLite connection safely
  */
@@ -1022,9 +1048,24 @@ function readFullSchemaFromDb(db) {
     }
   };
 
+  const readNormalizedPrescriptions = () => {
+    try {
+      return db.prepare('SELECT type AS col_type, data FROM prescriptions').all().map((r) => {
+        try {
+          const parsed = JSON.parse(r.data);
+          return normalizePrescriptionRecord(parsed, r.col_type);
+        } catch {
+          return { type: normalizePrescriptionRecord({}, r.col_type).type };
+        }
+      });
+    } catch {
+      return safeSelect('prescriptions').map((rx) => normalizePrescriptionRecord(rx));
+    }
+  };
+
   const patients = safeSelect('patients');
   const consultations = safeSelect('consultations');
-  const prescriptions = safeSelect('prescriptions');
+  const prescriptions = readNormalizedPrescriptions();
   const medications = safeSelect('medications');
   const appointments = safeSelect('appointments');
   const waitingQueue = safeSelect('waiting_queue');
@@ -1053,6 +1094,8 @@ function readFullSchemaFromDb(db) {
     currencySymbol: 'DA',
     language: 'fr',
     soundAlertsEnabled: true,
+    prescriptionPaperSize: 'A5',
+    medicalDocumentPaperSize: 'A4',
     workingHours: {
       start: '08:30',
       end: '17:00',
@@ -1064,7 +1107,19 @@ function readFullSchemaFromDb(db) {
   try {
     const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
     if (settingsRow && settingsRow.value) {
-      settings = JSON.parse(settingsRow.value);
+      const parsedSettings = JSON.parse(settingsRow.value);
+      settings = {
+        ...settings,
+        ...parsedSettings,
+        prescriptionPaperSize:
+          parsedSettings.prescriptionPaperSize === 'A4' || parsedSettings.prescriptionPaperSize === 'A5'
+            ? parsedSettings.prescriptionPaperSize
+            : 'A5',
+        medicalDocumentPaperSize:
+          parsedSettings.medicalDocumentPaperSize === 'A4' || parsedSettings.medicalDocumentPaperSize === 'A5'
+            ? parsedSettings.medicalDocumentPaperSize
+            : 'A4',
+      };
     }
   } catch {}
 
@@ -1118,6 +1173,8 @@ function initCleanDatabaseFile(dbPath) {
     currencySymbol: 'DA',
     language: 'fr',
     soundAlertsEnabled: true,
+    prescriptionPaperSize: 'A5',
+    medicalDocumentPaperSize: 'A4',
     workingHours: {
       start: '08:30',
       end: '17:00',
@@ -1262,13 +1319,16 @@ function saveDatabase(dbData) {
         )
       `);
       for (const p of payload.patients) {
+        const nowIso = new Date().toISOString();
+        const rawGender = String(p.gender || 'M').toUpperCase();
+        const normalizedGender = rawGender.startsWith('F') ? 'F' : 'M';
         insertPatient.run({
           id: p.id,
-          reference: p.reference || p.ref || ('REF-' + (p.id || Date.now())),
-          first_name: p.firstName || p.first_name || '',
-          last_name: p.lastName || p.last_name || '',
-          birth_date: p.birthDate || p.dateOfBirth || p.birth_date || '1990-01-01',
-          gender: p.gender || 'M',
+          reference: p.reference || p.id,
+          first_name: p.firstName || '',
+          last_name: p.lastName || '',
+          birth_date: p.birthDate || p.dateOfBirth || '1990-01-01',
+          gender: normalizedGender,
           phone: p.phone || '',
           email: p.email || null,
           address: p.address || null,
@@ -1276,8 +1336,8 @@ function saveDatabase(dbData) {
           blood_group: p.bloodGroup || null,
           allergies: JSON.stringify(p.allergies || []),
           chronic_diseases: JSON.stringify(p.chronicDiseases || []),
-          created_at: p.createdAt || p.created_at || new Date().toISOString(),
-          updated_at: p.updatedAt || p.updated_at || new Date().toISOString(),
+          created_at: p.createdAt || nowIso,
+          updated_at: p.updatedAt || p.createdAt || nowIso,
           data: JSON.stringify(p),
         });
       }
@@ -1294,18 +1354,19 @@ function saveDatabase(dbData) {
         )
       `);
       for (const c of payload.consultations) {
+        const nowIso = new Date().toISOString();
         insertConsultation.run({
           id: c.id,
-          reference: c.reference,
+          reference: c.reference || c.id,
           patient_id: c.patientId,
           patient_name: c.patientName || 'Patient',
-          date: c.date,
+          date: c.date || c.createdAt || nowIso,
           reason: c.reason || c.chiefComplaint || 'Consultation générale',
-          diagnosis: c.diagnosis,
+          diagnosis: c.diagnosis || '',
           status: c.status || 'COMPLETED',
           fee: c.fee || 0,
           billing_status: c.billingStatus || 'UNPAID',
-          created_at: c.createdAt,
+          created_at: c.createdAt || nowIso,
           data: JSON.stringify(c),
         });
       }
@@ -1322,16 +1383,17 @@ function saveDatabase(dbData) {
         )
       `);
       for (const rx of payload.prescriptions) {
+        const normalizedRx = normalizePrescriptionRecord(rx);
         insertPrescription.run({
-          id: rx.id,
-          reference: rx.reference,
-          patient_id: rx.patientId,
-          patient_name: rx.patientName,
-          consultation_id: rx.consultationId || null,
-          date: rx.date,
-          type: rx.type,
-          created_at: rx.createdAt,
-          data: JSON.stringify(rx),
+          id: normalizedRx.id,
+          reference: normalizedRx.reference,
+          patient_id: normalizedRx.patientId,
+          patient_name: normalizedRx.patientName,
+          consultation_id: normalizedRx.consultationId || null,
+          date: normalizedRx.date,
+          type: normalizedRx.type,
+          created_at: normalizedRx.createdAt,
+          data: JSON.stringify(normalizedRx),
         });
       }
 
@@ -1507,6 +1569,7 @@ function saveDatabase(dbData) {
 
       // 12. Users
       if (Array.isArray(payload.users) && payload.users.length > 0) {
+        const findByUsername = dbInstance.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)');
         const upsertUser = dbInstance.prepare(`
           INSERT INTO users (id, username, display_name, role, is_active, created_at, data)
           VALUES (@id, @username, @display_name, @role, @is_active, @created_at, @data)
@@ -1518,14 +1581,16 @@ function saveDatabase(dbData) {
             data = excluded.data
         `);
         for (const u of payload.users) {
+          const existingByUsername = u.username ? findByUsername.get(u.username) : null;
+          const effectiveId = existingByUsername ? existingByUsername.id : u.id;
           upsertUser.run({
-            id: u.id,
+            id: effectiveId,
             username: u.username,
             display_name: u.displayName || u.fullName || u.username,
             role: u.role,
             is_active: u.isActive !== false ? 1 : 0,
             created_at: u.createdAt || new Date().toISOString(),
-            data: JSON.stringify(u),
+            data: JSON.stringify({ ...u, id: effectiveId }),
           });
         }
       }
@@ -2106,14 +2171,27 @@ function getClinicDevices(clinicId) {
   if (!dbInstance) return [];
   try {
     const rows = clinicId
-      ? dbInstance.prepare('SELECT * FROM devices WHERE clinic_id = ? ORDER BY last_activity_at DESC').all(clinicId)
-      : dbInstance.prepare('SELECT * FROM devices ORDER BY last_activity_at DESC').all();
+      ? dbInstance.prepare(`
+          SELECT d.*, u.username as last_username, u.display_name as last_display_name
+          FROM devices d
+          LEFT JOIN users u ON d.user_id = u.id
+          WHERE d.clinic_id = ?
+          ORDER BY d.last_activity_at DESC
+        `).all(clinicId)
+      : dbInstance.prepare(`
+          SELECT d.*, u.username as last_username, u.display_name as last_display_name
+          FROM devices d
+          LEFT JOIN users u ON d.user_id = u.id
+          ORDER BY d.last_activity_at DESC
+        `).all();
 
     return rows.map((r) => ({
       id: r.id,
       clinicId: r.clinic_id,
       deviceId: r.device_id,
       userId: r.user_id,
+      lastUsername: r.last_username || null,
+      lastUserDisplayName: r.last_display_name || null,
       deviceName: r.device_name,
       registeredAt: r.registered_at,
       lastActivityAt: r.last_activity_at,
@@ -2202,13 +2280,6 @@ function deleteLocalRecord(moduleOrTable, recordId) {
   const table = MODULE_TO_TABLE[moduleOrTable] || moduleOrTable;
   try {
     dbInstance.prepare(`DELETE FROM ${table} WHERE id = ?`).run(recordId);
-    try {
-      const delId = `del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      dbInstance.prepare(`
-        INSERT INTO pending_deletions (id, table_name, record_id, deleted_at, synced_to_central)
-        VALUES (?, ?, ?, ?, 0)
-      `).run(delId, String(moduleOrTable), String(recordId), new Date().toISOString());
-    } catch {}
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -2245,62 +2316,556 @@ function purgeRecordsFromLocalDb(deletedRecords = []) {
   }
 }
 
-function queuePendingSync(payload) {
-  if (!dbInstance || !payload) return false;
+function getClinicLanguage() {
   try {
-    const id = `psync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (!dbInstance) return 'fr';
+    const settingsRow = dbInstance.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+    if (settingsRow && settingsRow.value) {
+      const parsed = JSON.parse(settingsRow.value);
+      if (parsed && parsed.language === 'ar') return 'ar';
+    }
+  } catch {}
+  return 'fr';
+}
+
+function ensurePendingSyncQueueTable() {
+  if (!dbInstance) return;
+  try {
+    dbInstance.exec(`
+      CREATE TABLE IF NOT EXISTS pending_sync_queue (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        table_name TEXT,
+        record_id TEXT,
+        payload TEXT,
+        base_version INTEGER,
+        created_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_psq_created ON pending_sync_queue(created_at);
+    `);
+  } catch {}
+}
+
+function enqueuePendingSync(item = {}) {
+  if (!dbInstance) return { success: false, error: 'Database not initialized' };
+  try {
+    ensurePendingSyncQueueTable();
+    const action = item.action || 'sync_up';
+    const now = new Date().toISOString();
+    const serializedPayload = item.payload !== undefined ? JSON.stringify(item.payload) : null;
+
+    if (action === 'sync_up') {
+      const existing = dbInstance.prepare("SELECT id FROM pending_sync_queue WHERE action = 'sync_up' ORDER BY created_at DESC LIMIT 1").get();
+      if (existing) {
+        dbInstance.prepare(`
+          UPDATE pending_sync_queue
+          SET payload = ?, base_version = COALESCE(?, base_version), created_at = ?, last_error = ?
+          WHERE id = ?
+        `).run(serializedPayload, item.baseVersion ?? null, now, item.lastError || null, existing.id);
+        return { success: true, id: existing.id };
+      }
+    }
+
+    const id = item.id || `psq-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     dbInstance.prepare(`
-      INSERT INTO pending_sync_queue (id, payload_json, attempt_count, created_at)
-      VALUES (?, ?, 0, ?)
-    `).run(id, JSON.stringify(payload), new Date().toISOString());
-    return true;
-  } catch (e) {
-    console.warn('[PendingSync] Failed to queue sync item:', e.message);
-    return false;
+      INSERT INTO pending_sync_queue (id, action, table_name, record_id, payload, base_version, created_at, attempts, last_error)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      action,
+      item.tableName || null,
+      item.recordId || null,
+      serializedPayload,
+      item.baseVersion ?? null,
+      now,
+      item.attempts || 0,
+      item.lastError || null
+    );
+    return { success: true, id };
+  } catch (err) {
+    return { success: false, error: err.message };
   }
 }
 
 function getPendingSyncQueue() {
   if (!dbInstance) return [];
   try {
-    return dbInstance.prepare('SELECT * FROM pending_sync_queue ORDER BY created_at ASC').all();
+    ensurePendingSyncQueueTable();
+    const rows = dbInstance.prepare('SELECT * FROM pending_sync_queue ORDER BY created_at ASC').all();
+    return rows.map((r) => {
+      let parsedPayload = null;
+      try {
+        if (r.payload) parsedPayload = JSON.parse(r.payload);
+      } catch {}
+      return {
+        id: r.id,
+        action: r.action,
+        tableName: r.table_name || null,
+        recordId: r.record_id || null,
+        payload: parsedPayload,
+        baseVersion: r.base_version ?? null,
+        createdAt: r.created_at,
+        attempts: r.attempts || 0,
+        lastError: r.last_error || null,
+      };
+    });
   } catch {
     return [];
   }
 }
 
 function removePendingSyncItem(id) {
-  if (!dbInstance || !id) return false;
+  if (!dbInstance || !id) return { success: false };
   try {
+    ensurePendingSyncQueueTable();
     dbInstance.prepare('DELETE FROM pending_sync_queue WHERE id = ?').run(id);
-    return true;
-  } catch {
-    return false;
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
   }
 }
 
-function getPendingDeletions() {
-  if (!dbInstance) return [];
+function markPendingSyncAttempt(id, lastError = null) {
+  if (!dbInstance || !id) return { success: false };
   try {
-    return dbInstance.prepare('SELECT id, table_name as tableName, record_id as recordId, deleted_at as deletedAt FROM pending_deletions WHERE synced_to_central = 0').all();
-  } catch {
-    return [];
+    ensurePendingSyncQueueTable();
+    dbInstance.prepare('UPDATE pending_sync_queue SET attempts = attempts + 1, last_error = ? WHERE id = ?').run(
+      lastError || null,
+      id
+    );
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
   }
 }
 
-function markPendingDeletionsSynced(ids = []) {
-  if (!dbInstance || !Array.isArray(ids) || ids.length === 0) return false;
+function clearPendingSyncQueue() {
+  if (!dbInstance) return { success: false };
   try {
-    const tx = dbInstance.transaction(() => {
-      const stmt = dbInstance.prepare('UPDATE pending_deletions SET synced_to_central = 1 WHERE id = ?');
-      for (const id of ids) {
-        stmt.run(id);
+    ensurePendingSyncQueueTable();
+    dbInstance.prepare('DELETE FROM pending_sync_queue').run();
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Safely closes, deletes, and reinitializes ONLY the active SQLite clinic database.
+ * Removes WAL/SHM/journal sidecar files, runs all migrations (including medicine_catalogue),
+ * verifies integrity_check === 'ok', and ensures pending_sync_queue and clinic tables are empty.
+ * Never touches backups, license-config.json, central-backend-config.json, or scanner identity.
+ */
+function resetActiveClinicDatabase() {
+  if (!DatabaseConstructor) {
+    return {
+      success: false,
+      error: "Le module SQLite (better-sqlite3) n'est pas disponible.",
+    };
+  }
+
+  const targetDbPath = currentDbPath || (dbInstance && dbInstance.name) || null;
+  if (!targetDbPath) {
+    return {
+      success: false,
+      error: 'Chemin de base de données SQLite actif introuvable.',
+    };
+  }
+
+  try {
+    if (dbInstance) {
+      try {
+        dbInstance.pragma('wal_checkpoint(TRUNCATE)');
+      } catch {}
+      try {
+        dbInstance.close();
+      } catch (closeErr) {
+        return {
+          success: false,
+          isSqliteCloseError: true,
+          error: `Impossible de fermer proprement la base SQLite active avant réinitialisation: ${closeErr?.message || String(closeErr)}`,
+        };
       }
-    });
-    tx();
-    return true;
-  } catch {
-    return false;
+      dbInstance = null;
+    }
+
+    rawRecoveryPayload = null;
+
+    const sidecarPaths = [
+      targetDbPath,
+      `${targetDbPath}-wal`,
+      `${targetDbPath}-shm`,
+      `${targetDbPath}-journal`,
+    ];
+
+    for (const filePath of sidecarPaths) {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    }
+
+    initCleanDatabaseFile(targetDbPath);
+
+    const reinitRes = initDatabase(targetDbPath);
+    if (!reinitRes || !reinitRes.success || !dbInstance) {
+      return {
+        success: false,
+        error: reinitRes?.error || 'Échec de réinitialisation de la base SQLite.',
+      };
+    }
+
+    ensurePendingSyncQueueTable();
+    dbInstance.prepare('DELETE FROM pending_sync_queue').run();
+
+    const integrity = dbInstance.pragma('integrity_check');
+    if (!integrity || integrity[0]?.integrity_check !== 'ok') {
+      return {
+        success: false,
+        error: `Échec de vérification d'intégrité SQLite: ${JSON.stringify(integrity)}`,
+      };
+    }
+
+    return {
+      success: true,
+      dbPath: targetDbPath,
+      isEmpty: isDatabaseEmpty(dbInstance),
+    };
+  } catch (err) {
+    console.error('[Database] resetActiveClinicDatabase error:', err);
+    return {
+      success: false,
+      error: `Impossible de réinitialiser la base SQLite locale: ${err?.message || String(err)}`,
+    };
+  }
+}
+
+/**
+ * Recursively collects files in a directory for local clinic reset backup.
+ */
+function collectDirectoryFilesRecursive(rootDir, currentDir = rootDir) {
+  const results = [];
+  if (!rootDir || !fs.existsSync(currentDir)) return results;
+  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectDirectoryFilesRecursive(rootDir, fullPath));
+    } else if (entry.isFile()) {
+      const relativePath = path.relative(rootDir, fullPath);
+      const contentBase64 = fs.readFileSync(fullPath).toString('base64');
+      results.push({
+        relativePath,
+        size: fs.statSync(fullPath).size,
+        contentBase64,
+      });
+    }
+  }
+  return results;
+}
+
+/**
+ * Creates a complete, verified local backup of the active SQLite clinic database,
+ * pending sync metadata, bound clinic/device records, and local clinic asset folders
+ * inside the local `backups` directory before performing a local clinic profile reset.
+ * Never uploads anything to Supabase.
+ */
+function createLocalClinicResetBackup(options = {}) {
+  try {
+    if (options && options.simulateBackupFailure === true) {
+      return {
+        success: false,
+        isBackupError: true,
+        error: 'Échec simulé de la création de la sauvegarde locale avant réinitialisation.',
+      };
+    }
+
+    const targetDbPath = currentDbPath || (dbInstance && dbInstance.name) || null;
+    const baseUserDataDir =
+      options.userDataDir ||
+      (targetDbPath ? path.dirname(targetDbPath) : null);
+
+    if (!baseUserDataDir) {
+      return {
+        success: false,
+        isBackupError: true,
+        error: 'Répertoire de données locales introuvable pour la sauvegarde de sécurité.',
+      };
+    }
+
+    const backupDir = options.backupDir || path.join(baseUserDataDir, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true });
+
+    // Ensure backupDir is writable
+    const stat = fs.statSync(backupDir);
+    if (!stat.isDirectory()) {
+      return {
+        success: false,
+        isBackupError: true,
+        error: 'Le chemin de sauvegarde local est invalide.',
+      };
+    }
+
+    if (dbInstance) {
+      try {
+        dbInstance.pragma('wal_checkpoint(TRUNCATE)');
+      } catch (ckptErr) {
+        return {
+          success: false,
+          isBackupError: true,
+          error: `Impossible de consolider le journal WAL SQLite avant la sauvegarde: ${ckptErr?.message || String(ckptErr)}`,
+        };
+      }
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const nonce = Math.random().toString(36).slice(2, 8);
+    const prefix = `local-clinic-reset-${stamp}-${nonce}`;
+    const sqliteBackupPath = path.join(backupDir, `${prefix}.sqlite`);
+    const jsonBackupPath = path.join(backupDir, `${prefix}.json`);
+    const assetsBackupDir = path.join(backupDir, `${prefix}-assets`);
+
+    if (targetDbPath && fs.existsSync(targetDbPath)) {
+      fs.copyFileSync(targetDbPath, sqliteBackupPath);
+      const sqliteStat = fs.statSync(sqliteBackupPath);
+      if (!sqliteStat || sqliteStat.size <= 0) {
+        return {
+          success: false,
+          isBackupError: true,
+          error: 'Le fichier de sauvegarde SQLite généré est vide.',
+        };
+      }
+    }
+
+    const dbSnapshotRes = dbInstance ? getDatabase() : { success: true, data: buildDefaultDatabaseObject() };
+    if (!dbSnapshotRes || !dbSnapshotRes.success || !dbSnapshotRes.data) {
+      return {
+        success: false,
+        isBackupError: true,
+        error: dbSnapshotRes?.error || 'Impossible de lire les données locales pour la sauvegarde.',
+      };
+    }
+
+    let clinicsRows = [];
+    let devicesRows = [];
+    let centralSyncVersion = null;
+    let pendingSyncQueue = [];
+
+    if (dbInstance) {
+      try {
+        clinicsRows = dbInstance.prepare('SELECT * FROM clinics ORDER BY updated_at DESC').all();
+      } catch {}
+      try {
+        devicesRows = dbInstance.prepare('SELECT * FROM devices ORDER BY last_activity_at DESC').all();
+      } catch {}
+      try {
+        const verRow = dbInstance.prepare("SELECT value FROM settings WHERE key = 'central_sync_version'").get();
+        if (verRow && verRow.value != null) {
+          centralSyncVersion = verRow.value;
+        }
+      } catch {}
+      try {
+        pendingSyncQueue = getPendingSyncQueue();
+      } catch {}
+    }
+
+    const assetDirectories = ['branding', 'product-images'];
+    const backedUpAssets = {};
+    for (const dirName of assetDirectories) {
+      const sourceDir = path.join(baseUserDataDir, dirName);
+      if (fs.existsSync(sourceDir)) {
+        const files = collectDirectoryFilesRecursive(sourceDir);
+        backedUpAssets[dirName] = files;
+        for (const fileEntry of files) {
+          const destFile = path.join(assetsBackupDir, dirName, fileEntry.relativePath);
+          fs.mkdirSync(path.dirname(destFile), { recursive: true });
+          fs.writeFileSync(destFile, Buffer.from(fileEntry.contentBase64, 'base64'));
+        }
+      } else {
+        backedUpAssets[dirName] = [];
+      }
+    }
+
+    const recoveryPayload = {
+      ...dbSnapshotRes.data,
+      _localResetBackupMeta: {
+        backupType: 'LOCAL_CLINIC_RESET_BACKUP',
+        createdAt: new Date().toISOString(),
+        deviceId: options.deviceId || null,
+        sourceDbPath: targetDbPath,
+        sqliteBackupPath: fs.existsSync(sqliteBackupPath) ? sqliteBackupPath : null,
+        assetsBackupDir: fs.existsSync(assetsBackupDir) ? assetsBackupDir : null,
+        clinics: clinicsRows,
+        devices: devicesRows,
+        centralSyncVersion,
+        pendingSyncQueue,
+        assets: backedUpAssets,
+      },
+    };
+
+    fs.writeFileSync(jsonBackupPath, JSON.stringify(recoveryPayload, null, 2), 'utf8');
+    const jsonStat = fs.statSync(jsonBackupPath);
+    if (!jsonStat || jsonStat.size <= 0) {
+      return {
+        success: false,
+        isBackupError: true,
+        error: 'Le fichier de sauvegarde JSON généré est vide.',
+      };
+    }
+
+    return {
+      success: true,
+      backupDir,
+      sqliteBackupPath: fs.existsSync(sqliteBackupPath) ? sqliteBackupPath : null,
+      jsonBackupPath,
+      assetsBackupDir: fs.existsSync(assetsBackupDir) ? assetsBackupDir : null,
+      backedUpClinicsCount: clinicsRows.length,
+      pendingSyncCount: Array.isArray(pendingSyncQueue) ? pendingSyncQueue.length : 0,
+    };
+  } catch (err) {
+    console.error('[Database] createLocalClinicResetBackup error:', err);
+    return {
+      success: false,
+      isBackupError: true,
+      error: `Échec de la sauvegarde locale automatique avant réinitialisation: ${err?.message || String(err)}`,
+    };
+  }
+}
+
+/**
+ * Restores a backup created by createLocalClinicResetBackup (either from the .json or .sqlite path),
+ * including clinic bindings, pending sync queue, and local clinic assets.
+ */
+function restoreLocalClinicResetBackup(backupFilePath, options = {}) {
+  try {
+    if (!backupFilePath || !fs.existsSync(backupFilePath)) {
+      return { success: false, error: 'Fichier de sauvegarde introuvable.' };
+    }
+
+    const targetDbPath = currentDbPath || (dbInstance && dbInstance.name) || null;
+    const baseUserDataDir =
+      options.userDataDir ||
+      (targetDbPath ? path.dirname(targetDbPath) : null);
+
+    if (backupFilePath.endsWith('.sqlite')) {
+      if (!targetDbPath) {
+        return { success: false, error: 'Chemin SQLite actif introuvable.' };
+      }
+      if (dbInstance) {
+        try {
+          dbInstance.pragma('wal_checkpoint(TRUNCATE)');
+        } catch {}
+        dbInstance.close();
+        dbInstance = null;
+      }
+      for (const suffix of ['-wal', '-shm', '-journal']) {
+        if (fs.existsSync(`${targetDbPath}${suffix}`)) {
+          fs.unlinkSync(`${targetDbPath}${suffix}`);
+        }
+      }
+      fs.copyFileSync(backupFilePath, targetDbPath);
+      const reinit = initDatabase(targetDbPath);
+      if (!reinit || !reinit.success) {
+        return { success: false, error: reinit?.error || 'Impossible de rouvrir la base SQLite restaurée.' };
+      }
+      const companionJson = backupFilePath.replace(/\.sqlite$/i, '.json');
+      if (fs.existsSync(companionJson) && baseUserDataDir) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(companionJson, 'utf8'));
+          const assets = parsed?._localResetBackupMeta?.assets || {};
+          for (const [dirName, files] of Object.entries(assets)) {
+            if (Array.isArray(files)) {
+              for (const fileEntry of files) {
+                const destPath = path.join(baseUserDataDir, dirName, fileEntry.relativePath);
+                fs.mkdirSync(path.dirname(destPath), { recursive: true });
+                fs.writeFileSync(destPath, Buffer.from(fileEntry.contentBase64, 'base64'));
+              }
+            }
+          }
+        } catch {}
+      }
+      return { success: true, data: getDatabase().data };
+    }
+
+    const rawJson = fs.readFileSync(backupFilePath, 'utf8');
+    const parsed = JSON.parse(rawJson);
+    const restoreRes = restoreBackup(rawJson);
+    if (!restoreRes.success) {
+      return restoreRes;
+    }
+
+    const meta = parsed?._localResetBackupMeta;
+    if (meta && dbInstance) {
+      if (Array.isArray(meta.clinics)) {
+        dbInstance.prepare('DELETE FROM clinics').run();
+        const insClinic = dbInstance.prepare(`
+          INSERT INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
+          VALUES (@id, @license_key, @clinic_name, @doctor_name, @owner_admin_id, @created_at, @updated_at, @data)
+        `);
+        for (const c of meta.clinics) {
+          insClinic.run(c);
+        }
+      }
+      if (Array.isArray(meta.devices)) {
+        dbInstance.prepare('DELETE FROM devices').run();
+        const insDevice = dbInstance.prepare(`
+          INSERT INTO devices (id, clinic_id, device_id, user_id, device_name, registered_at, last_activity_at, status, created_at)
+          VALUES (@id, @clinic_id, @device_id, @user_id, @device_name, @registered_at, @last_activity_at, @status, @created_at)
+        `);
+        for (const d of meta.devices) {
+          insDevice.run(d);
+        }
+      }
+      if (meta.centralSyncVersion != null) {
+        dbInstance
+          .prepare(`
+            INSERT INTO settings (key, value)
+            VALUES ('central_sync_version', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+          `)
+          .run(String(meta.centralSyncVersion));
+      }
+      if (Array.isArray(meta.pendingSyncQueue)) {
+        ensurePendingSyncQueueTable();
+        dbInstance.prepare('DELETE FROM pending_sync_queue').run();
+        const insQueue = dbInstance.prepare(`
+          INSERT INTO pending_sync_queue (id, action, table_name, record_id, payload, base_version, created_at, attempts, last_error)
+          VALUES (@id, @action, @table_name, @record_id, @payload, @base_version, @created_at, @attempts, @last_error)
+        `);
+        for (const item of meta.pendingSyncQueue) {
+          insQueue.run({
+            id: item.id,
+            action: item.action || 'sync_up',
+            table_name: item.tableName ?? item.table_name ?? null,
+            record_id: item.recordId ?? item.record_id ?? null,
+            payload: typeof item.payload === 'string' ? item.payload : JSON.stringify(item.payload || {}),
+            base_version: item.baseVersion ?? item.base_version ?? null,
+            created_at: item.createdAt || item.created_at || new Date().toISOString(),
+            attempts: Number(item.attempts ?? item.attemptCount ?? item.attempt_count ?? 0),
+            last_error: item.lastError ?? item.last_error ?? null,
+          });
+        }
+      }
+      if (meta.assets && baseUserDataDir) {
+        for (const [dirName, files] of Object.entries(meta.assets)) {
+          if (Array.isArray(files)) {
+            for (const fileEntry of files) {
+              const destPath = path.join(baseUserDataDir, dirName, fileEntry.relativePath);
+              fs.mkdirSync(path.dirname(destPath), { recursive: true });
+              fs.writeFileSync(destPath, Buffer.from(fileEntry.contentBase64, 'base64'));
+            }
+          }
+        }
+      }
+    }
+
+    return { success: true, data: getDatabase().data };
+  } catch (err) {
+    return {
+      success: false,
+      error: `Erreur lors de la restauration de la sauvegarde locale: ${err?.message || String(err)}`,
+    };
   }
 }
 
@@ -2314,6 +2879,7 @@ module.exports = {
   getDatabasePaths,
   handleFirstRunMigration,
   getDbInstance,
+  getClinicLanguage,
   searchMedicineCatalogue,
   getMedicineCatalogueStats,
   importCustomMedicineCatalogue,
@@ -2331,9 +2897,12 @@ module.exports = {
   isDeviceRevoked,
   deleteLocalRecord,
   purgeRecordsFromLocalDb,
-  queuePendingSync,
+  enqueuePendingSync,
   getPendingSyncQueue,
   removePendingSyncItem,
-  getPendingDeletions,
-  markPendingDeletionsSynced,
+  markPendingSyncAttempt,
+  clearPendingSyncQueue,
+  resetActiveClinicDatabase,
+  createLocalClinicResetBackup,
+  restoreLocalClinicResetBackup,
 };

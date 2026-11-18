@@ -182,7 +182,7 @@ export const LabRequestSelector: React.FC<LabRequestSelectorProps> = ({
                 onClick={handleClearSelection}
                 className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-bold cursor-pointer"
               >
-                {t('common.all', 'Tout décocher')}
+                {t('common.uncheckAll', 'Tout décocher')}
               </button>
             </>
           )}

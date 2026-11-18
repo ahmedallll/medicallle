@@ -30,7 +30,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
   onSelectPatient,
   onNewPrescriptionForConsultation,
 }) => {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'FINALIZED' | 'DRAFT'>('ALL');
   const [consultationToArchive, setConsultationToArchive] = useState<Consultation | null>(null);
@@ -53,7 +53,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
   });
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
+    <div dir={dir} className="space-y-4 max-w-7xl mx-auto">
       {/* Header */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -136,11 +136,11 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors"
                   >
                     <td className="py-3 px-4 font-mono font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap">
-                      {c.reference}
+                      <span dir="ltr" className="inline-block">{c.reference}</span>
                     </td>
 
                     <td className="py-3 px-4 whitespace-nowrap text-slate-600 dark:text-slate-300">
-                      {formatDateTime(c.date)}
+                      <span dir="ltr" className="inline-block">{formatDateTime(c.date)}</span>
                     </td>
 
                     <td className="py-3 px-4">
@@ -164,16 +164,18 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                     </td>
 
                     <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                      {c.vitals.systolicBp && c.vitals.diastolicBp ? (
-                        <span>{c.vitals.systolicBp}/{c.vitals.diastolicBp} mmHg</span>
-                      ) : (
-                        <span>-</span>
-                      )}
-                      {c.vitals.weight && <span className="ms-2">({c.vitals.weight}kg)</span>}
+                      <span dir="ltr" className="inline-block">
+                        {c.vitals.systolicBp && c.vitals.diastolicBp ? (
+                          <span>{c.vitals.systolicBp}/{c.vitals.diastolicBp} mmHg</span>
+                        ) : (
+                          <span>-</span>
+                        )}
+                        {c.vitals.weight && <span className="ms-2">({c.vitals.weight}kg)</span>}
+                      </span>
                     </td>
 
                     <td className="py-3 px-4 whitespace-nowrap font-mono font-bold text-slate-900 dark:text-white">
-                      {formatDZD(c.fee)}
+                      <span dir="ltr" className="inline-block">{formatDZD(c.fee)}</span>
                     </td>
 
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -227,7 +229,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
           isOpen={Boolean(consultationToArchive)}
           onClose={() => setConsultationToArchive(null)}
           module="consultations"
-          itemName={`Consultation ${consultationToArchive.patientName}`}
+          itemName={`${t('consultations.consultationPrefix', 'Consultation')} ${consultationToArchive.patientName}`}
           itemReference={consultationToArchive.reference}
           onConfirm={async (reason) => {
             const res = await ArchiveService.archiveRecord('consultations', consultationToArchive.id, reason);
