@@ -2,7 +2,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 export interface AuthenticatedClinicContext {
   jwt: string;
-  sessionId: string | null;
+  sessionId: string;
   authUserId: string;
   memberId: string;
   clinicId: string;
@@ -48,7 +48,7 @@ function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
 
 export function extractJwtSessionId(jwt: string): string | null {
   const payload = decodeJwtPayload(jwt);
-  const sid = payload?.session_id ?? payload?.sid;
+  const sid = payload?.session_id;
   return typeof sid === 'string' && sid.trim() ? sid.trim() : null;
 }
 
@@ -95,6 +95,24 @@ export async function resolveAuthenticatedContext(
       valid: false,
       statusCode: 401,
       error: 'Session invalide ou expirée.',
+    };
+  }
+
+  const sessionId = extractJwtSessionId(jwt);
+  if (!sessionId) {
+    return {
+      valid: false,
+      statusCode: 401,
+      error: 'Identifiant de session JWT (session_id) manquant ou invalide.',
+    };
+  }
+
+  const jwtIatSec = extractJwtIat(jwt);
+  if (jwtIatSec === null) {
+    return {
+      valid: false,
+      statusCode: 401,
+      error: 'Horodatage de session JWT (iat) manquant ou invalide.',
     };
   }
 
@@ -196,78 +214,75 @@ export async function resolveAuthenticatedContext(
     };
   }
 
-  // Enforce session revocation timestamps, session-to-device binding, and fail closed after invalidation
-  const sessionId = extractJwtSessionId(jwt);
-  const jwtIatSec = extractJwtIat(jwt);
-  const userMeta = (userData.user.user_metadata || {}) as Record<string, unknown>;
-  const sessionDevices =
-    userMeta.session_devices && typeof userMeta.session_devices === 'object' && !Array.isArray(userMeta.session_devices)
-      ? (userMeta.session_devices as Record<string, unknown>)
-      : null;
+  // Authoritative server-side session registry check (never trusts user-editable user_metadata)
+  const { data: sessionRow, error: sessionErr } = await supabaseAdmin
+    .from('clinic_member_sessions')
+    .select('session_id, auth_user_id, clinic_id, member_id, device_id, issued_at, revoked_at')
+    .eq('session_id', sessionId)
+    .maybeSingle();
 
-  const memberRevokedMs = member.session_revoked_at ? Date.parse(String(member.session_revoked_at)) : NaN;
-  const metaInvalidatedMs = userMeta.sessions_invalidated_at
-    ? Date.parse(String(userMeta.sessions_invalidated_at))
-    : NaN;
-  const effectiveRevokedMs = Math.max(
-    Number.isFinite(memberRevokedMs) ? memberRevokedMs : -1,
-    Number.isFinite(metaInvalidatedMs) ? metaInvalidatedMs : -1
-  );
-
-  if (effectiveRevokedMs > 0) {
-    if (jwtIatSec === null) {
-      return {
-        valid: false,
-        statusCode: 403,
-        error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
-      };
-    }
-    const revokedFloorSec = Math.floor(effectiveRevokedMs / 1000);
-    if (jwtIatSec < revokedFloorSec) {
-      return {
-        valid: false,
-        statusCode: 403,
-        error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
-      };
-    }
-    // Same-second revocation vs login: only permit if a fresh session_id was bound post-revocation
-    if (
-      jwtIatSec * 1000 <= effectiveRevokedMs &&
-      (!sessionDevices || !sessionId || sessionDevices[sessionId] !== deviceId)
-    ) {
-      return {
-        valid: false,
-        statusCode: 403,
-        error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
-      };
-    }
+  if (sessionErr) {
+    return {
+      valid: false,
+      statusCode: 503,
+      error: "Impossible de vérifier l'état de la session serveur.",
+    };
   }
 
-  if (sessionDevices !== null) {
-    const boundDeviceId = sessionId ? sessionDevices[sessionId] : undefined;
-    if (!sessionId || typeof boundDeviceId !== 'string' || !boundDeviceId || boundDeviceId !== deviceId) {
-      return {
-        valid: false,
-        statusCode: 403,
-        error: 'Cette session est liée à un autre poste ou a été fermée.',
-      };
-    }
-  } else if (userMeta.sessions_invalidated_at || member.session_revoked_at) {
+  if (!sessionRow) {
+    return {
+      valid: false,
+      statusCode: 403,
+      error: 'Session serveur introuvable ou fermée. Veuillez vous reconnecter.',
+    };
+  }
+
+  if (
+    sessionRow.auth_user_id !== authUserId ||
+    sessionRow.member_id !== member.id ||
+    sessionRow.clinic_id !== member.clinic_id
+  ) {
+    return {
+      valid: false,
+      statusCode: 403,
+      error: 'Session serveur invalide pour ce compte utilisateur ou cette clinique.',
+    };
+  }
+
+  if (sessionRow.device_id !== deviceId) {
+    return {
+      valid: false,
+      statusCode: 403,
+      error: 'Cette session est liée à un autre poste ou a été fermée.',
+    };
+  }
+
+  if (sessionRow.revoked_at !== null && sessionRow.revoked_at !== undefined) {
     return {
       valid: false,
       statusCode: 403,
       error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
     };
-  } else if (
-    typeof userMeta.bound_device_id === 'string' &&
-    userMeta.bound_device_id.trim() &&
-    userMeta.bound_device_id.trim() !== deviceId
-  ) {
+  }
+
+  const sessionIssuedMs = Date.parse(String(sessionRow.issued_at || ''));
+  if (!Number.isFinite(sessionIssuedMs)) {
     return {
       valid: false,
       statusCode: 403,
-      error: 'Cette session utilisateur est associée à un autre appareil.',
+      error: 'Horodatage de session serveur invalide. Veuillez vous reconnecter.',
     };
+  }
+
+  if (member.session_revoked_at) {
+    const memberRevokedMs = Date.parse(String(member.session_revoked_at));
+    if (!Number.isFinite(memberRevokedMs) || sessionIssuedMs <= memberRevokedMs) {
+      return {
+        valid: false,
+        statusCode: 403,
+        error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
+      };
+    }
   }
 
   if (member.requires_password_change && !options.allowPendingPasswordChange) {
@@ -279,18 +294,55 @@ export async function resolveAuthenticatedContext(
     };
   }
 
-  // Touch activity ONLY after all authorization checks pass
-  const { error: touchErr } = await supabaseAdmin
+  // Touch activity ONLY after all authorization checks pass, verifying active row updates atomically
+  const activityIso = new Date().toISOString();
+  const { data: updatedSessionRow, error: sessTouchErr } = await supabaseAdmin
+    .from('clinic_member_sessions')
+    .update({ last_activity_at: activityIso })
+    .eq('session_id', sessionId)
+    .is('revoked_at', null)
+    .select('session_id')
+    .maybeSingle();
+
+  if (sessTouchErr) {
+    return {
+      valid: false,
+      statusCode: 503,
+      error: "Impossible de mettre à jour l'activité de la session.",
+    };
+  }
+
+  if (!updatedSessionRow) {
+    return {
+      valid: false,
+      statusCode: 403,
+      error: 'Cette session a été révoquée ou fermée. Veuillez vous reconnecter.',
+    };
+  }
+
+  const { data: updatedDeviceRow, error: touchErr } = await supabaseAdmin
     .from('clinic_devices')
-    .update({ last_activity_at: new Date().toISOString() })
+    .update({ last_activity_at: activityIso })
     .eq('clinic_id', member.clinic_id)
-    .eq('device_id', deviceId);
+    .eq('device_id', deviceId)
+    .eq('status', 'active')
+    .eq('member_id', member.id)
+    .select('id')
+    .maybeSingle();
 
   if (touchErr) {
     return {
       valid: false,
       statusCode: 503,
       error: "Impossible de mettre à jour l'activité de l'appareil.",
+    };
+  }
+
+  if (!updatedDeviceRow) {
+    return {
+      valid: false,
+      statusCode: 403,
+      error: "Cet appareil n'est plus actif ou a été réaffecté. Veuillez vous réauthentifier.",
     };
   }
 

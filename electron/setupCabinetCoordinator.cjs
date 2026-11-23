@@ -32,9 +32,45 @@ async function executeSetupCabinet(payload, deps) {
     .trim()
     .toUpperCase();
 
-  // Only bypass central license verification when in Local Mode AND no licenseKey is supplied
-  if (!modeInfo?.isRemote && !resolvedKey) {
-    return auth.setupInitialCabinetAndAdmin(payload);
+  // Strict Dual-Mode Separation:
+  // In LOCAL MODE (!modeInfo.isRemote), always perform pure local SQLite setup via auth.cjs
+  // without contacting CentralBackend/ClinicSyncClient.
+  if (!modeInfo?.isRemote) {
+    const baseClinic = payload?.clinic || payload?.clinicSettings || {
+      clinicName: payload?.clinicName,
+      doctorName: payload?.doctorName,
+      specialty: payload?.specialty,
+      orderNumber: payload?.orderNumber,
+      phone: payload?.phone,
+      email: payload?.email,
+      address: payload?.address,
+      wilaya: payload?.wilaya,
+      logo: payload?.logo,
+      prescriptionPaperSize: payload?.prescriptionPaperSize,
+      medicalDocumentPaperSize: payload?.medicalDocumentPaperSize,
+    };
+    const localRes = auth.setupInitialCabinetAndAdmin({
+      ...payload,
+      licenseKey: resolvedKey || payload?.licenseKey,
+      clinic: {
+        ...baseClinic,
+        ...(resolvedKey ? { licenseKey: resolvedKey } : {}),
+      },
+      deviceId: payload?.deviceId || (typeof getOrCreateDeviceId === 'function' ? getOrCreateDeviceId() : undefined),
+    });
+    if (localRes?.success && resolvedKey && typeof saveLicenseConfig === 'function') {
+      const existingStored = stored || {};
+      saveLicenseConfig({
+        ...existingStored,
+        licenseKey: resolvedKey,
+        status: existingStored.status || 'active',
+        activatedAt: existingStored.activatedAt || new Date().toISOString(),
+        expiresAt: existingStored.expiresAt !== undefined ? existingStored.expiresAt : null,
+        lastVerifiedAt: existingStored.lastVerifiedAt || Date.now(),
+        pendingSetupToken: null,
+      });
+    }
+    return localRes;
   }
 
   if (!resolvedKey) {

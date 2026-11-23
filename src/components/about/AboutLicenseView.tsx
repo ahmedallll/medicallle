@@ -623,7 +623,7 @@ export const AboutLicenseView: React.FC = () => {
               <p className="text-2xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 {t(
                   'license.dangerZoneActionDesc',
-                  'Supprime uniquement la copie locale (base SQLite, cache, logos, session et clé locale) et vous renvoie vers l’écran d’activation de licence. Aucune donnée partagée dans Supabase ni la licence commerciale ne seront supprimées.'
+                  'Supprime uniquement la copie locale (base SQLite, cache, logos, session et clé locale) et vous renvoie vers l’écran d’activation de licence. Aucune donnée partagée sur le serveur central ni la licence commerciale ne seront supprimées.'
                 )}
               </p>
             </div>
@@ -704,7 +704,7 @@ export const AboutLicenseView: React.FC = () => {
                   {t('license.resetPreservedTitle', 'Strictement conservé :')}
                 </p>
                 <ul className="list-disc ps-4 space-y-1 text-emerald-900/85 dark:text-emerald-200/85">
-                  <li>{t('license.resetPreservedItem1', 'Clinique, patients, dossiers médicaux et comptes employés dans Supabase')}</li>
+                  <li>{t('license.resetPreservedItem1', 'Clinique, patients, dossiers médicaux et comptes employés sur le serveur central')}</li>
                   <li>{t('license.resetPreservedItem2', 'Licence commerciale et identifiant permanent du poste (Device ID)')}</li>
                 </ul>
               </div>
@@ -715,7 +715,7 @@ export const AboutLicenseView: React.FC = () => {
               <p>
                 {t(
                   'license.resetSyncWarning',
-                  'Les modifications locales en attente seront d’abord synchronisées vers Supabase. En cas d’échec de synchronisation, la réinitialisation sera annulée sans perte de données. Pour simplement changer d’utilisateur, utilisez la déconnexion normale.'
+                  'Les modifications locales en attente seront d’abord synchronisées vers le serveur central. En cas d’échec de synchronisation, la réinitialisation sera annulée sans perte de données. Pour simplement changer d’utilisateur, utilisez la déconnexion normale.'
                 )}
               </p>
             </div>

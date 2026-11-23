@@ -15,7 +15,10 @@
     "verbatimModuleSyntax": false,
     "noEmit": true,
     "paths": {
-      "npm:@supabase/supabase-js@2": ["./node_modules/@supabase/supabase-js"]
+      "npm:@supabase/supabase-js@2": [
+        "./node_modules/@supabase/supabase-js",
+        "./supabase/types/supabase-js.d.ts"
+      ]
     },
 
     // Best practices

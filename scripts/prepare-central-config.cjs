@@ -5,28 +5,10 @@ const path = require('path');
 const centralConfig = require('../electron/central-config.cjs');
 
 const DEFAULT_OUT_PATH = path.resolve(__dirname, '../build-resources/central-backend-config.json');
-const DEFAULT_SOURCE_PATH = path.resolve(__dirname, '../central-backend-config.json');
-
-function resolveBackendUrlFromSource(sourcePath) {
-  if (!sourcePath || !fs.existsSync(sourcePath)) {
-    return null;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
-  } catch (err) {
-    throw new Error(`Fichier source central-backend-config.json invalide : ${err.message}`);
-  }
-  if (parsed && typeof parsed.backendUrl === 'string' && parsed.backendUrl.trim()) {
-    return parsed.backendUrl.trim();
-  }
-  return null;
-}
 
 function prepareCentralConfig(options = {}) {
   const offline = Boolean(options.offline);
   const outPath = path.resolve(options.outPath || DEFAULT_OUT_PATH);
-  const sourcePath = options.sourcePath !== undefined ? options.sourcePath : DEFAULT_SOURCE_PATH;
   const env = options.env || process.env;
 
   const outDir = path.dirname(outPath);
@@ -34,9 +16,12 @@ function prepareCentralConfig(options = {}) {
     fs.mkdirSync(outDir, { recursive: true });
   }
 
-  if (offline) {
+  const rawBackendUrl = String(env.MEDIFLOW_CENTRAL_BACKEND_URL || '').trim();
+
+  if (offline || !rawBackendUrl || centralConfig.isPlaceholderUrl(rawBackendUrl)) {
     const localPayload = {
       provider: 'local',
+      mode: 'local',
       intentionalLocalBuild: true,
       generatedAt: new Date().toISOString(),
     };
@@ -44,18 +29,10 @@ function prepareCentralConfig(options = {}) {
     return { success: true, mode: 'local', outPath, config: localPayload };
   }
 
-  const envUrl = String(env.MEDIFLOW_CENTRAL_BACKEND_URL || '').trim();
-  const rawUrl = envUrl || resolveBackendUrlFromSource(sourcePath) || '';
-
-  if (!rawUrl || centralConfig.isPlaceholderUrl(rawUrl)) {
-    throw new Error(
-      'URL du serveur central Express manquante ou non configurée : définissez backendUrl dans central-backend-config.json ou MEDIFLOW_CENTRAL_BACKEND_URL (ou utilisez --offline pour un build local explicite).'
-    );
-  }
-
-  const normalizedUrl = centralConfig.normalizeBackendUrl(rawUrl);
+  const normalizedUrl = centralConfig.normalizeBackendUrl(rawBackendUrl);
   const remotePayload = {
     provider: 'express',
+    mode: 'remote',
     backendUrl: normalizedUrl,
     packagedBuild: true,
     generatedAt: new Date().toISOString(),
@@ -63,19 +40,15 @@ function prepareCentralConfig(options = {}) {
 
   fs.writeFileSync(outPath, JSON.stringify(remotePayload, null, 2) + '\n', 'utf8');
 
-  // Post-write verification
   const written = JSON.parse(fs.readFileSync(outPath, 'utf8'));
   if (
     !written ||
     written.provider !== 'express' ||
     centralConfig.isPlaceholderUrl(written.backendUrl) ||
-    written.userOverride === true ||
-    written.supabaseUrl ||
-    written.supabasePublishableKey
+    written.userOverride === true
   ) {
     throw new Error('La vérification post-écriture de central-backend-config.json a échoué.');
   }
-
   const renormalized = centralConfig.normalizeBackendUrl(written.backendUrl);
   if (renormalized !== normalizedUrl) {
     throw new Error('Incohérence détectée après écriture de central-backend-config.json.');
@@ -88,7 +61,6 @@ function parseCliArgs(argv) {
   const args = argv.slice(2);
   let offline = false;
   let outPath = DEFAULT_OUT_PATH;
-  let sourcePath = DEFAULT_SOURCE_PATH;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--offline') {
@@ -96,12 +68,9 @@ function parseCliArgs(argv) {
     } else if (args[i] === '--out' && args[i + 1]) {
       outPath = args[i + 1];
       i++;
-    } else if (args[i] === '--source' && args[i + 1]) {
-      sourcePath = args[i + 1];
-      i++;
     }
   }
-  return { offline, outPath, sourcePath };
+  return { offline, outPath };
 }
 
 if (require.main === module) {
@@ -109,10 +78,10 @@ if (require.main === module) {
     const opts = parseCliArgs(process.argv);
     const res = prepareCentralConfig(opts);
     if (res.mode === 'local') {
-      console.log(`[prepare-central-config] Generated explicit local-mode config at ${res.outPath}`);
+      console.log(`[prepare-central-config] Generated local-mode config at ${res.outPath}`);
     } else {
       console.log(
-        `[prepare-central-config] Generated production Express config (${res.config.backendUrl}) at ${res.outPath}`
+        `[prepare-central-config] Generated Express remote config (${res.config.backendUrl}) at ${res.outPath}`
       );
     }
   } catch (err) {
@@ -123,6 +92,5 @@ if (require.main === module) {
 
 module.exports = {
   DEFAULT_OUT_PATH,
-  DEFAULT_SOURCE_PATH,
   prepareCentralConfig,
 };

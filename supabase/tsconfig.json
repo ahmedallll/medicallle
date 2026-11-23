@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ESNext", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "types": ["node"],
+    "paths": {
+      "npm:@supabase/supabase-js@2": [
+        "../node_modules/@supabase/supabase-js",
+        "./types/supabase-js.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "functions/**/*.ts",
+    "types/deno-runtime.d.ts"
+  ]
+}

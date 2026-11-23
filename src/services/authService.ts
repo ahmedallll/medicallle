@@ -1060,7 +1060,7 @@ export class AuthService {
   /**
    * Pre-login local clinic profile reset (`device:reset-local-clinic`).
    * Backs up local SQLite database + assets, clears local clinic profile and license,
-   * preserves persistent deviceId and Supabase configuration, and never modifies remote Supabase data.
+   * preserves persistent deviceId and central Express server configuration, and never modifies remote server data.
    */
   public static async resetLocalClinicProfile(
     confirmation: string

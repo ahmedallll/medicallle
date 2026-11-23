@@ -1,5 +1,3 @@
 {
-  "provider": "supabase",
-  "supabaseUrl": "",
-  "supabasePublishableKey": ""
+  "backendUrl": "https://YOUR-REAL-BACKEND-DOMAIN/api/central"
 }

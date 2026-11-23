@@ -92,8 +92,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   uploadMedicalAttachment: (payload) => ipcRenderer.invoke('attachments:upload', payload),
   getMedicalAttachmentUrl: (storagePath) => ipcRenderer.invoke('attachments:get-url', { storagePath }),
   deleteMedicalAttachment: (storagePath) => ipcRenderer.invoke('attachments:delete', { storagePath }),
-  previewSupabaseMigration: (payload) => ipcRenderer.invoke('clinic:preview-supabase-migration', payload),
-  migrateToSupabase: (payload) => ipcRenderer.invoke('clinic:migrate-to-supabase', payload),
+  previewCentralMigration: (payload) => ipcRenderer.invoke('clinic:preview-central-migration', payload),
+  migrateToCentral: (payload) => ipcRenderer.invoke('clinic:migrate-to-central', payload),
   onRemoteSyncUpdate: (callback) => {
     if (typeof callback !== 'function') return () => {};
     const handler = (_event, data) => callback(data);

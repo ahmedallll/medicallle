@@ -44,64 +44,19 @@ function isAuthUserNotFoundError(err: unknown): boolean {
   return /user\s*not\s*found|not\s*found|introuvable/i.test(msg);
 }
 
-async function invalidateMemberAuthSessions(
+async function updateMemberAuthAccountState(
   supabaseAdmin: SupabaseClient,
   authUserId: string,
   options: {
     password?: string;
     banUser?: boolean;
     unbanUser?: boolean;
-    preserveSessionId?: string | null;
-    deviceId?: string | null;
   } = {}
 ): Promise<{ success: boolean; notFound?: boolean; error?: string }> {
-  if (typeof supabaseAdmin.auth.admin.getUserById !== 'function') {
-    return {
-      success: false,
-      error: "API d'administration Auth indisponible pour révoquer les sessions.",
-    };
-  }
-
-  const { data: lookupData, error: lookupErr } =
-    await supabaseAdmin.auth.admin.getUserById(authUserId);
-
-  if (lookupErr || !lookupData?.user) {
-    if (isAuthUserNotFoundError(lookupErr) && !lookupData?.user) {
-      return { success: true, notFound: true };
-    }
-    return {
-      success: false,
-      error:
-        lookupErr?.message ||
-        'Impossible de récupérer les métadonnées de session utilisateur.',
-    };
-  }
-
-  const existingMeta =
-    lookupData.user.user_metadata &&
-    typeof lookupData.user.user_metadata === 'object' &&
-    !Array.isArray(lookupData.user.user_metadata)
-      ? (lookupData.user.user_metadata as Record<string, unknown>)
-      : {};
-
-  const nowIso = new Date().toISOString();
-  const nextSessionDevices: Record<string, string> =
-    options.preserveSessionId && options.deviceId
-      ? { [options.preserveSessionId]: options.deviceId }
-      : {};
-
   const updatePayload: {
     password?: string;
     ban_duration?: string;
-    user_metadata: Record<string, unknown>;
-  } = {
-    user_metadata: {
-      ...existingMeta,
-      session_devices: nextSessionDevices,
-      bound_device_id: null,
-      sessions_invalidated_at: nowIso,
-    },
-  };
+  } = {};
 
   if (options.password) {
     updatePayload.password = options.password;
@@ -112,17 +67,24 @@ async function invalidateMemberAuthSessions(
     updatePayload.ban_duration = 'none';
   }
 
+  if (Object.keys(updatePayload).length === 0) {
+    return { success: true };
+  }
+
   const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(
     authUserId,
     updatePayload
   );
 
   if (updErr) {
+    if (isAuthUserNotFoundError(updErr)) {
+      return { success: true, notFound: true };
+    }
     return {
       success: false,
       error:
         updErr.message ||
-        'Impossible de révoquer les sessions actives de cet utilisateur.',
+        'Impossible de mettre à jour le compte Auth de cet utilisateur.',
     };
   }
 
@@ -177,7 +139,7 @@ async function executeCanonicalUserDeletion(
 
   const authUserId = beginRes.authUserId ? String(beginRes.authUserId) : null;
   if (authUserId) {
-    const sessRevoke = await invalidateMemberAuthSessions(supabaseAdmin, authUserId, {
+    const sessRevoke = await updateMemberAuthAccountState(supabaseAdmin, authUserId, {
       banUser: true,
     });
     if (!sessRevoke.success && !sessRevoke.notFound) {
@@ -320,42 +282,28 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 2. Logout
       if (subPath === '/logout' && req.method === 'POST') {
-        if (ctx.sessionId) {
-          const { data: userLookup, error: lookupErr } =
-            await supabaseAdmin.auth.admin.getUserById(ctx.authUserId);
-          if (lookupErr) {
-            return jsonResponse(
-              {
-                success: false,
-                error: lookupErr.message || 'Impossible de révoquer la session utilisateur.',
-              },
-              500
-            );
+        const { data: revSessRes, error: revSessErr } = await supabaseAdmin.rpc(
+          'revoke_clinic_member_session_tx',
+          {
+            p_clinic_id: ctx.clinicId,
+            p_session_id: ctx.sessionId,
+            p_auth_user_id: ctx.authUserId,
+            p_member_id: ctx.memberId,
+            p_device_id: ctx.deviceId,
           }
-          const meta = (userLookup?.user?.user_metadata || {}) as Record<string, unknown>;
-          if (meta.session_devices && typeof meta.session_devices === 'object') {
-            const nextMap = { ...(meta.session_devices as Record<string, unknown>) };
-            delete nextMap[ctx.sessionId];
-            const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(
-              ctx.authUserId,
-              {
-                user_metadata: {
-                  ...meta,
-                  session_devices: nextMap,
-                  sessions_invalidated_at: new Date().toISOString(),
-                },
-              }
-            );
-            if (updErr) {
-              return jsonResponse(
-                {
-                  success: false,
-                  error: updErr.message || 'Impossible de fermer la session côté serveur.',
-                },
-                500
-              );
-            }
-          }
+        );
+
+        if (revSessErr || !revSessRes?.success) {
+          return jsonResponse(
+            {
+              success: false,
+              error:
+                revSessRes?.error ||
+                revSessErr?.message ||
+                'Impossible de révoquer la session serveur.',
+            },
+            500
+          );
         }
 
         const { error: signOutErr } = await supabaseAdmin.auth.admin.signOut(ctx.jwt, 'local');
@@ -646,17 +594,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           return jsonResponse({ success: false, error: "Identifiant d'appareil manquant." }, 400);
         }
 
-        const { data: revokedDevRow, error: revokedLookupErr } = await supabaseAdmin
-          .from('clinic_devices')
-          .select('member_id')
-          .eq('clinic_id', ctx.clinicId)
-          .eq('device_id', targetDeviceId)
-          .maybeSingle();
-
-        if (revokedLookupErr) {
-          return jsonResponse({ success: false, error: revokedLookupErr.message }, 503);
-        }
-
         const nowIso = new Date().toISOString();
         const { error: revUpdErr } = await supabaseAdmin
           .from('clinic_devices')
@@ -668,67 +605,25 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           return jsonResponse({ success: false, error: revUpdErr.message }, 500);
         }
 
-        if (revokedDevRow?.member_id) {
-          const { data: memberRow, error: memberErr } = await supabaseAdmin
-            .from('clinic_members')
-            .select('auth_user_id')
-            .eq('clinic_id', ctx.clinicId)
-            .eq('id', revokedDevRow.member_id)
-            .maybeSingle();
-
-          if (memberErr) {
-            return jsonResponse({ success: false, error: memberErr.message }, 503);
+        const { data: revDevSessRes, error: revDevSessErr } = await supabaseAdmin.rpc(
+          'revoke_clinic_device_sessions_tx',
+          {
+            p_clinic_id: ctx.clinicId,
+            p_device_id: targetDeviceId,
           }
+        );
 
-          if (memberRow?.auth_user_id) {
-            const { data: authLookup, error: authLookupErr } =
-              await supabaseAdmin.auth.admin.getUserById(memberRow.auth_user_id);
-
-            if (authLookupErr && !isAuthUserNotFoundError(authLookupErr)) {
-              return jsonResponse(
-                {
-                  success: false,
-                  error:
-                    authLookupErr.message ||
-                    "Impossible de nettoyer les sessions associées à l'appareil révoqué.",
-                },
-                500
-              );
-            }
-
-            const meta = (authLookup?.user?.user_metadata || {}) as Record<string, unknown>;
-            if (meta.session_devices && typeof meta.session_devices === 'object') {
-              const nextMap: Record<string, unknown> = {};
-              for (const [sid, dev] of Object.entries(
-                meta.session_devices as Record<string, unknown>
-              )) {
-                if (dev !== targetDeviceId) {
-                  nextMap[sid] = dev;
-                }
-              }
-              const { error: authUpdErr } = await supabaseAdmin.auth.admin.updateUserById(
-                memberRow.auth_user_id,
-                {
-                  user_metadata: {
-                    ...meta,
-                    session_devices: nextMap,
-                    sessions_invalidated_at: nowIso,
-                  },
-                }
-              );
-              if (authUpdErr) {
-                return jsonResponse(
-                  {
-                    success: false,
-                    error:
-                      authUpdErr.message ||
-                      "Impossible de révoquer les jetons de session de l'appareil.",
-                  },
-                  500
-                );
-              }
-            }
-          }
+        if (revDevSessErr || !revDevSessRes?.success) {
+          return jsonResponse(
+            {
+              success: false,
+              error:
+                revDevSessRes?.error ||
+                revDevSessErr?.message ||
+                "Impossible de révoquer les sessions associées à l'appareil.",
+            },
+            500
+          );
         }
 
         const { error: auditErr } = await supabaseAdmin.from('clinic_audit_log').insert({
@@ -813,7 +708,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             member_id: newMemberId,
             username: cleanUsername,
             role: targetRole,
-            session_devices: {},
           },
         });
 
@@ -906,7 +800,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
         const targetAuthUserId = rpcRes.authUserId ? String(rpcRes.authUserId) : null;
         if (!isActive && targetAuthUserId) {
-          const revokeRes = await invalidateMemberAuthSessions(supabaseAdmin, targetAuthUserId, {
+          const revokeRes = await updateMemberAuthAccountState(supabaseAdmin, targetAuthUserId, {
             banUser: true,
           });
           if (!revokeRes.success && !revokeRes.notFound) {
@@ -920,8 +814,8 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             );
           }
         } else if (isActive && rpcRes.previousIsActive === false && targetAuthUserId) {
-          // Ensure pre-deactivation JWTs cannot survive reactivation; unban in Auth while wiping old sessions to force fresh login
-          const clearOldRes = await invalidateMemberAuthSessions(supabaseAdmin, targetAuthUserId, {
+          // Ensure pre-deactivation JWTs cannot survive reactivation; unban in Auth while old sessions remain revoked in clinic_member_sessions
+          const clearOldRes = await updateMemberAuthAccountState(supabaseAdmin, targetAuthUserId, {
             unbanUser: true,
           });
           if (!clearOldRes.success && !clearOldRes.notFound) {
@@ -929,7 +823,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
               {
                 success: false,
                 sessionRevocationFailed: true,
-                error: `Compte réactivé, mais échec d'invalidation des anciennes sessions (${clearOldRes.error}).`,
+                error: `Compte réactivé, mais échec de mise à jour du compte Auth (${clearOldRes.error}).`,
               },
               500
             );
@@ -992,16 +886,15 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         let linkedAuthUserId: string | null = null;
         let linkedInternalEmail: string | null = null;
 
+        const preserveCurrentSession =
+          targetUserId === ctx.memberId && ctx.sessionId ? ctx.sessionId : null;
+
         if (target.auth_user_id) {
-          const preserveCurrentSession =
-            targetUserId === ctx.memberId && ctx.sessionId ? ctx.sessionId : null;
-          const updRes = await invalidateMemberAuthSessions(
+          const updRes = await updateMemberAuthAccountState(
             supabaseAdmin,
             String(target.auth_user_id),
             {
               password: newPassword,
-              preserveSessionId: preserveCurrentSession,
-              deviceId: preserveCurrentSession ? ctx.deviceId : null,
             }
           );
           if (!updRes.success) {
@@ -1024,7 +917,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
               member_id: target.id,
               username: target.username,
               role: target.role,
-              session_devices: {},
             },
           });
           if (crErr || !created?.user) {
@@ -1047,6 +939,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             p_audit_event: 'PASSWORD_CHANGED',
             p_audit_details: `Mot de passe modifié pour @${target.username}`,
             p_mark_sessions_revoked: targetUserId !== ctx.memberId,
+            p_preserve_session_id: preserveCurrentSession,
           }
         );
 
@@ -1137,7 +1030,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         let linkedInternalEmail: string | null = null;
 
         if (target.auth_user_id) {
-          const resetRes = await invalidateMemberAuthSessions(
+          const resetRes = await updateMemberAuthAccountState(
             supabaseAdmin,
             String(target.auth_user_id),
             {
@@ -1167,8 +1060,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
               member_id: target.id,
               username: target.username,
               role: target.role,
-              session_devices: {},
-              sessions_invalidated_at: new Date().toISOString(),
             },
           });
           if (crErr || !created?.user) {
@@ -1191,6 +1082,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             p_audit_event: 'EMPLOYEE_PASSWORD_RESET',
             p_audit_details: `Mot de passe temporaire généré pour @${target.username}`,
             p_mark_sessions_revoked: true,
+            p_preserve_session_id: null,
           }
         );
 

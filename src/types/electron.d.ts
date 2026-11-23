@@ -212,10 +212,9 @@ export interface ElectronAPI {
   getClinicConnectionStatus?: () => Promise<{
     connected: boolean;
     mode: 'local' | 'remote';
-    provider?: 'local' | 'express' | 'supabase';
+    provider?: 'local' | 'express';
     backendUrl: string | null;
-    supabaseUrl?: string | null;
-    supabaseHostname?: string | null;
+    backendHostname?: string | null;
     configSource?: string | null;
     isExplicitOverride?: boolean;
     overrideReason?: string | null;
@@ -225,10 +224,10 @@ export interface ElectronAPI {
   getClinicSyncStatus?: () => Promise<{
     success: boolean;
     mode: 'local' | 'remote';
-    provider?: 'local' | 'express' | 'supabase';
+    provider?: 'local' | 'express';
     isRemote: boolean;
-    supabaseUrl?: string | null;
-    supabaseHostname?: string | null;
+    backendUrl?: string | null;
+    backendHostname?: string | null;
     configSource?: string | null;
     isExplicitOverride?: boolean;
     overrideReason?: string | null;
@@ -246,7 +245,7 @@ export interface ElectronAPI {
   }) => Promise<{ success: boolean; fallbackLocal?: boolean; storageBucket?: string; storagePath?: string; error?: string }>;
   getMedicalAttachmentUrl?: (storagePath: string) => Promise<{ success: boolean; fallbackLocal?: boolean; signedUrl?: string; expiresIn?: number; error?: string }>;
   deleteMedicalAttachment?: (storagePath: string) => Promise<{ success: boolean; error?: string }>;
-  previewSupabaseMigration?: (payload: { supabaseUrl: string; supabasePublishableKey: string }) => Promise<{
+  previewCentralMigration?: (payload: { backendUrl: string }) => Promise<{
     success: boolean;
     canMigrate?: boolean;
     conflict?: boolean;
@@ -266,9 +265,8 @@ export interface ElectronAPI {
     migrationAuthorizationToken?: string;
     error?: string;
   }>;
-  migrateToSupabase?: (payload: {
-    supabaseUrl: string;
-    supabasePublishableKey: string;
+  migrateToCentral?: (payload: {
+    backendUrl: string;
     adminUsername: string;
     adminPassword: string;
     deviceName?: string;
@@ -278,9 +276,11 @@ export interface ElectronAPI {
     conflict?: boolean;
     clinicId?: string;
     clinic?: any;
+    sessionToken?: string;
     token?: string;
     session?: any;
     backupPath?: string;
+    localBackupPath?: string;
     configPath?: string;
     migratedMembersCount?: number;
     uploadedAttachmentsCount?: number;

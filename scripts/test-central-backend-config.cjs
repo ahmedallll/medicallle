@@ -8,126 +8,110 @@ const centralConfig = require('../electron/central-config.cjs');
 const { prepareCentralConfig } = require('./prepare-central-config.cjs');
 
 console.log('===============================================================');
-console.log('   MEDIFLOW DZ — EXPRESS CENTRAL BACKEND CONFIG TEST SUITE     ');
+console.log('   MEDIFLOW DZ — CENTRAL BACKEND CONFIGURATION TEST SUITE      ');
 console.log('===============================================================');
 
 delete process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
-delete process.env.MEDIFLOW_SUPABASE_URL;
-delete process.env.MEDIFLOW_SUPABASE_PUBLISHABLE_KEY;
+delete process.env.USE_REMOTE_BACKEND;
 
-// 1. Verify no hardcoded api.mediflow.dz in electron/central-config.cjs
+// 1. Verify no hardcoded api.mediflow.dz or Supabase dependency in electron/central-config.cjs
 const configSource = fs.readFileSync(path.join(__dirname, '../electron/central-config.cjs'), 'utf8');
 assert(!configSource.includes('api.mediflow.dz'), 'electron/central-config.cjs must not contain hardcoded api.mediflow.dz');
 console.log('   ✔ PASS No hardcoded api.mediflow.dz in electron/central-config.cjs');
 
-// 2. Verify root central-backend-config.json configures the ngrok Express Central Backend
-const rootConfigPath = path.join(__dirname, '../central-backend-config.json');
-const rootConfig = JSON.parse(fs.readFileSync(rootConfigPath, 'utf8'));
-assert.strictEqual(rootConfig.provider, 'express', 'Root central-backend-config.json provider must be express');
-assert.strictEqual(
-  rootConfig.backendUrl,
-  'https://unopened-blast-tackling.ngrok-free.dev/api/central',
-  'Root central-backend-config.json must target the configured ngrok Express backend URL'
-);
-assert.strictEqual('supabaseUrl' in rootConfig, false, 'Root central-backend-config.json must not contain supabaseUrl');
-assert.strictEqual('supabasePublishableKey' in rootConfig, false, 'Root central-backend-config.json must not contain supabasePublishableKey');
-
-const devMode = centralConfig.getClinicOperatingMode({
-  isPackaged: false,
+// 2. Verify default template central-backend-config.json results in LOCAL mode (not throwing ENOTFOUND)
+const defaultMode = centralConfig.getClinicOperatingMode({
   getPath: () => os.tmpdir(),
   getAppPath: () => path.join(__dirname, '..'),
 });
-assert.strictEqual(devMode.mode, 'remote', 'Configured root Express config must resolve to remote mode');
-assert.strictEqual(devMode.isRemote, true);
-assert.strictEqual(devMode.provider, 'express');
-assert.strictEqual(devMode.backendUrl, 'https://unopened-blast-tackling.ngrok-free.dev/api/central');
-assert.strictEqual(devMode.backendHostname, 'unopened-blast-tackling.ngrok-free.dev');
-assert.strictEqual(devMode.configSource, 'development');
-assert.strictEqual(devMode.configError, null);
-console.log('   ✔ PASS Root central-backend-config.json resolves cleanly to Express REMOTE MODE');
+assert.strictEqual(defaultMode.mode, 'local', 'Default unconfigured template must resolve to LOCAL mode');
+assert.strictEqual(defaultMode.isRemote, false, 'Default unconfigured template must have isRemote === false');
+assert.strictEqual(defaultMode.provider, 'local');
+assert.strictEqual(defaultMode.backendUrl, null, 'Default unconfigured template must have backendUrl === null');
+assert.strictEqual(defaultMode.configError, null);
+console.log('   ✔ PASS Default template resolves cleanly to LOCAL MODE without fake domain');
 
-// 3. Verify valid HTTPS URL in MEDIFLOW_CENTRAL_BACKEND_URL overrides cleanly
+// 3. Verify valid HTTPS URL in MEDIFLOW_CENTRAL_BACKEND_URL resolves to REMOTE Express mode
 process.env.MEDIFLOW_CENTRAL_BACKEND_URL = 'https://central.clinic-example.dz/api/central/';
 const remoteMode = centralConfig.getClinicOperatingMode();
-assert.strictEqual(remoteMode.mode, 'remote');
-assert.strictEqual(remoteMode.isRemote, true);
+assert.strictEqual(remoteMode.mode, 'remote', 'Configured HTTPS URL must resolve to REMOTE mode');
+assert.strictEqual(remoteMode.isRemote, true, 'Configured HTTPS URL must have isRemote === true');
 assert.strictEqual(remoteMode.provider, 'express');
-assert.strictEqual(remoteMode.backendUrl, 'https://central.clinic-example.dz/api/central');
+assert.strictEqual(remoteMode.backendUrl, 'https://central.clinic-example.dz/api/central', 'Trailing slash must be normalized');
+assert.strictEqual(remoteMode.backendHostname, 'central.clinic-example.dz');
 assert.strictEqual(remoteMode.configSource, 'environment');
-console.log('   ✔ PASS Valid HTTPS backend URL env var resolves to REMOTE CLINIC MODE');
+console.log('   ✔ PASS Valid HTTPS backend URL resolves to REMOTE CLINIC MODE (express)');
 
 // 4. Verify localhost HTTP is allowed for local central server testing
 process.env.MEDIFLOW_CENTRAL_BACKEND_URL = 'http://127.0.0.1:4567/api/central/';
 const localServerMode = centralConfig.getClinicOperatingMode();
-assert.strictEqual(localServerMode.mode, 'remote');
+assert.strictEqual(localServerMode.mode, 'remote', 'Localhost HTTP central server must resolve to REMOTE mode');
 assert.strictEqual(localServerMode.provider, 'express');
-assert.strictEqual(localServerMode.backendUrl, 'http://127.0.0.1:4567/api/central');
+assert.strictEqual(localServerMode.backendUrl, 'http://127.0.0.1:4567/api/central', 'Localhost HTTP URL normalized');
 console.log('   ✔ PASS Localhost HTTP URL allowed for central server testing');
 
 // 5. Verify non-HTTPS remote domain is rejected with configError
 process.env.MEDIFLOW_CENTRAL_BACKEND_URL = 'http://insecure.clinic-example.dz/api/central';
 const insecureMode = centralConfig.getClinicOperatingMode();
-assert.strictEqual(insecureMode.mode, 'remote');
-assert.strictEqual(insecureMode.backendUrl, null);
-assert(insecureMode.configError && insecureMode.configError.includes('HTTPS is required'));
+assert.strictEqual(insecureMode.mode, 'remote', 'Invalid remote URL stays in remote mode to fail closed');
+assert.strictEqual(insecureMode.backendUrl, null, 'Insecure remote URL must not return a backendUrl');
+assert(insecureMode.configError && insecureMode.configError.includes('HTTPS'), 'Must report HTTPS requirement');
 console.log('   ✔ PASS Non-HTTPS remote URL rejected with clear error');
 
 delete process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
 
-// 6. Verify prepare-central-config.cjs validation & packaged precedence behavior
+// 6. Verify prepare-central-config.cjs validation & packaged local/remote modes
 const cfgTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mediflow-cfg-test-'));
 const fakeResourcesDir = path.join(cfgTmpDir, 'resources');
 fs.mkdirSync(fakeResourcesDir, { recursive: true });
 const origResourcesProp = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
 
 try {
-  // 6a. Missing source & env fails clearly
+  // 6a. Empty env writes intentional local config
+  const outLocal1 = path.join(cfgTmpDir, 'out-local1.json');
+  const localRes1 = prepareCentralConfig({ outPath: outLocal1, env: {} });
+  assert.strictEqual(localRes1.success, true);
+  assert.strictEqual(localRes1.mode, 'local');
+  const localWritten = JSON.parse(fs.readFileSync(outLocal1, 'utf8'));
+  assert.strictEqual(localWritten.provider, 'local');
+  assert.strictEqual(localWritten.intentionalLocalBuild, true);
+
+  // 6b. Placeholder backendUrl writes intentional local config cleanly
+  const outLocal2 = path.join(cfgTmpDir, 'out-local2.json');
+  const localRes2 = prepareCentralConfig({
+    outPath: outLocal2,
+    env: { MEDIFLOW_CENTRAL_BACKEND_URL: 'https://YOUR-REAL-BACKEND-DOMAIN/api/central' },
+  });
+  assert.strictEqual(localRes2.success, true);
+  assert.strictEqual(localRes2.mode, 'local');
+
+  // 6c. Invalid non-HTTPS or non-/api/central env URL throws
   assert.throws(
     () =>
       prepareCentralConfig({
-        outPath: path.join(cfgTmpDir, 'out1.json'),
-        sourcePath: path.join(cfgTmpDir, 'missing.json'),
-        env: {},
+        outPath: path.join(cfgTmpDir, 'out-invalid.json'),
+        env: { MEDIFLOW_CENTRAL_BACKEND_URL: 'https://central.clinic.dz/wrong-path' },
       }),
-    /manquante|non configurée/i
+    /\/api\/central/i
   );
 
-  // 6b. Placeholder backendUrl fails clearly
-  const placeholderSource = path.join(cfgTmpDir, 'placeholder.json');
-  fs.writeFileSync(
-    placeholderSource,
-    JSON.stringify({ provider: 'express', backendUrl: 'https://YOUR-REAL-BACKEND-DOMAIN/api/central' }),
-    'utf8'
-  );
-  assert.throws(
-    () =>
-      prepareCentralConfig({
-        outPath: path.join(cfgTmpDir, 'out2.json'),
-        sourcePath: placeholderSource,
-        env: {},
-      }),
-    /manquante|non configurée/i
-  );
-
-  // 6c. Default invocation reads root central-backend-config.json without requiring any env vars
+  // 6d. Valid Express URL generates production central-backend-config.json
   const prodOut = path.join(fakeResourcesDir, 'central-backend-config.json');
   const genRes = prepareCentralConfig({
     outPath: prodOut,
-    env: {},
+    env: {
+      MEDIFLOW_CENTRAL_BACKEND_URL: 'https://central.clinic-prod.dz/api/central/',
+    },
   });
   assert.strictEqual(genRes.success, true);
   assert.strictEqual(genRes.mode, 'express');
   const writtenProd = JSON.parse(fs.readFileSync(prodOut, 'utf8'));
   assert.strictEqual(writtenProd.provider, 'express');
-  assert.strictEqual(
-    writtenProd.backendUrl,
-    'https://unopened-blast-tackling.ngrok-free.dev/api/central'
-  );
-  assert.strictEqual(writtenProd.packagedBuild, true);
-  assert.strictEqual('supabaseUrl' in writtenProd, false);
-  console.log('   ✔ PASS prepare-central-config generates Express production config without Supabase env vars');
+  assert.strictEqual(writtenProd.mode, 'remote');
+  assert.strictEqual(writtenProd.backendUrl, 'https://central.clinic-prod.dz/api/central');
+  console.log('   ✔ PASS prepare-central-config validates and generates Express remote config');
 
-  // 6d. Packaged mode WITHOUT config fails closed
+  // 6e. Packaged mode WITHOUT remote config defaults cleanly to LOCAL MODE (SQLite standalone)
   Object.defineProperty(process, 'resourcesPath', {
     configurable: true,
     value: path.join(cfgTmpDir, 'empty-resources'),
@@ -137,11 +121,35 @@ try {
     getPath: () => path.join(cfgTmpDir, 'empty-userdata'),
     getAppPath: () => path.join(__dirname, '..'),
   });
-  assert(packagedEmpty.configError && packagedEmpty.configError.length > 0);
-  assert.notStrictEqual(packagedEmpty.mode, 'local');
-  console.log('   ✔ PASS Packaged app without Express config fails closed');
+  assert.strictEqual(packagedEmpty.mode, 'local', 'Packaged app without remote config must default cleanly to LOCAL MODE');
+  assert.strictEqual(packagedEmpty.isRemote, false);
+  assert.strictEqual(packagedEmpty.provider, 'local');
+  assert.strictEqual(packagedEmpty.configError, null);
+  console.log('   ✔ PASS Packaged app without remote config defaults cleanly to LOCAL MODE');
 
-  // 6e. Packaged mode WITH generated Express config loads cleanly as 'packaged'
+  // 6f. Legacy userData config from Supabase rollback resolves cleanly as unconfigured (LOCAL MODE)
+  const legacySupaUserData = path.join(cfgTmpDir, 'legacy-supa-userdata');
+  fs.mkdirSync(legacySupaUserData, { recursive: true });
+  fs.writeFileSync(
+    path.join(legacySupaUserData, 'central-backend-config.json'),
+    JSON.stringify({
+      provider: 'supabase',
+      supabaseUrl: 'https://old-proj.supabase.co',
+      supabasePublishableKey: 'sb_publishable_legacy',
+    }),
+    'utf8'
+  );
+  const legacyMode = centralConfig.getClinicOperatingMode({
+    isPackaged: true,
+    getPath: () => legacySupaUserData,
+    getAppPath: () => path.join(__dirname, '..'),
+  });
+  assert.strictEqual(legacyMode.mode, 'local');
+  assert.strictEqual(legacyMode.isRemote, false);
+  assert.strictEqual(legacyMode.configError, null);
+  console.log('   ✔ PASS Legacy Supabase userData config degrades cleanly to LOCAL MODE without crashing');
+
+  // 6g. Packaged mode WITH generated Express config enters remote express mode as 'packaged'
   Object.defineProperty(process, 'resourcesPath', {
     configurable: true,
     value: fakeResourcesDir,
@@ -153,51 +161,24 @@ try {
     getAppPath: () => path.join(__dirname, '..'),
   });
   assert.strictEqual(packagedExpress.mode, 'remote');
+  assert.strictEqual(packagedExpress.isRemote, true);
   assert.strictEqual(packagedExpress.provider, 'express');
-  assert.strictEqual(
-    packagedExpress.backendUrl,
-    'https://unopened-blast-tackling.ngrok-free.dev/api/central'
-  );
-  assert.strictEqual(packagedExpress.backendHostname, 'unopened-blast-tackling.ngrok-free.dev');
+  assert.strictEqual(packagedExpress.backendUrl, 'https://central.clinic-prod.dz/api/central');
+  assert.strictEqual(packagedExpress.backendHostname, 'central.clinic-prod.dz');
   assert.strictEqual(packagedExpress.configSource, 'packaged');
   assert.strictEqual(packagedExpress.isExplicitOverride, false);
   assert.strictEqual(packagedExpress.configError, null);
-  console.log('   ✔ PASS Packaged app loads Express config from resourcesPath cleanly');
+  console.log('   ✔ PASS Packaged app loads Express central config from resourcesPath cleanly');
 
-  // 6f. Legacy Supabase-only userData config does NOT break packaged Express config
-  const legacySupaUserDataDir = path.join(cfgTmpDir, 'legacy-supa-userdata');
-  fs.mkdirSync(legacySupaUserDataDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(legacySupaUserDataDir, 'central-backend-config.json'),
-    JSON.stringify({
-      provider: 'supabase',
-      supabaseUrl: 'https://old-project.supabase.co',
-      supabasePublishableKey: 'sb_publishable_old_key',
-    }),
-    'utf8'
-  );
-  const upgradedMode = centralConfig.getClinicOperatingMode({
-    isPackaged: true,
-    getPath: () => legacySupaUserDataDir,
-    getAppPath: () => path.join(__dirname, '..'),
-  });
-  assert.strictEqual(upgradedMode.configError, null);
-  assert.strictEqual(upgradedMode.provider, 'express');
-  assert.strictEqual(upgradedMode.configSource, 'packaged');
-  assert.strictEqual(
-    upgradedMode.backendUrl,
-    'https://unopened-blast-tackling.ngrok-free.dev/api/central'
-  );
-  console.log('   ✔ PASS Legacy Supabase userData config cleanly defers to packaged Express config');
-
-  // 6g. Conflicting unmarked Express userData config fails closed
+  // 6h. Unmarked userData config with DIFFERENT Express URL must fail closed with clear conflict error
   const conflictUserDataDir = path.join(cfgTmpDir, 'conflict-userdata');
   fs.mkdirSync(conflictUserDataDir, { recursive: true });
   fs.writeFileSync(
     path.join(conflictUserDataDir, 'central-backend-config.json'),
     JSON.stringify({
       provider: 'express',
-      backendUrl: 'https://other-clinic-server.example.dz/api/central',
+      backendUrl: 'https://stale-old-central.dz/api/central',
+      configuredAt: '2026-01-01T00:00:00.000Z',
     }),
     'utf8'
   );
@@ -206,37 +187,53 @@ try {
     getPath: () => conflictUserDataDir,
     getAppPath: () => path.join(__dirname, '..'),
   });
-  assert.strictEqual(conflictMode.backendUrl, null);
+  assert.strictEqual(conflictMode.backendUrl, null, 'Conflicting unmarked userData must NOT pick a backend URL silently');
   assert.strictEqual(conflictMode.configSource, 'conflict');
+  assert.strictEqual(conflictMode.isExplicitOverride, false);
   assert(
     conflictMode.configError &&
-      conflictMode.configError.includes('unopened-blast-tackling.ngrok-free.dev') &&
-      conflictMode.configError.includes('other-clinic-server.example.dz')
+      conflictMode.configError.includes('central.clinic-prod.dz') &&
+      conflictMode.configError.includes('stale-old-central.dz'),
+    'Conflict error must clearly report both conflicting hostnames'
   );
-  console.log('   ✔ PASS Conflicting unmarked userData Express URL fails closed with clear error');
+  console.log('   ✔ PASS Conflicting unmarked userData vs packaged Express URL fails closed with clear error');
 
-  // 6h. Explicit MediFlow writeUserCentralConfig override takes precedence safely
+  // 6i. Explicit authorized user override written by writeUserExpressConfig overrides packaged config cleanly
   const overrideUserDataDir = path.join(cfgTmpDir, 'override-userdata');
   const mockOverrideApp = {
     isPackaged: true,
     getPath: () => overrideUserDataDir,
     getAppPath: () => path.join(__dirname, '..'),
   };
-  const writeOverrideRes = centralConfig.writeUserCentralConfig(mockOverrideApp, {
-    backendUrl: 'https://custom-clinic-server.dz/api/central/',
+  const writeOverrideRes = centralConfig.writeUserExpressConfig(mockOverrideApp, {
+    backendUrl: 'https://central.clinic-migrated.dz/api/central/',
   });
   assert.strictEqual(writeOverrideRes.userOverride, true);
   assert.strictEqual(writeOverrideRes.overrideAuthorizedBy, 'mediflow-dz');
+  const overrideFileJson = JSON.parse(fs.readFileSync(writeOverrideRes.configPath, 'utf8'));
+  assert.strictEqual(overrideFileJson.userOverride, true);
+  assert.strictEqual(overrideFileJson.overrideAuthorizedBy, 'mediflow-dz');
+  assert.strictEqual(overrideFileJson.provider, 'express');
+
   const overrideMode = centralConfig.getClinicOperatingMode(mockOverrideApp);
   assert.strictEqual(overrideMode.configError, null);
   assert.strictEqual(overrideMode.mode, 'remote');
   assert.strictEqual(overrideMode.provider, 'express');
-  assert.strictEqual(overrideMode.backendUrl, 'https://custom-clinic-server.dz/api/central');
+  assert.strictEqual(overrideMode.backendUrl, 'https://central.clinic-migrated.dz/api/central');
+  assert.strictEqual(overrideMode.backendHostname, 'central.clinic-migrated.dz');
   assert.strictEqual(overrideMode.configSource, 'user_override');
   assert.strictEqual(overrideMode.isExplicitOverride, true);
-  console.log('   ✔ PASS Explicit MediFlow writeUserCentralConfig override takes precedence safely');
+  console.log('   ✔ PASS Explicit MediFlow writeUserExpressConfig override takes precedence safely');
 
-  // 6i. Explicit --offline flag produces intentionalLocalBuild that packaged mode honors
+  // 6j. Safe diagnostics expose provider/hostname/source/override cleanly
+  const safeDiag = centralConfig.getSafeConfigDiagnostics(mockOverrideApp);
+  assert.strictEqual(safeDiag.provider, 'express');
+  assert.strictEqual(safeDiag.backendHostname, 'central.clinic-migrated.dz');
+  assert.strictEqual(safeDiag.configSource, 'user_override');
+  assert.strictEqual(safeDiag.isExplicitOverride, true);
+  console.log('   ✔ PASS Safe config diagnostics expose Express provider, hostname, and source');
+
+  // 6k. Explicit --offline flag produces intentionalLocalBuild that packaged mode honors
   prepareCentralConfig({
     offline: true,
     outPath: prodOut,
@@ -251,9 +248,16 @@ try {
   assert.strictEqual(packagedOffline.provider, 'local');
   assert.strictEqual(packagedOffline.configSource, 'packaged');
   assert.strictEqual(packagedOffline.configError, null);
-  console.log('   ✔ PASS Packaged --offline build honors intentional local mode');
+
+  const offlineMigrated = centralConfig.getClinicOperatingMode(mockOverrideApp);
+  assert.strictEqual(offlineMigrated.mode, 'remote');
+  assert.strictEqual(offlineMigrated.provider, 'express');
+  assert.strictEqual(offlineMigrated.configSource, 'user_override');
+  assert.strictEqual(offlineMigrated.isExplicitOverride, true);
+  console.log('   ✔ PASS Packaged --offline build honors intentional local mode & migration overrides');
 } finally {
   delete process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
+  delete process.env.USE_REMOTE_BACKEND;
   if (origResourcesProp) {
     Object.defineProperty(process, 'resourcesPath', origResourcesProp);
   }
@@ -261,5 +265,5 @@ try {
 }
 
 console.log('===============================================================');
-console.log('   ALL EXPRESS CENTRAL CONFIG TESTS PASSED!                    ');
+console.log('   ALL CENTRAL CONFIG TESTS PASSED!                            ');
 console.log('===============================================================');

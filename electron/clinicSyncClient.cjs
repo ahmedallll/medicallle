@@ -316,7 +316,8 @@ class ClinicSyncClient {
         const licenseKey = decodeURIComponent(endpoint.slice('/clinic/info/'.length));
         return { success: true, clinic: this.inProcessBackend.getClinicPublicInfo(licenseKey) };
       }
-      switch (endpoint) {
+      const cleanPath = endpoint.split('?')[0];
+      switch (cleanPath) {
         case '/license/activate':
           return this.inProcessBackend.activateLicense(body);
         case '/license/verify':
@@ -360,6 +361,15 @@ class ClinicSyncClient {
           return this.inProcessBackend.logoutSession(token || body?.token);
         case '/records/delete':
           return this.inProcessBackend.deleteRecord(token, body?.tableName, body?.recordId);
+        case '/audit-logs': {
+          const qIdx = endpoint.indexOf('?limit=');
+          const limitVal = qIdx !== -1 ? Number(endpoint.slice(qIdx + 7)) || 50 : 50;
+          return this.inProcessBackend.getAuditLogs(token, limitVal);
+        }
+        case '/migration/preview':
+          return this.inProcessBackend.previewLocalMigration(body);
+        case '/migration/execute':
+          return this.inProcessBackend.executeLocalMigration(body);
         case '/health':
           return { status: 'ok', time: new Date().toISOString() };
         default:
@@ -885,6 +895,253 @@ class ClinicSyncClient {
 
   async checkHealth() {
     return this.makeRequest('/health', 'GET');
+  }
+
+  async getAuditLogs(token, limit = 50) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 500);
+    return this.makeRequest(`/audit-logs?limit=${safeLimit}`, 'GET', null, token || this.currentSession?.token);
+  }
+
+  async previewLocalClinicMigration({ backendUrl, licenseKey } = {}) {
+    const centralConfig = require('./central-config.cjs');
+    const cleanKey = String(licenseKey || '').trim().toUpperCase();
+    if (!cleanKey) {
+      return { success: false, error: 'Clé de licence requise pour vérifier la migration.' };
+    }
+
+    let targetClient = this;
+    if (backendUrl && String(backendUrl).trim()) {
+      const normalizedUrl = centralConfig.normalizeBackendUrl(backendUrl);
+      targetClient = new ClinicSyncClient({
+        backendUrl: normalizedUrl,
+        localDatabase: this.localDatabase,
+        deviceId: this.deviceId,
+      });
+    } else if (!this.backendUrl && !this.inProcessBackend) {
+      return { success: false, error: 'URL du serveur central Express requise (/api/central).' };
+    }
+
+    let localSummary = null;
+    try {
+      const localRes = this.localDatabase?.getDatabase?.();
+      const d = localRes?.data || {};
+      localSummary = {
+        clinicName: d.settings?.clinicName || '',
+        patientsCount: Array.isArray(d.patients) ? d.patients.length : 0,
+        consultationsCount: Array.isArray(d.consultations) ? d.consultations.length : 0,
+        prescriptionsCount: Array.isArray(d.prescriptions) ? d.prescriptions.length : 0,
+        appointmentsCount: Array.isArray(d.appointments) ? d.appointments.length : 0,
+        attachmentsCount: Array.isArray(d.medicalAttachments) ? d.medicalAttachments.length : 0,
+        usersCount: Array.isArray(d.users) ? d.users.length : 0,
+      };
+    } catch {}
+
+    const previewRes = await targetClient.makeRequest('/migration/preview', 'POST', {
+      licenseKey: cleanKey,
+      deviceId: this.deviceId,
+    });
+
+    if (!previewRes || typeof previewRes !== 'object') {
+      return previewRes;
+    }
+
+    return {
+      ...previewRes,
+      licenseKey: cleanKey,
+      licenseValid: Boolean(previewRes.canMigrate),
+      localSummary: previewRes.localSummary || localSummary,
+    };
+  }
+
+  async migrateLocalClinicToCentral({
+    backendUrl,
+    appInstance,
+    userDataDir,
+    backupDir,
+    licenseKey,
+    adminUsername,
+    adminPassword,
+    deviceName,
+    migrationAuthorizationToken,
+    simulateBackupFailure = false,
+  } = {}) {
+    const centralConfig = require('./central-config.cjs');
+    const auth = require('./auth.cjs');
+    const os = require('os');
+
+    const cleanKey = String(licenseKey || '').trim().toUpperCase();
+    const cleanUsername = String(adminUsername || '').trim().toLowerCase();
+    if (!cleanKey) {
+      return { success: false, error: 'Clé de licence requise.' };
+    }
+    if (!cleanUsername || !adminPassword) {
+      return { success: false, error: 'Identifiant et mot de passe administrateur locaux requis.' };
+    }
+
+    let normalizedUrl = this.backendUrl || null;
+    if (backendUrl && String(backendUrl).trim()) {
+      normalizedUrl = centralConfig.normalizeBackendUrl(backendUrl);
+    } else if (!normalizedUrl && !this.inProcessBackend) {
+      return { success: false, error: 'URL du serveur central Express requise (/api/central).' };
+    }
+
+    const db = this.localDatabase?.getDbInstance?.();
+    if (!db) {
+      return { success: false, error: 'Base de données SQLite locale indisponible.' };
+    }
+
+    // 1. Verify Admin credentials locally against SQLite user_credentials
+    const adminRow = db
+      .prepare('SELECT id, username, display_name, role, is_active FROM users WHERE LOWER(username) = ? LIMIT 1')
+      .get(cleanUsername);
+    if (!adminRow || adminRow.role !== 'ADMIN' || adminRow.is_active === 0) {
+      return { success: false, error: 'Compte administrateur local introuvable ou désactivé.' };
+    }
+    const adminCred = db
+      .prepare('SELECT password_hash, salt FROM user_credentials WHERE user_id = ? LIMIT 1')
+      .get(adminRow.id);
+    if (!adminCred || !adminCred.password_hash || !adminCred.salt) {
+      return { success: false, error: 'Identifiants locaux introuvables pour cet administrateur.' };
+    }
+    const computedHash = auth.hashPassword(adminPassword, adminCred.salt);
+    if (!auth.safeCompareHashes(computedHash, adminCred.password_hash)) {
+      return { success: false, error: 'Mot de passe administrateur incorrect.' };
+    }
+
+    // 2. Mandatory automatic local backup before migrating
+    let backupRes = { success: true, backupPath: null };
+    if (typeof this.localDatabase.createLocalClinicResetBackup === 'function') {
+      backupRes = this.localDatabase.createLocalClinicResetBackup({
+        userDataDir:
+          userDataDir ||
+          (appInstance && typeof appInstance.getPath === 'function' ? appInstance.getPath('userData') : os.tmpdir()),
+        backupDir,
+        deviceId: this.deviceId,
+        simulateBackupFailure: Boolean(simulateBackupFailure),
+      });
+      if (!backupRes || !backupRes.success) {
+        return {
+          success: false,
+          isBackupError: true,
+          error:
+            backupRes?.error ||
+            'Échec de la sauvegarde locale automatique. Migration annulée par sécurité.',
+        };
+      }
+    }
+
+    // 3. Export complete local SQLite data + users & credentials
+    const localDbRes = this.localDatabase.getDatabase();
+    if (!localDbRes || !localDbRes.success || !localDbRes.data) {
+      return { success: false, error: 'Impossible de lire les données de la clinique locale.' };
+    }
+
+    const userRows = db.prepare(`
+      SELECT u.id, u.username, u.display_name, u.role, u.is_active, u.created_at, u.data,
+             c.password_hash, c.salt
+      FROM users u
+      JOIN user_credentials c ON u.id = c.user_id
+    `).all();
+
+    const usersWithCredentials = userRows.map((row) => {
+      let parsedData = {};
+      try {
+        if (row.data) parsedData = JSON.parse(row.data);
+      } catch {}
+      return {
+        id: row.id,
+        username: row.username,
+        displayName: parsedData.displayName || row.display_name,
+        role: row.role,
+        isActive: row.is_active !== 0,
+        mustChangePassword: Boolean(parsedData.mustChangePassword),
+        createdAt: row.created_at,
+        passwordHash: row.password_hash,
+        salt: row.salt,
+      };
+    });
+
+    const targetClient =
+      normalizedUrl && normalizedUrl !== this.backendUrl
+        ? new ClinicSyncClient({
+            backendUrl: normalizedUrl,
+            localDatabase: this.localDatabase,
+            deviceId: this.deviceId,
+          })
+        : this;
+
+    // If no token supplied yet, fetch preview first
+    let effectiveMigToken = migrationAuthorizationToken;
+    if (!effectiveMigToken) {
+      const preview = await targetClient.previewLocalClinicMigration({
+        backendUrl: normalizedUrl,
+        licenseKey: cleanKey,
+      });
+      if (!preview || !preview.success || !preview.canMigrate) {
+        return preview || { success: false, error: 'Échec de vérification préalable de la migration.' };
+      }
+      effectiveMigToken = preview.migrationAuthorizationToken;
+    }
+
+    const settings = localDbRes.data.settings || {};
+    const migrateRes = await targetClient.makeRequest('/migration/execute', 'POST', {
+      licenseKey: cleanKey,
+      clinic: {
+        clinicName: settings.clinicName,
+        doctorName: settings.doctorName,
+        specialty: settings.specialty,
+      },
+      admin: {
+        username: cleanUsername,
+      },
+      usersWithCredentials,
+      databaseData: localDbRes.data,
+      deviceId: this.deviceId,
+      deviceName: deviceName || os.hostname() || 'Poste Principal',
+      migrationAuthorizationToken: effectiveMigToken,
+    });
+
+    if (!migrateRes || !migrateRes.success) {
+      return migrateRes || { success: false, error: 'Échec de migration vers le serveur central.' };
+    }
+
+    // 4. Persist Express Remote Clinic mode config + sync version + clinic binding locally
+    let writtenConfigPath = null;
+    if (normalizedUrl && appInstance) {
+      const cfgWrite = centralConfig.writeUserExpressConfig(appInstance, {
+        backendUrl: normalizedUrl,
+        overrideReason: 'mediflow_local_to_express_migration',
+      });
+      writtenConfigPath = cfgWrite?.configPath || null;
+      this.backendUrl = normalizedUrl;
+    }
+
+    if (Number.isInteger(migrateRes.version)) {
+      this.setCentralSyncVersion(migrateRes.version);
+    } else {
+      this.setCentralSyncVersion(1);
+    }
+    this.persistLocalClinicRecord(migrateRes.clinic, cleanKey);
+    this.currentSession = {
+      token: migrateRes.sessionToken,
+      user: migrateRes.user,
+      clinic: migrateRes.clinic,
+    };
+
+    const resolvedBackupPath = backupRes?.sqliteBackupPath || backupRes?.jsonBackupPath || null;
+    const attachmentsCount = Array.isArray(localDbRes.data.medicalAttachments)
+      ? localDbRes.data.medicalAttachments.length
+      : 0;
+
+    return {
+      ...migrateRes,
+      backupPath: resolvedBackupPath,
+      localBackupPath: resolvedBackupPath,
+      configPath: writtenConfigPath,
+      migratedMembersCount: usersWithCredentials.length,
+      uploadedAttachmentsCount: attachmentsCount,
+      backendUrl: normalizedUrl,
+    };
   }
 }
 

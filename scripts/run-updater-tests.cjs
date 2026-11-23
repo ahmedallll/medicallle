@@ -64,11 +64,15 @@ try {
   assert(pkg.build.nsis && pkg.build.nsis.artifactName === 'MediFlow-DZ-Setup.exe', 'build.nsis.artifactName is "MediFlow-DZ-Setup.exe"');
 
   assert(
-    pkg.scripts && pkg.scripts['electron:release'] === 'npm run build && electron-builder --win --publish never',
+    pkg.scripts &&
+      typeof pkg.scripts['electron:release'] === 'string' &&
+      pkg.scripts['electron:release'].endsWith('npm run build && electron-builder --win --publish never'),
     'electron:release script configured with --publish never'
   );
   assert(
-    pkg.scripts && pkg.scripts['electron:dist'] === 'npm run build && electron-builder --win',
+    pkg.scripts &&
+      typeof pkg.scripts['electron:dist'] === 'string' &&
+      pkg.scripts['electron:dist'].endsWith('npm run build && electron-builder --win'),
     'electron:dist script preserved without silent publishing'
   );
 

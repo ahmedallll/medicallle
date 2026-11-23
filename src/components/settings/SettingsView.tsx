@@ -63,21 +63,6 @@ import {
   getSpecialtyDisplayLabel,
 } from '../../constants/medicalSpecialties';
 
-function isClientSecretSupabaseKey(key: string): boolean {
-  const trimmed = key.trim();
-  if (!trimmed) return false;
-  if (/^sb_secret_/i.test(trimmed) || /service_role/i.test(trimmed)) return true;
-  const parts = trimmed.split('.');
-  if (parts.length === 3) {
-    try {
-      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-      const payload = JSON.parse(atob(b64));
-      if (payload?.role === 'service_role') return true;
-    } catch {}
-  }
-  return false;
-}
-
 export const SettingsView: React.FC = () => {
   const { t, language, setLanguage, dir } = useTranslation();
   const { role, currentUser: authUser } = useAuth();
@@ -149,19 +134,18 @@ export const SettingsView: React.FC = () => {
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoSuccessMessage, setLogoSuccessMessage] = useState<string | null>(null);
 
-  // Cloud Sync & Local-to-Supabase Migration state
+  // Express Central Server Sync & Local-to-Central Migration state
   const [cloudSyncStatus, setCloudSyncStatus] = useState<{
     mode: 'local' | 'remote';
-    provider?: 'local' | 'express' | 'supabase';
+    provider?: 'local' | 'express';
     isRemote: boolean;
-    supabaseUrl?: string | null;
-    supabaseHostname?: string | null;
+    backendUrl?: string | null;
+    backendHostname?: string | null;
     configSource?: string | null;
     isExplicitOverride?: boolean;
     pendingCount: number;
   } | null>(null);
-  const [migSupabaseUrl, setMigSupabaseUrl] = useState('');
-  const [migSupabaseKey, setMigSupabaseKey] = useState('');
+  const [migBackendUrl, setMigBackendUrl] = useState('');
   const [migPreviewLoading, setMigPreviewLoading] = useState(false);
   const [migPreviewError, setMigPreviewError] = useState<string | null>(null);
   const [migPreviewResult, setMigPreviewResult] = useState<{
@@ -201,8 +185,8 @@ export const SettingsView: React.FC = () => {
           mode: res.mode,
           provider: res.provider,
           isRemote: res.isRemote,
-          supabaseUrl: res.supabaseUrl,
-          supabaseHostname: res.supabaseHostname || null,
+          backendUrl: res.backendUrl || null,
+          backendHostname: res.backendHostname || null,
           configSource: res.configSource || null,
           isExplicitOverride: Boolean(res.isExplicitOverride),
           pendingCount: res.pendingCount,
@@ -487,82 +471,75 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handlePreviewSupabaseMigration = async () => {
+  const handlePreviewCentralMigration = async () => {
     setMigPreviewError(null);
     setMigExecuteError(null);
     setMigExecuteResult(null);
     setMigPreviewResult(null);
 
-    const url = migSupabaseUrl.trim();
-    const key = migSupabaseKey.trim();
-    if (!url || !key) {
-      setMigPreviewError(t('settings.supabaseFieldsRequired', 'Veuillez saisir l’URL du projet Supabase et sa clé publique (Publishable Key).'));
+    const url = migBackendUrl.trim();
+    if (!url) {
+      setMigPreviewError(t('settings.centralUrlRequired', 'Veuillez saisir l’URL du serveur central Express (ex: https://central.votre-clinique.dz/api/central).'));
       return;
     }
-    if (isClientSecretSupabaseKey(key)) {
-      setMigPreviewError(t('settings.supabaseSecretKeyForbidden', 'Sécurité : ne saisissez jamais une clé secrète (sb_secret_ ou service_role) dans l’application. Utilisez uniquement la clé publique (Publishable Key).'));
-      return;
-    }
-    if (!window.electronAPI?.previewSupabaseMigration) {
+    if (!window.electronAPI?.previewCentralMigration) {
       setMigPreviewError(t('settings.electronOnlyAction', 'Cette action est uniquement disponible dans l’application de bureau.'));
       return;
     }
 
     setMigPreviewLoading(true);
     try {
-      const res = await window.electronAPI.previewSupabaseMigration({
-        supabaseUrl: url,
-        supabasePublishableKey: key,
+      const res = await window.electronAPI.previewCentralMigration({
+        backendUrl: url,
       });
       if (!res?.success) {
-        setMigPreviewError(res?.error || t('settings.supabasePreviewFailed', 'Impossible d’analyser la migration Supabase.'));
+        setMigPreviewError(res?.error || t('settings.centralPreviewFailed', 'Impossible d’analyser la migration vers le serveur central.'));
         return;
       }
       setMigPreviewResult(res);
     } catch (err: any) {
-      setMigPreviewError(err?.message || t('settings.supabasePreviewFailed', 'Impossible d’analyser la migration Supabase.'));
+      setMigPreviewError(err?.message || t('settings.centralPreviewFailed', 'Impossible d’analyser la migration vers le serveur central.'));
     } finally {
       setMigPreviewLoading(false);
     }
   };
 
-  const handleExecuteSupabaseMigration = async (e: React.FormEvent) => {
+  const handleExecuteCentralMigration = async (e: React.FormEvent) => {
     e.preventDefault();
     setMigExecuteError(null);
 
     if (!migAdminUsername.trim() || !migAdminPassword) {
-      setMigExecuteError(t('settings.supabaseAdminCredsRequired', 'Veuillez confirmer l’identifiant et le mot de passe administrateur.'));
+      setMigExecuteError(t('settings.centralAdminCredsRequired', 'Veuillez confirmer l’identifiant et le mot de passe administrateur.'));
       return;
     }
-    if (!window.electronAPI?.migrateToSupabase) {
+    if (!window.electronAPI?.migrateToCentral) {
       setMigExecuteError(t('settings.electronOnlyAction', 'Cette action est uniquement disponible dans l’application de bureau.'));
       return;
     }
 
     setMigExecuting(true);
     try {
-      const res = await window.electronAPI.migrateToSupabase({
-        supabaseUrl: migSupabaseUrl.trim(),
-        supabasePublishableKey: migSupabaseKey.trim(),
+      const res = await window.electronAPI.migrateToCentral({
+        backendUrl: migBackendUrl.trim(),
         adminUsername: migAdminUsername.trim(),
         adminPassword: migAdminPassword,
         migrationAuthorizationToken: migPreviewResult?.migrationAuthorizationToken,
       });
       if (!res?.success) {
-        setMigExecuteError(res?.error || t('settings.supabaseMigrationFailed', 'Échec de la migration vers Supabase.'));
+        setMigExecuteError(res?.error || t('settings.centralMigrationFailed', 'Échec de la migration vers le serveur central.'));
         return;
       }
       setMigExecuteResult(res);
       setMigAdminPassword('');
       setCloudSyncStatus({
         mode: 'remote',
-        provider: 'supabase',
+        provider: 'express',
         isRemote: true,
-        supabaseUrl: migSupabaseUrl.trim(),
+        backendUrl: migBackendUrl.trim(),
         pendingCount: 0,
       });
     } catch (err: any) {
-      setMigExecuteError(err?.message || t('settings.supabaseMigrationFailed', 'Échec de la migration vers Supabase.'));
+      setMigExecuteError(err?.message || t('settings.centralMigrationFailed', 'Échec de la migration vers le serveur central.'));
     } finally {
       setMigExecuting(false);
     }
@@ -1420,12 +1397,12 @@ export const SettingsView: React.FC = () => {
                 <div>
                   <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-2">
                     <CloudUpload className="w-4 h-4" />
-                    {t('settings.supabaseMigrationTitle', 'Synchronisation Cloud Supabase & Migration Multi-Postes')}
+                    {t('settings.centralMigrationTitle', 'Synchronisation Serveur Central & Migration Multi-Postes')}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     {t(
-                      'settings.supabaseMigrationDesc',
-                      'Migrez votre base locale existante vers votre projet Supabase en préservant tous les dossiers, comptes et pièces jointes (une sauvegarde locale automatique est créée avant toute opération).'
+                      'settings.centralMigrationDesc',
+                      'Migrez votre base SQLite locale existante vers votre serveur central Express en préservant tous les dossiers, comptes et pièces jointes (une sauvegarde locale automatique est créée avant toute opération).'
                     )}
                   </p>
                 </div>
@@ -1433,92 +1410,76 @@ export const SettingsView: React.FC = () => {
                 {cloudSyncStatus && (
                   <span
                     className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
-                      cloudSyncStatus.provider === 'supabase'
+                      cloudSyncStatus.provider === 'express'
                         ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
                     }`}
                   >
                     <Cloud className="w-3.5 h-3.5" />
                     <span>
-                      {cloudSyncStatus.provider === 'supabase'
-                        ? t('settings.supabaseModeConnected', 'Mode Cloud Supabase actif')
-                        : t('settings.supabaseModeLocal', 'Mode Local (Hors-ligne)')}
+                      {cloudSyncStatus.provider === 'express'
+                        ? t('settings.centralModeConnected', 'Mode Serveur Central actif')
+                        : t('settings.centralModeLocal', 'Mode Local (Hors-ligne)')}
                     </span>
                   </span>
                 )}
               </div>
 
-              {cloudSyncStatus?.provider === 'supabase' && cloudSyncStatus.supabaseUrl && !migExecuteResult && (
+              {cloudSyncStatus?.provider === 'express' && cloudSyncStatus.backendUrl && !migExecuteResult && (
                 <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-3">
                   <div>
                     <div className="font-bold">
-                      {t('settings.supabaseAlreadyConnected', 'Ce cabinet est déjà connecté à Supabase Cloud.')}
+                      {t('settings.centralAlreadyConnected', 'Ce cabinet est déjà connecté au serveur central Express.')}
                     </div>
                     <div dir="ltr" className="text-[11px] font-mono opacity-80 mt-0.5">
-                      {cloudSyncStatus.supabaseHostname || cloudSyncStatus.supabaseUrl}
+                      {cloudSyncStatus.backendHostname || cloudSyncStatus.backendUrl}
                       {cloudSyncStatus.configSource ? ` • ${cloudSyncStatus.configSource}` : ''}
                       {cloudSyncStatus.isExplicitOverride ? ' (override)' : ''}
                     </div>
                   </div>
                   {cloudSyncStatus.pendingCount > 0 && (
                     <span className="px-2 py-1 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 font-bold text-[11px]">
-                      {cloudSyncStatus.pendingCount} {t('settings.supabasePendingSyncCount', 'en attente')}
+                      {cloudSyncStatus.pendingCount} {t('settings.centralPendingSyncCount', 'en attente')}
                     </span>
                   )}
                 </div>
               )}
 
-              {(!cloudSyncStatus || cloudSyncStatus.provider !== 'supabase' || migExecuteResult) && (
+              {(!cloudSyncStatus || cloudSyncStatus.provider !== 'express' || migExecuteResult) && (
                 <div className="space-y-4">
-                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                  <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60 flex items-start gap-2 text-xs text-indigo-800 dark:text-indigo-300">
                     <Lock className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       {t(
-                        'settings.supabasePublicKeyNotice',
-                        'Sécurité : utilisez uniquement l’URL du projet et la clé publique (Publishable / anon key). Ne collez jamais votre clé secret / service_role ici.'
+                        'settings.centralUrlNotice',
+                        'Indiquez l’URL HTTPS de votre serveur central Express se terminant par /api/central (ex. https://central.votre-clinique.dz/api/central).'
                       )}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        {t('settings.supabaseUrlLabel', 'URL du projet Supabase')}
-                      </label>
-                      <input
-                        type="url"
-                        dir="ltr"
-                        value={migSupabaseUrl}
-                        onChange={(e) => setMigSupabaseUrl(e.target.value)}
-                        placeholder="https://votre-projet.supabase.co"
-                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        {t('settings.supabasePublishableKeyLabel', 'Clé publique Supabase (Publishable Key)')}
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={migSupabaseKey}
-                        onChange={(e) => setMigSupabaseKey(e.target.value)}
-                        placeholder="sb_publishable_..."
-                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono"
-                      />
-                    </div>
+                  <div className="text-xs">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {t('settings.centralUrlLabel', 'URL du serveur central Express')}
+                    </label>
+                    <input
+                      type="url"
+                      dir="ltr"
+                      value={migBackendUrl}
+                      onChange={(e) => setMigBackendUrl(e.target.value)}
+                      placeholder="https://central.votre-clinique.dz/api/central"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono"
+                    />
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       disabled={migPreviewLoading || migExecuting}
-                      onClick={handlePreviewSupabaseMigration}
+                      onClick={handlePreviewCentralMigration}
                       className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
                     >
                       {migPreviewLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
-                      {t('settings.supabasePreviewBtn', 'Prévisualiser la migration')}
+                      {t('settings.centralPreviewBtn', 'Prévisualiser la migration')}
                     </button>
                   </div>
 
@@ -1574,16 +1535,16 @@ export const SettingsView: React.FC = () => {
                       {migPreviewResult.conflict && (
                         <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold">
                           {t(
-                            'settings.supabaseClinicConflict',
-                            'Conflit détecté : un cabinet existe déjà dans ce projet Supabase pour cette clé de licence. Connectez cet ordinateur comme poste employé depuis l’écran d’activation au lieu d’écraser le cloud.'
+                            'settings.centralClinicConflict',
+                            'Conflit détecté : un cabinet existe déjà sur ce serveur central pour cette clé de licence. Connectez cet ordinateur comme poste employé depuis l’écran d’activation au lieu d’écraser le serveur.'
                           )}
                         </div>
                       )}
 
                       {migPreviewResult.canMigrate && !migExecuteResult && (
-                        <form onSubmit={handleExecuteSupabaseMigration} className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+                        <form onSubmit={handleExecuteCentralMigration} className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700">
                           <div className="font-bold text-slate-800 dark:text-slate-200">
-                            {t('settings.supabaseConfirmAdminTitle', 'Confirmation de l’administrateur pour lancer la migration')}
+                            {t('settings.centralConfirmAdminTitle', 'Confirmation de l’administrateur pour lancer la migration')}
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
@@ -1624,7 +1585,7 @@ export const SettingsView: React.FC = () => {
                             className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
                           >
                             {migExecuting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
-                            {t('settings.supabaseExecuteBtn', 'Migrer vers Supabase Cloud')}
+                            {t('settings.centralExecuteBtn', 'Migrer vers le serveur central')}
                           </button>
                         </form>
                       )}
@@ -1635,11 +1596,11 @@ export const SettingsView: React.FC = () => {
                     <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 space-y-2">
                       <div className="font-extrabold flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>{t('settings.supabaseMigrationSuccess', 'Migration vers Supabase Cloud terminée avec succès !')}</span>
+                        <span>{t('settings.centralMigrationSuccess', 'Migration vers le serveur central terminée avec succès !')}</span>
                       </div>
                       <div className="text-[11px] space-y-1">
                         <div>
-                          {t('settings.supabaseMigratedUsers', 'Comptes migrés')} : <strong>{migExecuteResult.migratedMembersCount ?? 0}</strong> · {t('settings.supabaseUploadedAttachments', 'Pièces jointes envoyées')} : <strong>{migExecuteResult.uploadedAttachmentsCount ?? 0}</strong>
+                          {t('settings.centralMigratedUsers', 'Comptes migrés')} : <strong>{migExecuteResult.migratedMembersCount ?? 0}</strong> · {t('settings.centralUploadedAttachments', 'Pièces jointes transférées')} : <strong>{migExecuteResult.uploadedAttachmentsCount ?? 0}</strong>
                         </div>
                         {migExecuteResult.backupPath && (
                           <div dir="ltr" className="font-mono opacity-80 break-all">
@@ -1653,7 +1614,7 @@ export const SettingsView: React.FC = () => {
                         className="mt-1 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
-                        {t('settings.supabaseReloadCloudBtn', 'Redémarrer la session en Mode Cloud')}
+                        {t('settings.centralReloadBtn', 'Redémarrer la session en Mode Serveur Central')}
                       </button>
                     </div>
                   )}

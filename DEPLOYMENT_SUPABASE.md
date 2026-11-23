@@ -53,45 +53,70 @@ Réponse attendue : `{"status":"ok","provider":"supabase","time":"..."}`.
 
 ---
 
-## 3. Vérification de l'isolation multi-locataires (RLS)
+## 3. Vérification de l'isolation multi-locataires (RLS) et des tests de sécurité
 
-1. Ouvrez **SQL Editor** dans votre Supabase Dashboard.
-2. Copiez et exécutez le contenu de `supabase/tests/rls_isolation_test.sql`.
+1. Ouvrez **SQL Editor** dans votre Supabase Dashboard (ou utilisez un rôle administrateur dans une transaction annulée).
+2. Exécutez le contenu de `supabase/tests/rls_isolation_test.sql`.
 3. Le script s'exécute dans une transaction annulée en fin de test (`ROLLBACK`) et vérifie :
-   - Blocage complet de `anon` sur toutes les tables cliniques et du bucket `clinic-attachments`.
+   - Blocage complet de `anon` sur toutes les tables cliniques, `clinic_member_sessions` et le bucket `clinic-attachments`.
    - Aucune fuite de données entre Clinique A et Clinique B sous rôle `authenticated`.
-   - Blocage des écritures client directes (`INSERT`/`UPDATE`/`DELETE`) sur les tables protégées (toutes les mutations passent par les Edge Functions et les RPC `SECURITY DEFINER`).
-   - Restriction des colonnes sensibles (`legacy_password_hash`, `legacy_password_salt`, `internal_auth_email`) sur `clinic_members`.
+   - Validation obligatoire de l'appareil actif lié au membre (`clinic_devices`) dans les 5 fonctions RLS (`current_clinic_id`, `current_member_id`, `current_member_role`, `is_active_clinic_member`, `is_clinic_admin`) : blocage immédiat d'un poste révoqué, inactif ou réaffecté à un autre employé.
+   - Blocage des écritures client directes et restriction des colonnes sensibles (`legacy_password_hash`, `legacy_password_salt`, `internal_auth_email`) sur `clinic_members`.
+
+Pour exécuter la validation complète en local et contre un environnement de staging Supabase :
+
+```bash
+npm install
+npm run lint
+npm run typecheck:supabase
+npm run test:users
+npm run test:clinic-licensing
+npm run test:supabase
+npm run test:supabase-session-security
+npm run test:three-computers
+
+# Test multi-postes sur un projet Supabase Staging réel (affiche SKIPPED si les variables sont absentes)
+export MEDIFLOW_STAGING_SUPABASE_URL="https://<STAGING_PROJECT_REF>.supabase.co"
+export MEDIFLOW_STAGING_SUPABASE_PUBLISHABLE_KEY="sb_publishable_..."
+export MEDIFLOW_STAGING_LICENSE_KEY="MFDZ-STAGING-..."
+npm run test:supabase-multidevice
+```
 
 ---
 
 ## 4. Configuration et empaquetage de l'application Windows Electron
 
-> Ne modifiez plus manuellement `central-backend-config.json` avec vos valeurs de production dans Git. L'empaquetage de production génère automatiquement `build-resources/central-backend-config.json` à partir des variables d'environnement et l'embarque comme ressource dans l'installateur Windows.
+> Ne modifiez plus manuellement `central-backend-config.json` avec vos valeurs de production dans Git. L'empaquetage de production génère automatiquement `build-resources/central-backend-config.json` lors de la phase de préparation avant de compiler et créer l'installateur Windows.
 
-Les installateurs empaquetés (`isPackaged === true`) échouent de façon sécurisée (**fail-closed**) si aucune configuration Supabase valide n'est embarquée (ils ne basculent jamais silencieusement en Mode Local SQLite). Pour générer explicitement une version mono-poste hors-ligne, utilisez les scripts `:local`.
-
-### Empaquetage Production Multi-Postes (Supabase Cloud)
+### Empaquetage Production Multi-Postes (Supabase Cloud / Staging)
 
 ```bash
 export MEDIFLOW_SUPABASE_URL="https://<PROJECT_REF>.supabase.co"
 export MEDIFLOW_SUPABASE_PUBLISHABLE_KEY="sb_publishable_..."
 
 npm install
+npm run lint
+npm run typecheck:supabase
 npm run test:central-config
 npm run test:supabase
-npm run electron:dist
+npm run test:supabase-session-security
+node scripts/prepare-supabase-config.cjs
+npm run build
+npx electron-builder --win
 ```
 
-Ce flux exécute `scripts/prepare-supabase-config.cjs`, valide les valeurs publiques (refuse les placeholders, HTTP non-HTTPS et toute clé `sb_secret_` / `service_role`), écrit `build-resources/central-backend-config.json` (ignoré par Git), compile l'application puis crée `release/MediFlow-DZ-Setup.exe`.
+Ce flux exécute `scripts/prepare-supabase-config.cjs`, valide les valeurs publiques (refuse les placeholders, HTTP non-HTTPS et toute clé `sb_secret_` / `service_role`), écrit `build-resources/central-backend-config.json` (ignoré par Git), compile l'application puis génère `release/MediFlow-DZ-Setup.exe`.
 
-### Empaquetage Explicite Hors-Ligne (Mono-Poste Local)
+### Empaquetage Mode Express / Hors-Ligne
 
 ```bash
+# Mode local SQLite hors-ligne autonome :
 npm run electron:dist:local
-```
 
-Génère `{ "provider": "local", "intentionalLocalBuild": true }` via `--offline`.
+# Mode serveur central Express :
+export MEDIFLOW_CENTRAL_BACKEND_URL="https://<YOUR_CENTRAL_SERVER>/api/central"
+npm run electron:dist
+```
 
 ---
 

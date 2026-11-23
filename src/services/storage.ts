@@ -2242,7 +2242,7 @@ export class StorageRepository {
             if (!uploadRes.success) {
               return {
                 success: false,
-                error: uploadRes.error || 'Échec du téléversement sécurisé vers Supabase Storage.',
+                error: uploadRes.error || 'Échec du téléversement de la pièce jointe médicale.',
               };
             }
             const { dataUrl: _omitInline, ...rest } = persistedAttachment;
