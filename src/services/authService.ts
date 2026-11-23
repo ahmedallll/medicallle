@@ -3,8 +3,9 @@
  * Unified authentication interface bridging Electron IPC and Web Browser fallback.
  */
 
-import { UserRole, UserAccount, PaperSize } from '../types';
+import { UserRole, UserAccount, PaperSize, PermissionMap } from '../types';
 import { StorageRepository } from './storage';
+import { resolveEffectivePermissions, isValidRole, sanitizePermissionOverrides } from './permissions';
 
 export interface UserSession {
   token: string;
@@ -12,6 +13,9 @@ export interface UserSession {
   username: string;
   displayName: string;
   role: UserRole;
+  permissions?: PermissionMap;
+  effectivePermissions?: Record<string, boolean>;
+  isClinicOwner?: boolean;
   isLocked: boolean;
   lastActivityAt: string;
 }
@@ -239,6 +243,9 @@ export class AuthService {
         username: payload.admin.username.trim().toLowerCase(),
         displayName: payload.admin.fullName.trim(),
         role: 'ADMIN',
+        permissions: {},
+        effectivePermissions: resolveEffectivePermissions('ADMIN'),
+        isClinicOwner: true,
         isActive: true,
         createdAt: now,
       };
@@ -249,6 +256,8 @@ export class AuthService {
           username: adminUser.username,
           displayName: adminUser.displayName,
           role: 'ADMIN',
+          permissions: {},
+          isClinicOwner: true,
           isActive: true,
           createdAt: now,
           password: payload.admin.password, // In browser demo mode
@@ -263,6 +272,9 @@ export class AuthService {
         username: adminUser.username,
         displayName: adminUser.displayName,
         role: 'ADMIN',
+        permissions: {},
+        effectivePermissions: resolveEffectivePermissions('ADMIN'),
+        isClinicOwner: true,
         isLocked: false,
         lastActivityAt: now,
       };
@@ -316,12 +328,18 @@ export class AuthService {
 
       const mustChange = Boolean(match.mustChangePassword);
       const token = mustChange ? `sess_temp_${Date.now()}` : `sess_web_${Date.now()}`;
+      const matchRole: UserRole = isValidRole(match.role) ? match.role : 'SECRETARY';
+      const matchPerms = sanitizePermissionOverrides(match.permissions);
+      const effectivePerms = resolveEffectivePermissions(matchRole, matchPerms);
       const session: UserSession = {
         token,
         userId: match.userId,
         username: match.username,
         displayName: match.displayName || match.username,
-        role: match.role || 'ADMIN',
+        role: matchRole,
+        permissions: matchPerms,
+        effectivePermissions: effectivePerms,
+        isClinicOwner: Boolean(match.isClinicOwner),
         isLocked: false,
         lastActivityAt: new Date().toISOString(),
       };
@@ -462,11 +480,16 @@ export class AuthService {
       const userId = `usr-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const now = new Date().toISOString();
 
+      const cleanRole: UserRole = isValidRole(user.role) ? user.role : 'SECRETARY';
+      const cleanPerms = sanitizePermissionOverrides(user.permissions);
       const newUser: UserAccount = {
         id: userId,
         username: cleanUsername,
         displayName: effectiveDisplayName.trim(),
-        role: user.role,
+        role: cleanRole,
+        permissions: cleanPerms,
+        effectivePermissions: resolveEffectivePermissions(cleanRole, cleanPerms),
+        isClinicOwner: false,
         isActive: true,
         createdAt: now,
       };
@@ -476,7 +499,9 @@ export class AuthService {
         username: cleanUsername,
         password: effectivePassword,
         displayName: effectiveDisplayName.trim(),
-        role: user.role,
+        role: cleanRole,
+        permissions: cleanPerms,
+        isClinicOwner: false,
         isActive: true,
         createdAt: now,
       });
@@ -536,6 +561,15 @@ export class AuthService {
       const target = credentials.find((c) => c.userId === userId);
       if (!target) return { success: false, error: 'Utilisateur introuvable.' };
 
+      const savedSession = sessionStorage.getItem(WEB_AUTH_STORAGE_KEY);
+      const currentSess: UserSession | null = savedSession ? JSON.parse(savedSession) : null;
+      if (currentSess && currentSess.userId === userId) {
+        return { success: false, error: 'Vous ne pouvez pas supprimer votre propre compte.' };
+      }
+      if (target.isClinicOwner) {
+        return { success: false, error: 'Le compte fondateur (propriétaire) du cabinet ne peut pas être supprimé.' };
+      }
+
       if (target.role === 'ADMIN') {
         const activeAdmins = credentials.filter((c) => c.role === 'ADMIN' && c.isActive !== false);
         if (activeAdmins.length <= 1) {
@@ -545,7 +579,7 @@ export class AuthService {
 
       credentials = credentials.filter((c) => c.userId !== userId);
       localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(credentials));
-      logBrowserAuditEvent('USER_DELETED', undefined, userId, 'Compte utilisateur supprimé');
+      logBrowserAuditEvent('USER_DELETED', currentSess?.userId, userId, 'Compte utilisateur supprimé');
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Erreur lors de la suppression.' };
@@ -566,6 +600,15 @@ export class AuthService {
       const target = credentials.find((c) => c.userId === userId);
       if (!target) return { success: false, error: 'Utilisateur introuvable.' };
 
+      const savedSession = sessionStorage.getItem(WEB_AUTH_STORAGE_KEY);
+      const currentSess: UserSession | null = savedSession ? JSON.parse(savedSession) : null;
+      if (!isActive && currentSess && currentSess.userId === userId) {
+        return { success: false, error: 'Vous ne pouvez pas désactiver votre propre compte.' };
+      }
+      if (!isActive && target.isClinicOwner) {
+        return { success: false, error: 'Le compte propriétaire du cabinet ne peut pas être désactivé.' };
+      }
+
       if (!isActive && target.role === 'ADMIN') {
         const activeAdmins = credentials.filter((c) => c.role === 'ADMIN' && c.isActive !== false);
         if (activeAdmins.length <= 1) {
@@ -575,10 +618,110 @@ export class AuthService {
 
       target.isActive = isActive;
       localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(credentials));
-      logBrowserAuditEvent('USER_STATUS_TOGGLED', undefined, userId, `Statut modifié: ${isActive ? 'Actif' : 'Désactivé'}`);
+      logBrowserAuditEvent('USER_STATUS_TOGGLED', currentSess?.userId, userId, `Statut modifié: ${isActive ? 'Actif' : 'Désactivé'}`);
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Erreur lors de la modification du statut.' };
+    }
+  }
+
+  /**
+   * Update user role and/or per-user permission overrides (Admin only)
+   */
+  public static async updateUserAccess(
+    token: string,
+    payload: {
+      userId: string;
+      role?: UserRole;
+      permissions?: PermissionMap | null;
+    }
+  ): Promise<{ success: boolean; user?: UserAccount; error?: string }> {
+    if (this.isElectron && typeof (window as any).electronAPI?.updateUserAccess === 'function') {
+      return (window as any).electronAPI.updateUserAccess(token, payload.userId, {
+        role: payload.role,
+        permissions: (payload.permissions || {}) as Record<string, boolean>,
+      });
+    }
+
+    // Web Browser Fallback
+    try {
+      const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
+      const credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
+      const idx = credentials.findIndex((c) => c.userId === payload.userId);
+      if (idx === -1) return { success: false, error: 'Utilisateur introuvable.' };
+
+      const target = credentials[idx];
+      const savedSession = sessionStorage.getItem(WEB_AUTH_STORAGE_KEY);
+      const currentSess: UserSession | null = savedSession ? JSON.parse(savedSession) : null;
+
+      const nextRole: UserRole =
+        payload.role && isValidRole(payload.role)
+          ? payload.role
+          : isValidRole(target.role)
+          ? target.role
+          : 'SECRETARY';
+
+      if (payload.role && payload.role !== target.role) {
+        if (currentSess && currentSess.userId === payload.userId) {
+          return { success: false, error: 'Vous ne pouvez pas modifier votre propre rôle.' };
+        }
+        if (target.isClinicOwner && nextRole !== 'ADMIN') {
+          return { success: false, error: 'Le propriétaire du cabinet doit conserver le rôle Administrateur.' };
+        }
+        if (target.role === 'ADMIN' && nextRole !== 'ADMIN') {
+          const activeAdmins = credentials.filter((c) => c.role === 'ADMIN' && c.isActive !== false);
+          if (activeAdmins.length <= 1) {
+            return { success: false, error: 'Impossible de rétrograder le dernier administrateur actif du cabinet.' };
+          }
+        }
+      }
+
+      const nextPerms =
+        payload.permissions === null
+          ? {}
+          : payload.permissions !== undefined
+          ? sanitizePermissionOverrides(payload.permissions)
+          : sanitizePermissionOverrides(target.permissions);
+
+      const effectivePerms = resolveEffectivePermissions(nextRole, nextPerms);
+      target.role = nextRole;
+      target.permissions = nextPerms;
+      localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(credentials));
+
+      const updatedUser: UserAccount = {
+        id: target.userId,
+        username: target.username,
+        displayName: target.displayName || target.username,
+        role: nextRole,
+        permissions: nextPerms,
+        effectivePermissions: effectivePerms,
+        isClinicOwner: Boolean(target.isClinicOwner),
+        isActive: target.isActive !== false,
+        createdAt: target.createdAt || new Date().toISOString(),
+      };
+
+      StorageRepository.updateUserAccount(updatedUser);
+
+      if (currentSess && currentSess.userId === payload.userId) {
+        const updatedSess: UserSession = {
+          ...currentSess,
+          role: nextRole,
+          permissions: nextPerms,
+          effectivePermissions: effectivePerms,
+        };
+        sessionStorage.setItem(WEB_AUTH_STORAGE_KEY, JSON.stringify(updatedSess));
+      }
+
+      logBrowserAuditEvent(
+        'USER_ACCESS_UPDATED',
+        currentSess?.userId,
+        payload.userId,
+        `Accès mis à jour: rôle=${nextRole}, surcharges=${Object.keys(nextPerms).length}`
+      );
+
+      return { success: true, user: updatedUser };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erreur lors de la mise à jour des droits d\'accès.' };
     }
   }
 
@@ -659,12 +802,17 @@ export class AuthService {
       localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(creds));
 
       const newToken = `sess_web_${Date.now()}`;
+      const empRole: UserRole = isValidRole(creds[userIdx].role) ? creds[userIdx].role : 'SECRETARY';
+      const empPerms = sanitizePermissionOverrides(creds[userIdx].permissions);
       const session: UserSession = {
         token: newToken,
         userId: creds[userIdx].userId,
         username: creds[userIdx].username,
         displayName: creds[userIdx].displayName || creds[userIdx].username,
-        role: creds[userIdx].role || 'SECRETARY',
+        role: empRole,
+        permissions: empPerms,
+        effectivePermissions: resolveEffectivePermissions(empRole, empPerms),
+        isClinicOwner: Boolean(creds[userIdx].isClinicOwner),
         isLocked: false,
         lastActivityAt: new Date().toISOString(),
       };
@@ -915,11 +1063,17 @@ export class AuthService {
       }
 
       const now = new Date().toISOString();
+      const authRole: UserRole = isValidRole(match.role) ? match.role : 'SECRETARY';
+      const authPerms = sanitizePermissionOverrides(match.permissions);
+      const authEffectivePerms = resolveEffectivePermissions(authRole, authPerms);
       const userObj: UserAccount = {
         id: match.userId || `usr-${Date.now()}`,
         username: match.username,
         displayName: match.displayName || match.username,
-        role: match.role || 'SECRETARY',
+        role: authRole,
+        permissions: authPerms,
+        effectivePermissions: authEffectivePerms,
+        isClinicOwner: Boolean(match.isClinicOwner),
         isActive: true,
         createdAt: match.createdAt || now,
       };
@@ -930,6 +1084,9 @@ export class AuthService {
         username: userObj.username,
         displayName: userObj.displayName,
         role: userObj.role,
+        permissions: authPerms,
+        effectivePermissions: authEffectivePerms,
+        isClinicOwner: Boolean(match.isClinicOwner),
         isLocked: false,
         lastActivityAt: now,
       };

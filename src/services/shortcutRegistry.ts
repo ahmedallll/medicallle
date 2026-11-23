@@ -7,6 +7,8 @@
  * Designed with the ergonomics of TechDesk DZ adapted cleanly for MediFlow DZ medical workflows.
  */
 
+import { canAccessModule, hasPermission, type PermissionActorLike, type Permission } from './permissions';
+
 export type ShortcutCategory = 'navigation' | 'actions' | 'general';
 
 export type ActiveContext =
@@ -478,18 +480,62 @@ const BROWSER_RESERVED_KEYS = new Set([
   'META+Z',
 ]);
 
-export function isActionAllowedForRole(shortcutId: string, role?: string | null): boolean {
-  if (!role || role === 'ADMIN') return true;
+const SHORTCUT_PERMISSION_MAP: Record<string, { module?: string; permission?: Permission }> = {
+  'general.search_patients': { permission: 'patients.view' },
+  'general.tv_mode': { permission: 'waiting_queue.view' },
+  'general.ai_assistant': { permission: 'ai_assistant.use' },
+
+  'nav.dashboard': { module: 'dashboard' },
+  'nav.patients': { module: 'patients' },
+  'nav.consultations': { module: 'consultations' },
+  'nav.appointments': { module: 'appointments' },
+  'nav.waiting_room': { module: 'waiting_room' },
+  'nav.prescriptions': { module: 'prescriptions' },
+  'nav.medications': { module: 'medications' },
+  'nav.documents': { module: 'documents' },
+  'nav.billing': { module: 'billing' },
+  'nav.statistics': { module: 'statistics' },
+  'nav.messages': { module: 'messages' },
+  'nav.archives': { module: 'archives' },
+  'nav.settings': { module: 'settings' },
+  'nav.users': { module: 'users' },
+
+  'action.new_patient': { permission: 'patients.create' },
+  'action.new_consultation': { permission: 'consultations.create' },
+  'action.new_appointment': { permission: 'appointments.create' },
+  'action.new_prescription': { permission: 'prescriptions.create' },
+  'action.new_document': { permission: 'medical_documents.create' },
+  'action.new_invoice': { permission: 'billing.create' },
+  'action.new_message': { permission: 'messages.send' },
+  'action.call_next': { permission: 'waiting_queue.call' },
+};
+
+export function isActionAllowedForRole(
+  shortcutId: string,
+  roleOrActor?: string | PermissionActorLike | null
+): boolean {
+  if (!roleOrActor) return false;
+  const actor: PermissionActorLike =
+    typeof roleOrActor === 'string' ? { role: roleOrActor } : roleOrActor;
+
+  const rule = SHORTCUT_PERMISSION_MAP[shortcutId];
+  if (rule) {
+    if (rule.module) return canAccessModule(actor, rule.module);
+    if (rule.permission) return hasPermission(actor, rule.permission);
+  }
+
   const def = AUTHORITATIVE_SHORTCUTS.find((s) => s.id === shortcutId);
   if (!def || !def.requiredRole) return true;
-
-  if (def.requiredRole === 'ADMIN' && role !== 'ADMIN') {
-    return false;
-  }
-  if (def.requiredRole === 'DOCTOR' && role !== 'DOCTOR' && role !== 'ADMIN') {
-    return false;
-  }
+  if (def.requiredRole === 'ADMIN') return actor.role === 'ADMIN';
+  if (def.requiredRole === 'DOCTOR') return actor.role === 'DOCTOR' || actor.role === 'ADMIN';
   return true;
+}
+
+export function isShortcutAllowedForActor(
+  shortcutId: string,
+  actor?: PermissionActorLike | null
+): boolean {
+  return isActionAllowedForRole(shortcutId, actor);
 }
 
 class ShortcutRegistry {

@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const permissions = require('./permissions.cjs');
 
 let DatabaseConstructor = null;
 try {
@@ -685,6 +686,62 @@ function runMigrations(db) {
       console.error('Migration V11 failed:', err);
     }
   }
+
+  // Migration V12: Role-Based Access Control (permissions_json & is_owner on users)
+  if (!appliedVersions.has(12)) {
+    try {
+      const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+      if (!userCols.has('permissions_json')) {
+        db.exec("ALTER TABLE users ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '{}';");
+      }
+      if (!userCols.has('is_owner')) {
+        db.exec('ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0;');
+      }
+
+      // Mark clinic owner user record cleanly
+      try {
+        const clinicRow = db.prepare('SELECT owner_admin_id FROM clinics LIMIT 1').get();
+        let ownerMatched = false;
+        if (clinicRow && clinicRow.owner_admin_id) {
+          const resById = db
+            .prepare('UPDATE users SET is_owner = 1 WHERE id = ? OR LOWER(username) = LOWER(?)')
+            .run(clinicRow.owner_admin_id, clinicRow.owner_admin_id);
+          ownerMatched = resById.changes > 0;
+        }
+        if (!ownerMatched) {
+          const firstAdmin = db
+            .prepare("SELECT id FROM users WHERE role = 'ADMIN' ORDER BY is_active DESC, created_at ASC LIMIT 1")
+            .get();
+          if (firstAdmin) {
+            db.prepare('UPDATE users SET is_owner = 1 WHERE id = ?').run(firstAdmin.id);
+          }
+        }
+      } catch {}
+
+      // Sync permissions_json and isOwner into users.data JSON cleanly without losing other fields
+      try {
+        const rows = db.prepare('SELECT id, role, is_owner, permissions_json, data FROM users').all();
+        const upd = db.prepare('UPDATE users SET data = ? WHERE id = ?');
+        for (const r of rows) {
+          let parsed = {};
+          try {
+            if (r.data) parsed = JSON.parse(r.data);
+          } catch {}
+          parsed.permissions = permissions.parsePermissionsJson(r.permissions_json || parsed.permissions);
+          parsed.isOwner = Boolean(r.is_owner === 1 || parsed.isOwner);
+          upd.run(JSON.stringify(permissions.stripSensitiveUserFields(parsed)), r.id);
+        }
+      } catch {}
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (12, datetime('now'));
+      `);
+      console.log('[Migration V12] RBAC permissions_json and is_owner schema applied successfully.');
+    } catch (err) {
+      console.error('Migration V12 failed:', err);
+    }
+  }
 }
 
 function removeAccents(str) {
@@ -1073,7 +1130,42 @@ function readFullSchemaFromDb(db) {
   const medicalActs = safeSelect('medical_acts');
   const billingRecords = safeSelect('billing_records');
   const internalMessages = safeSelect('internal_messages');
-  const users = safeSelect('users');
+  const users = (() => {
+    try {
+      return db
+        .prepare(
+          'SELECT id, username, display_name, role, is_active, permissions_json, is_owner, must_change_password, email, created_at, data FROM users'
+        )
+        .all()
+        .map((r) => {
+          let parsed = {};
+          try {
+            if (r.data) parsed = JSON.parse(r.data);
+          } catch {}
+          const parsedPerms = permissions.parsePermissionsJson(
+            r.permissions_json !== undefined && r.permissions_json !== null
+              ? r.permissions_json
+              : parsed.permissions
+          );
+          const merged = {
+            ...parsed,
+            id: r.id,
+            username: r.username,
+            displayName: r.display_name || parsed.displayName || r.username,
+            role: permissions.isValidRole(r.role) ? r.role : parsed.role || 'SECRETARY',
+            isActive: r.is_active !== 0,
+            permissions: parsedPerms,
+            isOwner: Boolean(r.is_owner === 1 || parsed.isOwner),
+            mustChangePassword: Boolean(r.must_change_password === 1 || parsed.mustChangePassword),
+            createdAt: parsed.createdAt || r.created_at,
+          };
+          if (r.email && !merged.email) merged.email = r.email;
+          return permissions.stripSensitiveUserFields(merged);
+        });
+    } catch {
+      return safeSelect('users').map(permissions.stripSensitiveUserFields);
+    }
+  })();
   const patientMedicalHistories = safeSelect('patient_medical_history');
   const patientVitalEntries = safeSelect('patient_vitals');
   const clinicalTemplates = safeSelect('clinical_templates');
@@ -1569,28 +1661,45 @@ function saveDatabase(dbData) {
 
       // 12. Users
       if (Array.isArray(payload.users) && payload.users.length > 0) {
-        const findByUsername = dbInstance.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)');
+        const findByUsername = dbInstance.prepare(
+          'SELECT id, permissions_json, is_owner FROM users WHERE LOWER(username) = LOWER(?)'
+        );
         const upsertUser = dbInstance.prepare(`
-          INSERT INTO users (id, username, display_name, role, is_active, created_at, data)
-          VALUES (@id, @username, @display_name, @role, @is_active, @created_at, @data)
+          INSERT INTO users (id, username, display_name, role, is_active, permissions_json, is_owner, created_at, data)
+          VALUES (@id, @username, @display_name, @role, @is_active, @permissions_json, @is_owner, @created_at, @data)
           ON CONFLICT(id) DO UPDATE SET
             username = excluded.username,
             display_name = excluded.display_name,
             role = excluded.role,
             is_active = excluded.is_active,
+            permissions_json = excluded.permissions_json,
+            is_owner = MAX(users.is_owner, excluded.is_owner),
             data = excluded.data
         `);
         for (const u of payload.users) {
           const existingByUsername = u.username ? findByUsername.get(u.username) : null;
           const effectiveId = existingByUsername ? existingByUsername.id : u.id;
+          const resolvedPerms =
+            u.permissions !== undefined
+              ? permissions.parsePermissionsJson(u.permissions)
+              : permissions.parsePermissionsJson(existingByUsername?.permissions_json);
+          const resolvedOwner = u.isOwner !== undefined ? (u.isOwner ? 1 : 0) : (existingByUsername?.is_owner || 0);
+          const sanitizedUserData = permissions.stripSensitiveUserFields({
+            ...u,
+            id: effectiveId,
+            permissions: resolvedPerms,
+            isOwner: Boolean(resolvedOwner),
+          });
           upsertUser.run({
             id: effectiveId,
             username: u.username,
             display_name: u.displayName || u.fullName || u.username,
-            role: u.role,
+            role: permissions.isValidRole(u.role) ? u.role : 'SECRETARY',
             is_active: u.isActive !== false ? 1 : 0,
+            permissions_json: JSON.stringify(resolvedPerms),
+            is_owner: resolvedOwner,
             created_at: u.createdAt || new Date().toISOString(),
-            data: JSON.stringify({ ...u, id: effectiveId }),
+            data: JSON.stringify(sanitizedUserData),
           });
         }
       }
@@ -2038,17 +2147,25 @@ function restoreRecord(moduleName, recordId, userId = 'admin') {
 }
 
 /**
- * Permanently deletes an eligible record from SQLite after verifying dependency safety
+ * Permanently deletes an eligible record from SQLite after verifying RBAC permission & dependency safety
  */
-function permanentlyDeleteRecord(moduleName, recordId, userRole = 'ADMIN') {
+function permanentlyDeleteRecord(moduleName, recordId, actorOrRole = null) {
   if (!dbInstance) return { success: false, error: 'Base de données non disponible.' };
   const table = MODULE_TO_TABLE[moduleName] || moduleName;
 
-  // Enforce ADMIN permission
-  if (userRole !== 'ADMIN') {
+  const actorObj =
+    typeof actorOrRole === 'string'
+      ? { role: actorOrRole }
+      : actorOrRole && typeof actorOrRole === 'object'
+      ? actorOrRole
+      : null;
+
+  const permCheck = permissions.canActorDeletePermanentTable(actorObj, table);
+  if (!permCheck.allowed) {
     return {
       success: false,
-      error: 'Autorisation refusée : Seul un administrateur peut supprimer définitivement un enregistrement archivé.',
+      forbidden: true,
+      error: permCheck.error || 'Autorisation refusée : permission de suppression définitive requise.',
     };
   }
 
@@ -2093,7 +2210,7 @@ function getArchivedRecords(moduleName = null) {
             const parsed = JSON.parse(r.data);
             allArchived.push({
               moduleTable: t,
-              ...parsed,
+              ...(t === 'users' ? permissions.stripSensitiveUserFields(parsed) : parsed),
             });
           } catch {}
         });
@@ -2104,6 +2221,139 @@ function getArchivedRecords(moduleName = null) {
   } catch (err) {
     return { success: false, error: err.message, results: [] };
   }
+}
+
+const TABLE_VIEW_PERMISSION = {
+  patients: 'patients.view',
+  consultations: 'consultations.view',
+  prescriptions: 'prescriptions.view',
+  medications: 'medications.view',
+  appointments: 'appointments.view',
+  waiting_queue: 'waiting_queue.view',
+  medical_documents: 'medical_documents.view',
+  medical_acts: 'medical_acts.view',
+  billing_records: 'billing.view',
+  internal_messages: 'messages.view',
+  users: 'users.view',
+};
+
+function getDatabaseForActor(actor) {
+  const res = getDatabase();
+  if (!res.success || !res.data) return res;
+  return {
+    ...res,
+    data: permissions.sanitizeDatabaseForActor(res.data, actor || null),
+  };
+}
+
+function saveDatabaseForActor(dbData, actor) {
+  if (!dbInstance) {
+    return { success: false, error: 'Base de données SQLite non disponible.' };
+  }
+  if (!actor) {
+    return { success: false, forbidden: true, error: 'Session utilisateur requise.' };
+  }
+  if (!hasMinimumDatabaseShape(dbData)) {
+    return { success: false, error: 'Le jeu de données ne possède pas une structure valide pour MediFlow DZ.' };
+  }
+
+  const currentDb = readFullSchemaFromDb(dbInstance) || {};
+  const rbacRes = permissions.validateAndPrepareSyncForActor(actor, currentDb, dbData);
+  if (!rbacRes.allowed) {
+    return {
+      success: false,
+      forbidden: true,
+      error: rbacRes.error || 'Accès refusé.',
+    };
+  }
+
+  // User accounts must always be managed via dedicated auth/users IPC handlers
+  if (Array.isArray(currentDb.users) && currentDb.users.length > 0) {
+    rbacRes.preparedDb.users = currentDb.users;
+  }
+
+  const saveRes = saveDatabase(rbacRes.preparedDb);
+  if (!saveRes.success) return saveRes;
+
+  return {
+    ...saveRes,
+    data: permissions.sanitizeDatabaseForActor(rbacRes.preparedDb, actor),
+  };
+}
+
+function archiveRecordForActor(actor, moduleName, recordId, reason = '') {
+  if (!actor) {
+    return { success: false, forbidden: true, error: 'Session utilisateur requise.' };
+  }
+  if (!permissions.canActorArchiveModule(actor, moduleName)) {
+    return {
+      success: false,
+      forbidden: true,
+      error: `Accès refusé : Vous n'êtes pas autorisé à archiver dans ${moduleName}.`,
+    };
+  }
+  return archiveRecord(moduleName, recordId, actor.userId || actor.username || 'user', reason);
+}
+
+function restoreRecordForActor(actor, moduleName, recordId) {
+  if (!actor) {
+    return { success: false, forbidden: true, error: 'Session utilisateur requise.' };
+  }
+  if (!permissions.hasPermission(actor, 'archive.restore')) {
+    return {
+      success: false,
+      forbidden: true,
+      error: "Accès refusé : Permission 'archive.restore' requise.",
+    };
+  }
+  const table = MODULE_TO_TABLE[moduleName] || moduleName;
+  const viewPerm = TABLE_VIEW_PERMISSION[table];
+  if (viewPerm && !permissions.hasPermission(actor, viewPerm)) {
+    return {
+      success: false,
+      forbidden: true,
+      error: `Accès refusé : Vous n'avez pas accès au module ${moduleName}.`,
+    };
+  }
+  return restoreRecord(moduleName, recordId, actor.userId || actor.username || 'user');
+}
+
+function permanentlyDeleteRecordForActor(actor, moduleName, recordId) {
+  if (!actor) {
+    return { success: false, forbidden: true, error: 'Session utilisateur requise.' };
+  }
+  return permanentlyDeleteRecord(moduleName, recordId, actor);
+}
+
+function getArchivedRecordsForActor(actor, moduleName = null) {
+  if (!actor) {
+    return { success: false, forbidden: true, error: 'Session utilisateur requise.', results: [] };
+  }
+  if (!permissions.hasPermission(actor, 'archive.view')) {
+    return {
+      success: false,
+      forbidden: true,
+      error: "Accès refusé : Vous n'êtes pas autorisé à consulter les archives.",
+      results: [],
+    };
+  }
+
+  const res = getArchivedRecords(moduleName);
+  if (!res.success) return res;
+
+  const canViewPatMed = permissions.hasPermission(actor, 'patients.view_medical');
+  const filtered = (res.results || [])
+    .filter((item) => {
+      const perm = TABLE_VIEW_PERMISSION[item.moduleTable];
+      return perm ? permissions.hasPermission(actor, perm) : false;
+    })
+    .map((item) =>
+      item.moduleTable === 'patients' && !canViewPatMed
+        ? permissions.sanitizePatientForActor(item, actor)
+        : item
+    );
+
+  return { success: true, results: filtered };
 }
 
 /**
@@ -2915,6 +3165,12 @@ module.exports = {
   restoreRecord,
   permanentlyDeleteRecord,
   getArchivedRecords,
+  getDatabaseForActor,
+  saveDatabaseForActor,
+  archiveRecordForActor,
+  restoreRecordForActor,
+  permanentlyDeleteRecordForActor,
+  getArchivedRecordsForActor,
   getClinicByLicenseKey,
   saveClinicRecord,
   getClinicDevices,

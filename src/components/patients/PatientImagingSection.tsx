@@ -17,6 +17,7 @@ import { Patient, MedicalAttachment, ImagingModality } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { formatDate } from '../../utils/formatters';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface PatientImagingSectionProps {
   patient: Patient;
@@ -30,8 +31,13 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   onRefresh,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canView = hasPermission('medical_attachments.view');
+  const canUpload = hasPermission('medical_attachments.upload');
+  const canDelete = hasPermission('medical_attachments.delete');
+
   const [attachments, setAttachments] = useState<MedicalAttachment[]>(() =>
-    StorageRepository.getMedicalAttachments(patient.id, consultationId)
+    canView ? StorageRepository.getMedicalAttachments(patient.id, consultationId) : []
   );
   const [thumbnailUrls, setThumbnailUrls] = useState<Record<string, string>>({});
 
@@ -58,16 +64,17 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   );
 
   const refreshList = () => {
-    setAttachments(StorageRepository.getMedicalAttachments(patient.id, consultationId));
+    setAttachments(canView ? StorageRepository.getMedicalAttachments(patient.id, consultationId) : []);
     onRefresh?.();
   };
 
   useEffect(() => {
-    setAttachments(StorageRepository.getMedicalAttachments(patient.id, consultationId));
-  }, [patient.id, consultationId]);
+    setAttachments(canView ? StorageRepository.getMedicalAttachments(patient.id, consultationId) : []);
+  }, [patient.id, consultationId, canView]);
 
   // Lazily resolve signed URLs for cloud-stored image thumbnails
   useEffect(() => {
+    if (!canView) return;
     let cancelled = false;
     const cloudImages = attachments.filter(
       (att) =>
@@ -96,9 +103,10 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [attachments, thumbnailUrls]);
+  }, [attachments, thumbnailUrls, canView]);
 
   const handleOpenPreview = async (att: MedicalAttachment) => {
+    if (!canView) return;
     setPreviewAttachment(att);
     setPreviewError(null);
     if (att.dataUrl) {
@@ -154,7 +162,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
   const handleSaveUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isUploading) return;
+    if (isUploading || !canUpload) return;
     setError(null);
 
     if (!selectedFile || !fileBase64) {
@@ -202,10 +210,9 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm(t('imaging.deleteConfirm', "Voulez-vous supprimer ce document d'imagerie ?"))) {
-      await StorageRepository.deleteMedicalAttachment(id);
-      refreshList();
-    }
+    if (!canDelete) return;
+    await StorageRepository.deleteMedicalAttachment(id);
+    refreshList();
   };
 
   const modalityLabels: Record<ImagingModality, string> = {
@@ -217,6 +224,14 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
     ECG_TRACÉ: 'ECG',
     AUTRE: t('imaging.modalities.AUTRE', 'Autre document'),
   };
+
+  if (!canView) {
+    return (
+      <div className="p-8 text-center text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl">
+        Accès à l'imagerie médicale et aux pièces jointes restreint.
+      </div>
+    );
+  }
 
   return (
     <div dir={dir} className="space-y-6">
@@ -232,24 +247,26 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedFile(null);
-            setFileBase64('');
-            setModality('ECHOGRAPHIE');
-            setAnatomicalRegion('');
-            setExaminationDate(new Date().toISOString().slice(0, 10));
-            setDescription('');
-            setReportText('');
-            setError(null);
-            setIsUploadModalOpen(true);
-          }}
-          className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{t('imaging.addBtn', 'Ajouter un document d’imagerie')}</span>
-        </button>
+        {canUpload && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedFile(null);
+              setFileBase64('');
+              setModality('ECHOGRAPHIE');
+              setAnatomicalRegion('');
+              setExaminationDate(new Date().toISOString().slice(0, 10));
+              setDescription('');
+              setReportText('');
+              setError(null);
+              setIsUploadModalOpen(true);
+            }}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t('imaging.addBtn', 'Ajouter un document d’imagerie')}</span>
+          </button>
+        )}
       </div>
 
       {/* Grid of Medical Attachments */}
@@ -354,13 +371,15 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                       <span>{t('common.view', 'Consulter')}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(att.id)}
-                      className="text-rose-500 hover:text-rose-700 text-xs font-semibold p-1 rounded-md hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(att.id)}
+                        className="text-rose-500 hover:text-rose-700 text-xs font-semibold p-1 rounded-md hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

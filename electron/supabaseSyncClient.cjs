@@ -523,7 +523,7 @@ class SupabaseSyncClient {
           {
             event: '*',
             schema: 'public',
-            table: 'clinic_data',
+            table: 'clinic_sync_state',
             filter: `clinic_id=eq.${clinicId}`,
           },
           (payload) => {
@@ -838,7 +838,8 @@ class SupabaseSyncClient {
       }
 
       const isRevoked = Boolean(res?.isRevoked);
-      const isAuthFailure = isRevoked || /session|expir|révoqu|invalide/i.test(String(res?.error || ''));
+      const isForbidden = Boolean(res?.forbidden);
+      const isAuthFailure = !isForbidden && (isRevoked || /session|expir|révoqu|invalide/i.test(String(res?.error || '')));
       if (!isRevoked && !isAuthFailure) {
         try {
           await this.syncDown(effectiveToken);
@@ -848,6 +849,7 @@ class SupabaseSyncClient {
         success: false,
         synced: false,
         rejected: true,
+        forbidden: isForbidden,
         isRevoked,
         authExpired: isAuthFailure,
         error: res?.error || 'Synchronisation refusée par le serveur Supabase.',
@@ -1055,6 +1057,20 @@ class SupabaseSyncClient {
   async deleteUser(token, userId) {
     const effectiveToken = token || this.currentSession?.token;
     const res = await this.makeRequest('/users/delete', 'POST', { userId }, effectiveToken);
+    if (res.success) {
+      await this.syncDown(effectiveToken);
+    }
+    return res;
+  }
+
+  async updateUserAccess(token, userId, payload) {
+    const effectiveToken = token || this.currentSession?.token;
+    const res = await this.makeRequest(
+      '/users/update-access',
+      'POST',
+      { userId, ...(payload || {}) },
+      effectiveToken
+    );
     if (res.success) {
       await this.syncDown(effectiveToken);
     }
@@ -1303,7 +1319,7 @@ class SupabaseSyncClient {
       } catch {}
       try {
         const uRows = dbInst
-          .prepare('SELECT id, username, display_name, role, is_active, created_at FROM users')
+          .prepare('SELECT id, username, display_name, role, is_active, permissions_json, is_owner, created_at FROM users')
           .all();
         for (const uRow of uRows) {
           if (uRow?.id) sqlUsersById.set(String(uRow.id), uRow);
@@ -1316,14 +1332,31 @@ class SupabaseSyncClient {
       if (c && c.username) credByUsername.set(String(c.username).toLowerCase(), c);
     }
 
+    const parsePerms = (raw) => {
+      if (!raw) return undefined;
+      if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+      if (typeof raw === 'string') {
+        try {
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+      return undefined;
+    };
+
     const members = (localData.users || []).map((u) => {
       const cred = credByUsername.get(String(u.username || '').toLowerCase());
       const sqlU = sqlUsersById.get(String(u.id || ''));
+      const perms = parsePerms(u.permissions) || parsePerms(sqlU?.permissions_json);
       return {
         id: u.id,
         username: u.username,
         displayName: u.displayName || sqlU?.display_name || u.username,
         role: u.role || sqlU?.role || 'SECRETARY',
+        ...(perms ? { permissions: perms } : {}),
+        isOwner: Boolean(u.isClinicOwner || sqlU?.is_owner === 1),
         isActive: u.isActive !== false && sqlU?.is_active !== 0,
         requiresPasswordChange: Boolean(cred?.must_change_password === 1 || u.mustChangePassword),
         legacyPasswordHash: cred?.password_hash || null,
@@ -1337,11 +1370,14 @@ class SupabaseSyncClient {
       const uname = String(c.username || '').toLowerCase();
       if (!members.some((m) => String(m.username).toLowerCase() === uname)) {
         const sqlU = sqlUsersById.get(String(c.user_id || ''));
+        const perms = parsePerms(sqlU?.permissions_json);
         members.push({
           id: c.user_id,
           username: uname,
           displayName: sqlU?.display_name || uname,
           role: sqlU?.role || 'SECRETARY',
+          ...(perms ? { permissions: perms } : {}),
+          isOwner: Boolean(sqlU?.is_owner === 1),
           isActive: sqlU?.is_active !== 0,
           requiresPasswordChange: Boolean(c.must_change_password === 1),
           legacyPasswordHash: c.password_hash || null,

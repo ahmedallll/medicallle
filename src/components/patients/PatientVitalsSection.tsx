@@ -14,6 +14,7 @@ import { Patient, PatientVitalEntry } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { formatDate } from '../../utils/formatters';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface PatientVitalsSectionProps {
   patient: Patient;
@@ -25,8 +26,13 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
   onRefresh,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canView = hasPermission('vitals.view');
+  const canCreate = hasPermission('vitals.create');
+  const canUpdate = hasPermission('vitals.update');
+
   const [vitals, setVitals] = useState<PatientVitalEntry[]>(() =>
-    StorageRepository.getPatientVitals(patient.id)
+    canView ? StorageRepository.getPatientVitals(patient.id) : []
   );
 
   const [dateRangeFilter, setDateRangeFilter] = useState<'ALL' | '30D' | '6M' | '1Y'>('ALL');
@@ -50,7 +56,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const refreshVitals = () => {
-    setVitals(StorageRepository.getPatientVitals(patient.id));
+    setVitals(canView ? StorageRepository.getPatientVitals(patient.id) : []);
     onRefresh?.();
   };
 
@@ -83,6 +89,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
 
   const handleAddMeasurement = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreate) return;
     setError(null);
 
     const sBp = systolicBp ? parseFloat(systolicBp) : undefined;
@@ -140,10 +147,9 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
   };
 
   const handleDeleteStandalone = async (id: string) => {
-    if (window.confirm(t('vitals.deleteConfirm', 'Supprimer cette mesure isolée ?'))) {
-      await StorageRepository.deletePatientVitalEntry(id);
-      refreshVitals();
-    }
+    if (!canUpdate) return;
+    await StorageRepository.deletePatientVitalEntry(id);
+    refreshVitals();
   };
 
   // Prepare chronological data points for historical graph (oldest to newest)
@@ -165,6 +171,14 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
     });
   }, [filteredVitals]);
 
+  if (!canView) {
+    return (
+      <div className="p-8 text-center text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl">
+        Accès aux constantes vitales restreint.
+      </div>
+    );
+  }
+
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Header */}
@@ -179,27 +193,29 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setMeasurementDate(new Date().toISOString().slice(0, 16));
-            setSystolicBp('');
-            setDiastolicBp('');
-            setWeight('');
-            setHeight('');
-            setTemperature('');
-            setHeartRate('');
-            setBloodSugar('');
-            setSpO2('');
-            setNotes('');
-            setError(null);
-            setIsAddModalOpen(true);
-          }}
-          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{t('vitals.newMeasurement', 'Nouvelle mesure')}</span>
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => {
+              setMeasurementDate(new Date().toISOString().slice(0, 16));
+              setSystolicBp('');
+              setDiastolicBp('');
+              setWeight('');
+              setHeight('');
+              setTemperature('');
+              setHeartRate('');
+              setBloodSugar('');
+              setSpO2('');
+              setNotes('');
+              setError(null);
+              setIsAddModalOpen(true);
+            }}
+            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t('vitals.newMeasurement', 'Nouvelle mesure')}</span>
+          </button>
+        )}
       </div>
 
       {/* Latest Measurements Cards */}
@@ -548,7 +564,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
                     {v.spO2 ? ` / ${v.spO2}%` : ''}
                   </td>
                   <td className="py-2.5 px-3 text-end">
-                    {v.source === 'STANDALONE' && (
+                    {canUpdate && v.source === 'STANDALONE' && (
                       <button
                         type="button"
                         onClick={() => handleDeleteStandalone(v.id)}

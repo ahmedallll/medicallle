@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Save, User, HeartPulse, AlertTriangle, Activity, ChevronRight, ChevronDown } from 'lucide-react';
 import { Patient, BloodGroup, Gender } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface PatientModalProps {
   isOpen: boolean;
@@ -19,6 +20,11 @@ export const PatientModal: React.FC<PatientModalProps> = ({
   patientModalNotice,
 }) => {
   const { t, dir } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canCreate = hasPermission('patients.create');
+  const canUpdateBasic = hasPermission('patients.update_basic');
+  const canUpdateMedical = hasPermission('patients.update_medical');
+  const canSubmit = patientToEdit ? (canUpdateBasic || canUpdateMedical) : canCreate;
 
   const [activeTab, setActiveTab] = useState<'INFO' | 'MEDICAL'>('INFO');
   const [firstName, setFirstName] = useState('');
@@ -43,6 +49,12 @@ export const PatientModal: React.FC<PatientModalProps> = ({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canUpdateMedical && activeTab === 'MEDICAL') {
+      setActiveTab('INFO');
+    }
+  }, [canUpdateMedical, activeTab]);
 
   useEffect(() => {
     if (patientToEdit) {
@@ -98,21 +110,29 @@ export const PatientModal: React.FC<PatientModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSubmit) {
+      setError(t('common.permissionDenied', 'Permission insuffisante pour enregistrer ce dossier.'));
+      return;
+    }
     if (!firstName.trim() || !lastName.trim()) {
       setError(t('patients.fullName') + ' ' + t('common.required'));
       setActiveTab('INFO');
       return;
     }
 
-    const allergies = allergiesText
-      .split(',')
-      .map((a) => a.trim())
-      .filter(Boolean);
+    const allergies = canUpdateMedical
+      ? allergiesText
+          .split(',')
+          .map((a) => a.trim())
+          .filter(Boolean)
+      : (patientToEdit?.allergies || []);
 
-    const chronicDiseases = chronicDiseasesText
-      .split(',')
-      .map((c) => c.trim())
-      .filter(Boolean);
+    const chronicDiseases = canUpdateMedical
+      ? chronicDiseasesText
+          .split(',')
+          .map((c) => c.trim())
+          .filter(Boolean)
+      : (patientToEdit?.chronicDiseases || []);
 
     setIsSubmitting(true);
     setError(null);
@@ -128,13 +148,13 @@ export const PatientModal: React.FC<PatientModalProps> = ({
         address: address.trim() || undefined,
         emergencyContact: emergencyContact.trim() || undefined,
         emergencyPhone: emergencyPhone.trim() || undefined,
-        bloodGroup: bloodGroup !== 'UNKNOWN' ? bloodGroup : undefined,
+        bloodGroup: canUpdateMedical ? (bloodGroup !== 'UNKNOWN' ? bloodGroup : undefined) : patientToEdit?.bloodGroup,
         allergies,
         chronicDiseases,
-        medicalHistory: medicalHistory.trim() || undefined,
-        surgicalHistory: surgicalHistory.trim() || undefined,
-        currentTreatments: currentTreatments.trim() || undefined,
-        notes: notes.trim() || undefined,
+        medicalHistory: canUpdateMedical ? (medicalHistory.trim() || undefined) : patientToEdit?.medicalHistory,
+        surgicalHistory: canUpdateMedical ? (surgicalHistory.trim() || undefined) : patientToEdit?.surgicalHistory,
+        currentTreatments: canUpdateMedical ? (currentTreatments.trim() || undefined) : patientToEdit?.currentTreatments,
+        notes: canUpdateMedical ? (notes.trim() || undefined) : patientToEdit?.notes,
       });
       onClose();
     } catch (err: any) {
@@ -189,18 +209,20 @@ export const PatientModal: React.FC<PatientModalProps> = ({
             <User className="w-3.5 h-3.5" />
             <span>{t('patients.tabInfo')}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('MEDICAL')}
-            className={`py-3 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${
-              activeTab === 'MEDICAL'
-                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <HeartPulse className="w-3.5 h-3.5" />
-            <span>{t('patients.tabMedical')}</span>
-          </button>
+          {canUpdateMedical && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('MEDICAL')}
+              className={`py-3 px-4 text-xs font-bold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${
+                activeTab === 'MEDICAL'
+                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <HeartPulse className="w-3.5 h-3.5" />
+              <span>{t('patients.tabMedical')}</span>
+            </button>
+          )}
         </div>
 
         {/* Form Body */}
@@ -220,7 +242,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
               </div>
             )}
 
-            {activeTab === 'INFO' ? (
+            {activeTab === 'INFO' || !canUpdateMedical ? (
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -251,7 +273,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className={`grid grid-cols-1 ${canUpdateMedical ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       {t('patients.gender')}
@@ -277,27 +299,29 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {t('patients.bloodGroup')}
-                    </label>
-                    <select
-                      value={bloodGroup}
-                      onChange={(e) => setBloodGroup(e.target.value as BloodGroup)}
-                      dir="ltr"
-                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono font-bold"
-                    >
-                      <option value="UNKNOWN">{t('common.unknown', 'Inconnu')}</option>
-                      <option value="A+">A+</option>
-                      <option value="A-">A-</option>
-                      <option value="B+">B+</option>
-                      <option value="B-">B-</option>
-                      <option value="AB+">AB+</option>
-                      <option value="AB-">AB-</option>
-                      <option value="O+">O+</option>
-                      <option value="O-">O-</option>
-                    </select>
-                  </div>
+                  {canUpdateMedical && (
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        {t('patients.bloodGroup')}
+                      </label>
+                      <select
+                        value={bloodGroup}
+                        onChange={(e) => setBloodGroup(e.target.value as BloodGroup)}
+                        dir="ltr"
+                        className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono font-bold"
+                      >
+                        <option value="UNKNOWN">{t('common.unknown', 'Inconnu')}</option>
+                        <option value="A+">A+</option>
+                        <option value="A-">A-</option>
+                        <option value="B+">B+</option>
+                        <option value="B-">B-</option>
+                        <option value="AB+">AB+</option>
+                        <option value="AB-">AB-</option>
+                        <option value="O+">O+</option>
+                        <option value="O-">O-</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-2 border-t-2 border-rose-200 dark:border-rose-900/40 my-3"></div>
@@ -394,7 +418,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                   )}
                 </div>
               </div>
-            ) : (
+            ) : canUpdateMedical ? (
               <div className="space-y-4 text-xs">
                 <div>
                   <label className="block font-semibold text-rose-600 dark:text-rose-400 mb-1 flex items-center gap-1.5">
@@ -479,7 +503,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                   />
                 </div>
               </div>
-            )}
+            ) : null}
           </div>
 
           {/* Modal Footer */}
@@ -492,14 +516,16 @@ export const PatientModal: React.FC<PatientModalProps> = ({
               {t('common.cancel')}
             </button>
 
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-2 shadow-xs transition-transform active:scale-95 disabled:opacity-50 cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>{isSubmitting ? t('common.loading') : t('common.save')}</span>
-            </button>
+            {canSubmit && (
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-2 shadow-xs transition-transform active:scale-95 disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>{isSubmitting ? t('common.loading') : t('common.save')}</span>
+              </button>
+            )}
           </div>
         </form>
       </div>

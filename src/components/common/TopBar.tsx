@@ -49,7 +49,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   const { t, language, setLanguage, dir } = useTranslation();
   const { theme, toggleTheme } = useTheme();
   const { licenseData } = useLicense();
-  const { session, role, currentUser, logout, lockSession } = useAuth();
+  const { session, role, currentUser, hasPermission, logout, lockSession } = useAuth();
+  const canViewPatients = hasPermission('patients.view');
+  const canCreatePatient = hasPermission('patients.create');
+  const canCreateConsultation = hasPermission('consultations.create');
+  const canCreateAppointment = hasPermission('appointments.create');
+  const canViewWaitingQueue = hasPermission('waiting_queue.view');
+  const canUseAI = hasPermission('ai_assistant.use');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Array<{
@@ -111,10 +117,11 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Center: Live Patient Search & Command Palette */}
         <div className="relative flex-1 max-w-lg mx-2 flex items-center gap-2">
-          <div className="relative flex-1 flex items-center">
-            <Search className="w-4 h-4 absolute start-3 text-slate-400 dark:text-slate-500 pointer-events-none" />
-            <input
-              id="global-patient-search-input"
+          {canViewPatients && (
+            <div className="relative flex-1 flex items-center">
+              <Search className="w-4 h-4 absolute start-3 text-slate-400 dark:text-slate-500 pointer-events-none" />
+              <input
+                id="global-patient-search-input"
               type="text"
               value={searchQuery}
               onChange={handleSearch}
@@ -130,10 +137,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             >
               F2
             </kbd>
-          </div>
-
-          {/* Results Dropdown */}
-          {showDropdown && (
+            </div>
+          )}
+          {canViewPatients && showDropdown && (
             <div className="absolute top-full start-0 w-[480px] sm:w-[560px] mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden z-50 text-xs">
               {searchResults.length === 0 ? (
                 <div className="p-4 text-center text-slate-400 dark:text-slate-500">
@@ -181,27 +187,31 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Right: Quick Actions, AI Assistant, Theme, Language & Doctor Badge */}
         <div className="flex items-center gap-2 shrink-0">
           {/* AI Assistant Button */}
-          <button
-            type="button"
-            onClick={onOpenAIAssistant}
-            className="w-8 h-8 flex items-center justify-center bg-gradient-to-r from-blue-600 via-teal-600 to-emerald-600 hover:opacity-95 text-white rounded-lg shadow-sm transition-all cursor-pointer active:scale-95 shrink-0"
-            title={language === 'ar' ? 'المساعد الذكي MediFlow' : 'Assistant IA MediFlow'}
-          >
-            <Bot className="w-4 h-4" />
-          </button>
+          {canUseAI && (
+            <button
+              type="button"
+              onClick={onOpenAIAssistant}
+              className="w-8 h-8 flex items-center justify-center bg-gradient-to-r from-blue-600 via-teal-600 to-emerald-600 hover:opacity-95 text-white rounded-lg shadow-sm transition-all cursor-pointer active:scale-95 shrink-0"
+              title={language === 'ar' ? 'المساعد الذكي MediFlow' : 'Assistant IA MediFlow'}
+            >
+              <Bot className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Waiting Room TV Mode button */}
-          <button
-            onClick={onOpenTvMode}
-            title={t('topbar.tvMode')}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer"
-          >
-            <Tv className="w-3.5 h-3.5 text-[#1265F4] dark:text-[#08B89B]" />
-            <span className="hidden xl:inline">{t('topbar.tvMode')}</span>
-          </button>
+          {canViewWaitingQueue && (
+            <button
+              onClick={onOpenTvMode}
+              title={t('topbar.tvMode')}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer"
+            >
+              <Tv className="w-3.5 h-3.5 text-[#1265F4] dark:text-[#08B89B]" />
+              <span className="hidden xl:inline">{t('topbar.tvMode')}</span>
+            </button>
+          )}
 
-          {/* Quick Consultation CTA - Clinical (Doctor / Admin only) */}
-          {role !== 'SECRETARY' && (
+          {/* Quick Consultation CTA */}
+          {canCreateConsultation && (
             <button
               type="button"
               data-quick-action="topbar-new-consultation"
@@ -214,22 +224,26 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
 
           {/* Quick Patient CTA */}
-          <button
-            onClick={onOpenNewPatient}
-            className="hidden sm:flex px-3 py-1.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-lg text-xs font-bold items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-slate-700/50"
-          >
-            <UserPlus className="w-3.5 h-3.5 text-[#08B89B]" />
-            <span>{t('topbar.newPatient')}</span>
-          </button>
+          {canCreatePatient && (
+            <button
+              onClick={onOpenNewPatient}
+              className="hidden sm:flex px-3 py-1.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-lg text-xs font-bold items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-slate-700/50"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-[#08B89B]" />
+              <span>{t('topbar.newPatient')}</span>
+            </button>
+          )}
 
           {/* Quick Appointment CTA */}
-          <button
-            onClick={onOpenNewAppointment}
-            className="hidden md:flex p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-            title={t('topbar.newAppointment')}
-          >
-            <CalendarPlus className="w-4 h-4 text-[#10B981]" />
-          </button>
+          {canCreateAppointment && (
+            <button
+              onClick={onOpenNewAppointment}
+              className="hidden md:flex p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+              title={t('topbar.newAppointment')}
+            >
+              <CalendarPlus className="w-4 h-4 text-[#10B981]" />
+            </button>
+          )}
 
           {/* Language Switcher */}
           <button

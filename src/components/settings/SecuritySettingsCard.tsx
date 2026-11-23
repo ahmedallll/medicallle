@@ -21,8 +21,10 @@ import { formatDateTime } from '../../utils/formatters';
 import { useTranslation } from '../../i18n/LanguageContext';
 
 export const SecuritySettingsCard: React.FC = () => {
-  const { session } = useAuth();
+  const { session, hasPermission } = useAuth();
   const { t, language, dir } = useTranslation();
+  const canManageSecurity = hasPermission('security.manage');
+  const canViewAudit = hasPermission('audit.view');
   const [codeStatus, setCodeStatus] = useState<{ hasActiveCode: boolean; createdAt: string | null } | null>(null);
   const [isLoadingStatus, setIsLoadingStatus] = useState(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -38,7 +40,7 @@ export const SecuritySettingsCard: React.FC = () => {
   const [copiedCode, setCopiedCode] = useState(false);
 
   const fetchStatus = async () => {
-    if (!session?.token) return;
+    if (!session?.token || !canManageSecurity) return;
     setIsLoadingStatus(true);
     try {
       const res = await AuthService.getRecoveryCodeStatus(session.token);
@@ -56,7 +58,7 @@ export const SecuritySettingsCard: React.FC = () => {
   };
 
   const fetchLogs = async () => {
-    if (!session?.token) return;
+    if (!session?.token || !canViewAudit) return;
     setIsLoadingLogs(true);
     try {
       const res = await AuthService.getSecurityAuditLogs(session.token, 50);
@@ -71,11 +73,12 @@ export const SecuritySettingsCard: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchStatus();
-    fetchLogs();
-  }, [session?.token]);
+    if (canManageSecurity) fetchStatus();
+    if (canViewAudit) fetchLogs();
+  }, [session?.token, canManageSecurity, canViewAudit]);
 
   const handleOpenModal = () => {
+    if (!canManageSecurity) return;
     setIsModalOpen(true);
     setAdminPassword('');
     setShowPassword(false);
@@ -150,10 +153,22 @@ INSTRUCTIONS IMPORTANTES / تعليمات هامة :
   };
 
   const handlePrintCode = () => {
-    if (!generatedCode) return;
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
-    printWindow.document.write(`
+    if (!generatedCode || typeof document === 'undefined') return;
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(iframe);
+      return;
+    }
+    doc.open();
+    doc.write(`
       <!DOCTYPE html>
       <html dir="${dir}">
         <head>
@@ -180,13 +195,20 @@ INSTRUCTIONS IMPORTANTES / تعليمات هامة :
               ${new Date().toLocaleString(language === 'ar' ? 'ar-DZ' : 'fr-FR')} | @${session?.username || 'admin'}
             </div>
           </div>
-          <script>
-            window.onload = function() { window.print(); window.close(); };
-          </script>
         </body>
       </html>
     `);
-    printWindow.document.close();
+    doc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1000);
+      }
+    }, 100);
   };
 
   const getEventBadge = (type: string) => {
@@ -261,9 +283,21 @@ INSTRUCTIONS IMPORTANTES / تعليمات هامة :
     }
   };
 
+  if (!canManageSecurity && !canViewAudit) {
+    return (
+      <div dir={dir} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+        <Lock className="w-7 h-7 text-rose-500 mx-auto" />
+        <p className="text-xs text-slate-500">
+          {language === 'ar' ? 'الوصول إلى إعدادات الأمان مقيد.' : 'Accès aux paramètres de sécurité restreint.'}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div dir={dir} className="space-y-6">
       {/* Emergency Recovery Code Section */}
+      {canManageSecurity && (
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -323,8 +357,10 @@ INSTRUCTIONS IMPORTANTES / تعليمات هامة :
           </button>
         </div>
       </div>
+      )}
 
       {/* Security Audit Log Section */}
+      {canViewAudit && (
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -382,9 +418,10 @@ INSTRUCTIONS IMPORTANTES / تعليمات هامة :
           </div>
         )}
       </div>
+      )}
 
       {/* Emergency Code Generation Modal */}
-      {isModalOpen && (
+      {canManageSecurity && isModalOpen && (
         <div dir={dir} className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg p-6 space-y-4">
             <div className="flex items-center gap-3">

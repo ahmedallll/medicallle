@@ -28,6 +28,8 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
+import { getAllowedVisionCategoriesForActor } from '../../services/permissions';
 import { ASSISTANT_CONFIG, ThinkingMode } from '../../config/assistant';
 import { AssistantDataService } from '../../services/assistantDataService';
 import {
@@ -40,7 +42,6 @@ import {
 import {
   CATEGORY_VISUAL_EXAMPLES,
   EXAMPLE_UI_LABELS,
-  FICTIONAL_STAMP_TEXT,
   OverheadDocumentExamplePreview,
   GeneralPhotographyGuidelinesSection,
   resolveLang,
@@ -103,6 +104,11 @@ interface AIAssistantModalProps {
 
 export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onClose, onNavigateModule }) => {
   const { t, language, dir } = useTranslation();
+  const { actor, hasPermission, canAccessModule } = useAuth();
+  const canUseAi = hasPermission('ai_assistant.use');
+  const canVisionImport = hasPermission('ai_assistant.vision_import');
+  const allowedVisionCats = getAllowedVisionCategoriesForActor(actor);
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -166,8 +172,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
   const inputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
-  // Category choices with icons (FR, AR, EN)
-  const categoryChoices: {
+  // Category choices with icons (FR, AR, EN) filtered by actor permissions
+  const allCategoryChoices: {
     id: ListCategory;
     labelFr: string;
     labelAr: string;
@@ -183,6 +189,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
     { id: 'medicines', labelFr: 'Liste de médicaments', labelAr: 'قائمة الأدوية', labelEn: 'Medicine List', icon: Pill },
     { id: 'acts', labelFr: "Liste d'actes médicaux et tarifs", labelAr: 'قائمة الفحوصات والتعريفات', labelEn: 'Medical Acts and Tariffs List', icon: Activity },
   ];
+  const categoryChoices = allCategoryChoices.filter((c) => allowedVisionCats.has(c.id));
 
   // Map categories to navigation modules
   const categoryToModuleMap: Record<ListCategory, string> = {
@@ -288,6 +295,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
 
   // Trigger file picker after user chooses a category or automatic detection (requires explicit image transmission consent on first use)
   const handleSelectCategory = (cat: ListCategory | 'auto') => {
+    if (!canVisionImport) return;
+    if (cat !== 'auto' && !allowedVisionCats.has(cat)) return;
     setShowCategorySelector(false);
     setPreviewExampleCategory(null);
     setShowGeneralPhotoGuide(false);
@@ -352,13 +361,14 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
   // Re-run analysis on previously attached files when user clarifies an ambiguous category
   const handleClarifyAndReanalyze = async (files: File[], clarifiedCategory: ListCategory) => {
     if (!files || files.length === 0 || isLoading || isAnalyzingImage) return;
+    if (!canVisionImport || !allowedVisionCats.has(clarifiedCategory)) return;
     const categoryDef = CATEGORY_DEFINITIONS[clarifiedCategory];
     setIsLoading(true);
     setIsAnalyzingImage(true);
     setConnectionStatus('connecting');
 
     try {
-      const extractionResult = await VisionExtractionService.analyzeImage(clarifiedCategory, files, '');
+      const extractionResult = await VisionExtractionService.analyzeImage(clarifiedCategory, files, '', actor);
       setConnectionStatus('available');
       const assistantReply: ChatMessage = {
         id: `msg-${Date.now() + 1}`,
@@ -452,7 +462,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
         const extractionResult = await VisionExtractionService.analyzeImage(
           activeCategory,
           sourceFiles,
-          text
+          text,
+          actor
         );
 
         setConnectionStatus('available');
@@ -512,7 +523,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
     setConnectionStatus('connecting');
 
     try {
-      const safeContext = await AssistantDataService.buildSafeAssistantContext();
+      const safeContext = await AssistantDataService.buildSafeAssistantContext(text, undefined, actor);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), ASSISTANT_CONFIG.TIMEOUT_MS || 30000);
@@ -551,7 +562,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
     } catch {
       // Fallback to local intelligent assistant logic for clinical stats questions
       setConnectionStatus('offline');
-      const fallbackReply = await AssistantDataService.getLocalFallbackAnswer(text, language);
+      const fallbackReply = await AssistantDataService.getLocalFallbackAnswer(text, language, undefined, actor);
       setMessages((prev) => [
         ...prev,
         {
@@ -698,7 +709,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
     setIsLoading(true);
 
     try {
-      const outcome = await VisionExtractionService.importApprovedRecords(category, rows);
+      const outcome = await VisionExtractionService.importApprovedRecords(category, rows, actor);
       setConfirmModalData(null);
 
       const categoryDef = CATEGORY_DEFINITIONS[category];
@@ -746,12 +757,50 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
   };
 
   const suggestedQuestions = [
-    t('ai.suggest1', "Combien de rendez-vous avons-nous aujourd'hui ?"),
-    t('ai.suggest2', 'Combien de patients attendent actuellement ?'),
-    t('ai.suggest3', 'Combien de consultations ont été enregistrées ce mois-ci ?'),
-    t('ai.suggest4', "Quel est le montant total des paiements aujourd'hui ?"),
-    t('ai.suggest5', 'Comment créer une nouvelle ordonnance ?'),
+    ...(hasPermission('appointments.view')
+      ? [t('ai.suggest1', "Combien de rendez-vous avons-nous aujourd'hui ?")]
+      : []),
+    ...(hasPermission('waiting_queue.view')
+      ? [t('ai.suggest2', 'Combien de patients attendent actuellement ?')]
+      : []),
+    ...(hasPermission('consultations.view')
+      ? [t('ai.suggest3', 'Combien de consultations ont été enregistrées ce mois-ci ?')]
+      : []),
+    ...(hasPermission('reports.view_financial')
+      ? [t('ai.suggest4', "Quel est le montant total des paiements aujourd'hui ?")]
+      : []),
+    ...(hasPermission('prescriptions.view')
+      ? [t('ai.suggest5', 'Comment créer une nouvelle ordonnance ?')]
+      : []),
   ];
+
+  if (!canUseAi) {
+    return createPortal(
+      <div dir={dir} className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            {language === 'ar' ? 'الوصول مرفوض للمساعد الذكي' : "Accès refusé à l'Assistant IA"}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {language === 'ar'
+              ? 'ليس لديك صلاحية لاستخدام المساعد الذكي.'
+              : "Votre rôle actuel ne dispose pas de l'autorisation pour utiliser l'Assistant IA."}
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+          >
+            {t('common.close', 'Fermer')}
+          </button>
+        </div>
+      </div>,
+      document.body
+    );
+  }
 
   return createPortal(
     <div
@@ -1349,7 +1398,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
                       const result = m.resultData;
                       const candidateList: ListCategory[] =
                         result.candidateCategories && result.candidateCategories.length > 0
-                          ? result.candidateCategories
+                          ? result.candidateCategories.filter((c) => allowedVisionCats.has(c))
                           : [];
 
                       return (
@@ -1673,7 +1722,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
                               } dans la base SQLite locale.`}
                         </span>
                       </div>
-                      {onNavigateModule && (
+                      {onNavigateModule && canAccessModule(categoryToModuleMap[m.importData.category]) && (
                         <button
                           type="button"
                           onClick={() => onNavigateModule(categoryToModuleMap[m.importData!.category])}
@@ -1817,20 +1866,22 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
                 className="hidden"
               />
 
-              {/* Attachment button — opens category selector */}
-              <button
-                type="button"
-                title={t('ai.attachImage', 'Attacher une image')}
-                onClick={() => setShowCategorySelector(true)}
-                disabled={isLoading || isAnalyzingImage}
-                className={`p-2.5 rounded-xl transition-all cursor-pointer ${
-                  selectedImages.length > 0 || selectedCategory
-                    ? 'bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-400'
-                    : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600'
-                }`}
-              >
-                <ImagePlus className="w-5 h-5" />
-              </button>
+              {/* Attachment button — opens category selector if vision import permitted */}
+              {canVisionImport && categoryChoices.length > 0 && (
+                <button
+                  type="button"
+                  title={t('ai.attachImage', 'Attacher une image')}
+                  onClick={() => setShowCategorySelector(true)}
+                  disabled={isLoading || isAnalyzingImage}
+                  className={`p-2.5 rounded-xl transition-all cursor-pointer ${
+                    selectedImages.length > 0 || selectedCategory
+                      ? 'bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-400'
+                      : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600'
+                  }`}
+                >
+                  <ImagePlus className="w-5 h-5" />
+                </button>
+              )}
 
               <input
                 ref={inputRef}

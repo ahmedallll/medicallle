@@ -23,11 +23,15 @@ import {
   AUTHORITATIVE_SHORTCUTS,
   shortcutRegistry,
   ShortcutCategory,
+  isShortcutAllowedForActor,
 } from '../../services/shortcutRegistry';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 export const ShortcutsSettingsCard: React.FC = () => {
   const { t, language, dir } = useTranslation();
+  const { actor, hasPermission } = useAuth();
+  const canEditShortcuts = hasPermission('settings.update');
   const isAr = language === 'ar';
 
   const [searchFilter, setSearchFilter] = useState('');
@@ -69,7 +73,7 @@ export const ShortcutsSettingsCard: React.FC = () => {
   }, [isAr]);
 
   const shortcutsList = useMemo(() => {
-    return AUTHORITATIVE_SHORTCUTS.map((auth) => {
+    return AUTHORITATIVE_SHORTCUTS.filter((auth) => isShortcutAllowedForActor(auth.id, actor)).map((auth) => {
       const effectiveKey = shortcutRegistry.getEffectiveKey(auth.id);
       const isCustomized = effectiveKey !== auth.defaultKey;
       const isDisabled = shortcutRegistry.isShortcutDisabled(auth.id);
@@ -83,7 +87,7 @@ export const ShortcutsSettingsCard: React.FC = () => {
         desc: isAr && auth.descAr ? auth.descAr : t(auth.descKey, auth.defaultDesc),
       };
     });
-  }, [t, isAr]);
+  }, [t, isAr, actor]);
 
   const filteredShortcuts = useMemo(() => {
     let list = shortcutsList;
@@ -223,14 +227,16 @@ export const ShortcutsSettingsCard: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRestoreAllDefaults}
-          className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors border border-slate-200 dark:border-slate-700 shrink-0 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>{isAr ? 'استعادة الإعدادات الافتراضية' : 'Rétablir les valeurs par défaut'}</span>
-        </button>
+        {canEditShortcuts && (
+          <button
+            type="button"
+            onClick={handleRestoreAllDefaults}
+            className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors border border-slate-200 dark:border-slate-700 shrink-0 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{isAr ? 'استعادة الإعدادات الافتراضية' : 'Rétablir les valeurs par défaut'}</span>
+          </button>
+        )}
       </div>
 
       {/* Notifications */}
@@ -344,7 +350,7 @@ export const ShortcutsSettingsCard: React.FC = () => {
                   )}
 
                   {/* Edit Button */}
-                  {!isEditing ? (
+                  {!isEditing && canEditShortcuts ? (
                     <>
                       <button
                         type="button"

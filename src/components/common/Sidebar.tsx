@@ -42,7 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
 }) => {
   const { t, dir, language } = useTranslation();
-  const { session, role, currentUser, logout } = useAuth();
+  const { session, role, currentUser, actor, hasPermission, canAccessModule, logout } = useAuth();
 
   // Read live counters for waiting room and today's appointments
   const [clinicSettings, setClinicSettings] = React.useState(() => StorageRepository.getSettings());
@@ -81,12 +81,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const db = StorageRepository.getDatabase();
   const todayStr = new Date().toISOString().slice(0, 10);
-  const waitingCount = db.waitingQueue.filter((q) => q.status === 'WAITING' || q.status === 'CALLED').length;
-  const todayApptsCount = db.appointments.filter(
-    (a) => a.date === todayStr && a.status !== 'COMPLETED' && a.status !== 'CANCELLED'
-  ).length;
-  const unreadMessagesCount = db.internalMessages.filter((m) => !m.isRead).length;
-  const archivedCount = ArchiveService.getArchivedCount();
+  const waitingCount = hasPermission('waiting_queue.view')
+    ? db.waitingQueue.filter((q) => !q.archived && (q.status === 'WAITING' || q.status === 'CALLED')).length
+    : 0;
+  const todayApptsCount = hasPermission('appointments.view')
+    ? db.appointments.filter(
+        (a) => !a.archived && a.date === todayStr && a.status !== 'COMPLETED' && a.status !== 'CANCELLED'
+      ).length
+    : 0;
+  const unreadMessagesCount = hasPermission('messages.view')
+    ? db.internalMessages.filter((m) => !m.archived && !m.isRead).length
+    : 0;
+  const archivedCount = hasPermission('archive.view')
+    ? ArchiveService.getAllArchivedRecords(undefined, actor).length
+    : 0;
 
   const menuSections = [
     {
@@ -150,17 +158,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  const userRole = role || session?.role || 'ADMIN';
+  const userRole = role || session?.role || 'SECRETARY';
 
   const isItemAllowed = (itemId: string): boolean => {
-    if (userRole === 'ADMIN') return true;
-    if (userRole === 'DOCTOR') {
-      return !['users', 'settings'].includes(itemId);
-    }
-    if (userRole === 'SECRETARY') {
-      return ['dashboard', 'patients', 'appointments', 'waiting_room', 'billing', 'messages', 'about_license'].includes(itemId);
-    }
-    return false;
+    return canAccessModule(itemId);
   };
 
   const visibleSections = menuSections
@@ -181,7 +182,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="px-2.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0">
         <button
           type="button"
-          onClick={() => onSelectModule('dashboard')}
+          onClick={() => canAccessModule('dashboard') && onSelectModule('dashboard')}
           aria-label={clinicSettings.clinicName || 'MediFlow DZ'}
           className={`focus:outline-none cursor-pointer relative flex items-center justify-center w-full overflow-hidden ${
             isCollapsed ? 'h-10' : 'h-14'

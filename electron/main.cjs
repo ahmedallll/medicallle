@@ -42,6 +42,7 @@ const backup = require('./backup.cjs');
 const { autoUpdater } = require('electron-updater');
 const updateConfig = require('./update-config.cjs');
 const centralConfig = require('./central-config.cjs');
+const permissions = require('./permissions.cjs');
 const { executeSetupCabinet } = require('./setupCabinetCoordinator.cjs');
 
 let mainWindow = null;
@@ -468,6 +469,8 @@ function registerIpcHandlers() {
   const deviceReset = require('./deviceReset.cjs');
 
   let activeClientSessionToken = null;
+  let activeLocalSessionToken = null;
+  let activeAuthActor = null;
   let appSyncClient = null;
   let lastConfiguredBackendUrl = undefined;
   let lastConfiguredProvider = undefined;
@@ -477,6 +480,152 @@ function registerIpcHandlers() {
   function isRemoteToken(token) {
     if (!token) return false;
     return String(token).startsWith('sess_cen_');
+  }
+
+  function buildActorFromAuthResult(source) {
+    if (!source || typeof source !== 'object') return null;
+    const role = permissions.isValidRole(source.role) ? source.role : null;
+    if (!role) return null;
+    const rawPerms = permissions.parsePermissionsJson(source.permissions);
+    return {
+      userId: source.userId || source.id || null,
+      username: source.username || null,
+      displayName: source.displayName || source.fullName || source.username || null,
+      role,
+      permissions: rawPerms,
+      effectivePermissions: permissions.resolveEffectivePermissions(role, rawPerms),
+      isClinicOwner: Boolean(source.isClinicOwner || source.isOwner),
+      isActive: source.isActive !== false,
+    };
+  }
+
+  function setActiveAuthState({ isRemote = false, token = null, actor = null, session = null, user = null } = {}) {
+    if (isRemote) {
+      activeClientSessionToken = token || null;
+      activeLocalSessionToken = null;
+    } else {
+      activeLocalSessionToken = token || null;
+      activeClientSessionToken = null;
+    }
+    activeAuthActor =
+      buildActorFromAuthResult(actor) ||
+      buildActorFromAuthResult(session) ||
+      buildActorFromAuthResult(user) ||
+      null;
+  }
+
+  function clearActiveAuthState() {
+    activeClientSessionToken = null;
+    activeLocalSessionToken = null;
+    activeAuthActor = null;
+    stopRemotePolling();
+  }
+
+  function refreshActorFromDatabaseUsers(usersList) {
+    if (!activeAuthActor?.userId || !Array.isArray(usersList)) return activeAuthActor;
+    const matched = usersList.find((u) => u && u.id === activeAuthActor.userId);
+    if (!matched) return activeAuthActor;
+    if (matched.isActive === false) {
+      clearActiveAuthState();
+      return null;
+    }
+    const updated = buildActorFromAuthResult(matched);
+    if (updated) {
+      activeAuthActor = updated;
+    }
+    return activeAuthActor;
+  }
+
+  async function resolveCurrentActor(explicitToken = null, options = {}) {
+    const modeInfo = getOperatingModeInfo();
+    if (!modeInfo.isRemote) {
+      const effectiveToken = explicitToken || activeLocalSessionToken;
+      if (!effectiveToken) {
+        if (!explicitToken) activeAuthActor = null;
+        return null;
+      }
+      const resolved = auth.resolveActorFromSession(effectiveToken);
+      if (!resolved.valid || !resolved.actor) {
+        if (!explicitToken) {
+          activeLocalSessionToken = null;
+          activeAuthActor = null;
+        }
+        return null;
+      }
+      if (!explicitToken) {
+        activeLocalSessionToken = effectiveToken;
+        activeAuthActor = resolved.actor;
+      }
+      return resolved.actor;
+    }
+
+    const effectiveToken = explicitToken || activeClientSessionToken;
+    if (!effectiveToken) {
+      if (!explicitToken) activeAuthActor = null;
+      return null;
+    }
+
+    if (!options.forceRemoteVerify && !explicitToken && activeAuthActor) {
+      const dbRes = database.getDatabase();
+      if (dbRes?.success && Array.isArray(dbRes.data?.users)) {
+        return refreshActorFromDatabaseUsers(dbRes.data.users);
+      }
+      return activeAuthActor;
+    }
+
+    try {
+      const client = getAppSyncClient();
+      if (!client) return activeAuthActor;
+      const valRes = await client.validateSession(effectiveToken);
+      if (valRes && valRes.valid) {
+        const actor =
+          buildActorFromAuthResult(valRes.actor) ||
+          buildActorFromAuthResult(valRes.session) ||
+          buildActorFromAuthResult(valRes.user);
+        if (!explicitToken) {
+          activeClientSessionToken = effectiveToken;
+          activeAuthActor = actor;
+        }
+        return actor;
+      }
+      if (valRes?.isRevoked || valRes?.valid === false) {
+        if (!explicitToken) {
+          clearActiveAuthState();
+        }
+        return null;
+      }
+    } catch {
+      return !explicitToken ? activeAuthActor : null;
+    }
+    return null;
+  }
+
+  async function requireActorPermission(permissionKey, actionLabel) {
+    const actor = await resolveCurrentActor();
+    if (!actor) {
+      return {
+        allowed: false,
+        authExpired: true,
+        error: isArabicClinicMode()
+          ? 'يلزم تسجيل الدخول لتنفيذ هذا الإجراء.'
+          : 'Session utilisateur requise pour effectuer cette action.',
+      };
+    }
+    if (!permissions.hasPermission(actor, permissionKey)) {
+      const msg = isArabicClinicMode()
+        ? `تم رفض الصلاحية: ${actionLabel || permissionKey}`
+        : `Autorisation refusée : permission '${permissionKey}' requise (${actionLabel || permissionKey}).`;
+      try {
+        auth.logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', actor.userId, null, msg);
+      } catch {}
+      return {
+        allowed: false,
+        forbidden: true,
+        actor,
+        error: msg,
+      };
+    }
+    return { allowed: true, actor };
   }
 
   function getOperatingModeInfo() {
@@ -517,20 +666,24 @@ function registerIpcHandlers() {
         if (!client) return;
         const res = await client.syncDown(activeClientSessionToken);
         if (res?.isRevoked || res?.authExpired) {
-          activeClientSessionToken = null;
-          stopRemotePolling();
+          clearActiveAuthState();
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('clinic:remote-sync-update', { type: 'device_revoked' });
           }
           return;
         }
-        if (res?.success && Number.isInteger(res.version) && res.version !== lastKnownSyncedVersion) {
-          lastKnownSyncedVersion = res.version;
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('clinic:remote-sync-update', {
-              type: 'clinic_data',
-              version: res.version,
-            });
+        if (res?.success) {
+          if (res.data?.users) {
+            refreshActorFromDatabaseUsers(res.data.users);
+          }
+          if (Number.isInteger(res.version) && res.version !== lastKnownSyncedVersion) {
+            lastKnownSyncedVersion = res.version;
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('clinic:remote-sync-update', {
+                type: 'clinic_data',
+                version: res.version,
+              });
+            }
           }
         }
       } catch {}
@@ -659,8 +812,7 @@ function registerIpcHandlers() {
         const syncRes = await client.syncDown(activeClientSessionToken);
         if (syncRes && !syncRes.success) {
           if (syncRes.isRevoked || syncRes.authExpired || /révoqu|revoked|session invalide|invalid session|expir/i.test(syncRes.error || '')) {
-            activeClientSessionToken = null;
-            stopRemotePolling();
+            clearActiveAuthState();
             return {
               success: false,
               isRevoked: Boolean(syncRes.isRevoked),
@@ -677,7 +829,8 @@ function registerIpcHandlers() {
       }
     }
 
-    const dbRes = database.getDatabase();
+    const actor = await resolveCurrentActor();
+    const dbRes = database.getDatabaseForActor(actor);
     if (syncWarning && dbRes && dbRes.success) {
       return { ...dbRes, syncWarning };
     }
@@ -690,31 +843,24 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
 
-    // Preserve canonical user list and clinical records from current DB if missing from payload
-    const existing = database.getDatabase();
-    if (existing.success && existing.data) {
-      const currentDb = existing.data;
-      if (!payload.users || payload.users.length === 0) {
-        payload.users = currentDb.users;
-      }
-      if (!payload.consultations || payload.consultations.length === 0) {
-        if (currentDb.consultations && currentDb.consultations.length > 0) {
-          payload.consultations = currentDb.consultations;
-        }
-      }
-      if (!payload.prescriptions || payload.prescriptions.length === 0) {
-        if (currentDb.prescriptions && currentDb.prescriptions.length > 0) {
-          payload.prescriptions = currentDb.prescriptions;
-        }
-      }
-      if (!payload.medicalDocuments || payload.medicalDocuments.length === 0) {
-        if (currentDb.medicalDocuments && currentDb.medicalDocuments.length > 0) {
-          payload.medicalDocuments = currentDb.medicalDocuments;
-        }
-      }
+    const actor = await resolveCurrentActor();
+    if (!actor) {
+      return {
+        success: false,
+        authExpired: true,
+        error: isArabicClinicMode()
+          ? 'يلزم تسجيل الدخول لحفظ التغييرات.'
+          : 'Session utilisateur requise pour enregistrer les données.',
+      };
     }
-    const saveRes = database.saveDatabase(payload);
+
+    const saveRes = database.saveDatabaseForActor(payload, actor);
     if (!saveRes.success) {
+      if (saveRes.forbidden) {
+        try {
+          auth.logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', actor.userId, null, saveRes.error || 'db:save forbidden');
+        } catch {}
+      }
       return saveRes;
     }
 
@@ -724,11 +870,11 @@ function registerIpcHandlers() {
         const syncRes = await client.syncUpReliable(activeClientSessionToken);
         if (syncRes && syncRes.rejected) {
           if (syncRes.isRevoked || syncRes.authExpired) {
-            activeClientSessionToken = null;
-            stopRemotePolling();
+            clearActiveAuthState();
           }
           return {
             success: false,
+            forbidden: Boolean(syncRes.forbidden),
             isRevoked: Boolean(syncRes.isRevoked),
             authExpired: Boolean(syncRes.authExpired),
             error: syncRes.error,
@@ -781,9 +927,16 @@ function registerIpcHandlers() {
       saveLicenseConfig,
       getOrCreateDeviceId,
       formatCentralServerError,
-      onSessionToken: (token) => {
-        activeClientSessionToken = token;
-        startRemotePollingIfNeeded();
+      onSessionToken: (token, setupRes) => {
+        if (token) {
+          setActiveAuthState({
+            isRemote: Boolean(modeInfo?.isRemote),
+            token,
+            user: setupRes?.user,
+            session: setupRes?.session,
+          });
+          startRemotePollingIfNeeded();
+        }
       },
     });
   });
@@ -796,9 +949,19 @@ function registerIpcHandlers() {
 
     // Strict Dual-Mode Separation: Local Mode uses local SQLite auth only
     if (!modeInfo.isRemote) {
-      activeClientSessionToken = null;
       stopRemotePolling();
-      return auth.loginUser(username, password);
+      const localRes = auth.loginUser(username, password);
+      if (localRes?.success && !localRes.mustChangePassword && localRes.token) {
+        setActiveAuthState({
+          isRemote: false,
+          token: localRes.token,
+          session: localRes.session,
+          user: localRes.user,
+        });
+      } else {
+        clearActiveAuthState();
+      }
+      return localRes;
     }
 
     // Remote Clinic Mode: Strictly authenticate through remote Express CentralBackend (never silent local fallback)
@@ -835,8 +998,15 @@ function registerIpcHandlers() {
       if (res.success) {
         const mustChange = Boolean(res.mustChangePassword || res.user?.mustChangePassword);
         if (!mustChange && res.token) {
-          activeClientSessionToken = res.token;
+          setActiveAuthState({
+            isRemote: true,
+            token: res.token,
+            session: res.session,
+            user: res.user,
+          });
           startRemotePollingIfNeeded();
+        } else {
+          clearActiveAuthState();
         }
         if (res.licenseData) {
           saveLicenseConfig({
@@ -844,6 +1014,10 @@ function registerIpcHandlers() {
             pendingSetupToken: null,
           });
         }
+        const actorFromLogin = buildActorFromAuthResult(res.session) || buildActorFromAuthResult(res.user);
+        const sanitizedDatabaseData = res.databaseData
+          ? permissions.sanitizeDatabaseForActor(res.databaseData, actorFromLogin)
+          : res.databaseData;
         return {
           success: true,
           token: res.token,
@@ -854,13 +1028,12 @@ function registerIpcHandlers() {
           user: res.user,
           clinic: res.clinic,
           licenseData: res.licenseData,
-          databaseData: res.databaseData,
+          databaseData: sanitizedDatabaseData,
         };
       }
 
       if (res.isRevoked) {
-        activeClientSessionToken = null;
-        stopRemotePolling();
+        clearActiveAuthState();
         return { success: false, isRevoked: true, error: res.error };
       }
 
@@ -880,25 +1053,43 @@ function registerIpcHandlers() {
     }
 
     if (!modeInfo.isRemote) {
-      return auth.validateSession(token);
+      const effectiveToken = token || activeLocalSessionToken;
+      const res = auth.validateSession(effectiveToken);
+      if (res && res.valid) {
+        setActiveAuthState({
+          isRemote: false,
+          token: res.session?.token || effectiveToken,
+          actor: res.actor,
+          session: res.session,
+        });
+      } else {
+        clearActiveAuthState();
+      }
+      return res;
     }
 
     try {
       const client = getAppSyncClient();
       const effectiveToken = token || activeClientSessionToken;
-      if (!effectiveToken) return { valid: false };
+      if (!effectiveToken) {
+        clearActiveAuthState();
+        return { valid: false };
+      }
 
       const res = await client.validateSession(effectiveToken);
       if (res && res.valid) {
-        activeClientSessionToken = effectiveToken;
+        setActiveAuthState({
+          isRemote: true,
+          token: effectiveToken,
+          actor: res.actor,
+          session: res.session,
+          user: res.user,
+        });
         startRemotePollingIfNeeded();
         client.syncDown(effectiveToken).catch(() => {});
         return res;
       }
-      if (res?.isRevoked) {
-        activeClientSessionToken = null;
-        stopRemotePolling();
-      }
+      clearActiveAuthState();
       return {
         valid: false,
         isRevoked: Boolean(res?.isRevoked),
@@ -912,24 +1103,23 @@ function registerIpcHandlers() {
 
   ipcMain.handle('auth:logout', async (_event, token) => {
     const modeInfo = getOperatingModeInfo();
-    const effectiveToken = token || activeClientSessionToken;
-    activeClientSessionToken = null;
-    stopRemotePolling();
+    const effectiveToken = token || (modeInfo.isRemote ? activeClientSessionToken : activeLocalSessionToken);
+    clearActiveAuthState();
     if (modeInfo.isRemote && effectiveToken) {
       try {
         const client = getAppSyncClient();
         await client?.logout(effectiveToken).catch(() => {});
       } catch {}
     }
-    return auth.logoutSession(token);
+    return auth.logoutSession(effectiveToken);
   });
 
   ipcMain.handle('auth:lock', async (_event, token) => {
-    return auth.lockSession(token);
+    return auth.lockSession(token || activeLocalSessionToken);
   });
 
   ipcMain.handle('auth:unlock', async (_event, { token, password }) => {
-    return auth.unlockSession(token, password);
+    return auth.unlockSession(token || activeLocalSessionToken, password);
   });
 
   ipcMain.handle('auth:create-user', async (_event, { token, user, password }) => {
@@ -938,7 +1128,7 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
     if (!modeInfo.isRemote) {
-      return auth.createUserAccount(token, user, password);
+      return auth.createUserAccount(token || activeLocalSessionToken, user, password);
     }
     try {
       const client = getAppSyncClient();
@@ -955,7 +1145,7 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
     if (!modeInfo.isRemote) {
-      return auth.changeUserPassword(payload.token, payload);
+      return auth.changeUserPassword(payload?.token || activeLocalSessionToken, payload);
     }
     try {
       const client = getAppSyncClient();
@@ -972,7 +1162,7 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
     if (!modeInfo.isRemote) {
-      return auth.deleteUserAccount(token, userId);
+      return auth.deleteUserAccount(token || activeLocalSessionToken, userId);
     }
     try {
       const client = getAppSyncClient();
@@ -989,12 +1179,47 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
     if (!modeInfo.isRemote) {
-      return auth.toggleUserActiveStatus(token, userId, isActive);
+      return auth.toggleUserActiveStatus(token || activeLocalSessionToken, userId, isActive);
     }
     try {
       const client = getAppSyncClient();
       const effectiveToken = token || activeClientSessionToken;
       return await client.toggleUserActive(effectiveToken, userId, isActive);
+    } catch (err) {
+      return { success: false, error: formatCentralServerError(err) };
+    }
+  });
+
+  ipcMain.handle('auth:update-user-access', async (_event, { token, userId, role, permissions: nextPermissions }) => {
+    const modeInfo = getOperatingModeInfo();
+    if (modeInfo.configError) {
+      return { success: false, error: modeInfo.configError };
+    }
+    if (!modeInfo.isRemote) {
+      const effectiveToken = token || activeLocalSessionToken;
+      const res = auth.updateUserAccess(effectiveToken, {
+        userId,
+        role,
+        permissions: nextPermissions,
+      });
+      if (res?.success && activeAuthActor?.userId === userId && res.user) {
+        const refreshed = buildActorFromAuthResult(res.user);
+        if (refreshed) activeAuthActor = refreshed;
+      }
+      return res;
+    }
+    try {
+      const client = getAppSyncClient();
+      const effectiveToken = token || activeClientSessionToken;
+      const res = await client.updateUserAccess(effectiveToken, userId, {
+        role,
+        permissions: nextPermissions,
+      });
+      if (res?.success && activeAuthActor?.userId === userId && res.user) {
+        const refreshed = buildActorFromAuthResult(res.user);
+        if (refreshed) activeAuthActor = refreshed;
+      }
+      return res;
     } catch (err) {
       return { success: false, error: formatCentralServerError(err) };
     }
@@ -1007,7 +1232,7 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
     if (!modeInfo.isRemote) {
-      return auth.adminResetEmployeePassword(token, { employeeUserId, adminPassword });
+      return auth.adminResetEmployeePassword(token || activeLocalSessionToken, { employeeUserId, adminPassword });
     }
     try {
       const client = getAppSyncClient();
@@ -1024,7 +1249,16 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
     if (!modeInfo.isRemote) {
-      return auth.completeForcedPasswordChange(payload);
+      const res = auth.completeForcedPasswordChange(payload);
+      if (res?.success && res.token) {
+        setActiveAuthState({
+          isRemote: false,
+          token: res.token,
+          session: res.session,
+          user: res.user,
+        });
+      }
+      return res;
     }
     try {
       const client = getAppSyncClient();
@@ -1034,7 +1268,12 @@ function registerIpcHandlers() {
         temporaryToken: effectiveToken,
       });
       if (res.success && res.token) {
-        activeClientSessionToken = res.token;
+        setActiveAuthState({
+          isRemote: true,
+          token: res.token,
+          session: res.session,
+          user: res.user,
+        });
         startRemotePollingIfNeeded();
       }
       return res;
@@ -1048,11 +1287,11 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:generate-first-recovery-code', async (_event, { token, adminPassword }) => {
-    return auth.adminGenerateFirstRecoveryCode(token, adminPassword);
+    return auth.adminGenerateFirstRecoveryCode(token || activeLocalSessionToken, adminPassword);
   });
 
   ipcMain.handle('auth:get-recovery-code-status', async (_event, token) => {
-    return auth.adminGetRecoveryCodeStatus(token);
+    return auth.adminGetRecoveryCodeStatus(token || activeLocalSessionToken);
   });
 
   ipcMain.handle('auth:is-email-configured', async () => {
@@ -1089,28 +1328,61 @@ function registerIpcHandlers() {
             })),
           };
         }
-        return { success: false, error: res?.error || 'Impossible de récupérer le journal d’audit central.', logs: [] };
+        return {
+          success: false,
+          forbidden: Boolean(res?.forbidden),
+          error: res?.error || 'Impossible de récupérer le journal d’audit central.',
+          logs: [],
+        };
       } catch (err) {
         return { success: false, error: formatCentralServerError(err), logs: [] };
       }
     }
-    return auth.getSecurityAuditLogs(token, limit);
+    return auth.getSecurityAuditLogs(token || activeLocalSessionToken, limit);
   });
 
   // Encrypted Backup IPC Handlers
   ipcMain.handle('db:export-backup-encrypted', async (_event, password) => {
-    return backup.exportEncryptedBackup(mainWindow, password);
+    const permCheck = await requireActorPermission('backups.export', 'Exporter sauvegarde chiffrée');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
+    const res = await backup.exportEncryptedBackup(mainWindow, password);
+    if (res?.success) {
+      try {
+        auth.logSecurityAuditEvent('SENSITIVE_EXPORT', permCheck.actor.userId, null, 'Export de sauvegarde chiffrée');
+      } catch {}
+    }
+    return res;
   });
 
   ipcMain.handle('db:restore-backup-encrypted', async (_event, { jsonString, password }) => {
+    const permCheck = await requireActorPermission('backups.restore', 'Restaurer sauvegarde chiffrée');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     return backup.restoreEncryptedBackup(app, jsonString, password);
   });
 
   ipcMain.handle('db:export-backup', async () => {
-    return database.exportBackup();
+    const permCheck = await requireActorPermission('backups.export', 'Exporter sauvegarde JSON');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
+    const res = database.exportBackup();
+    if (res?.success) {
+      try {
+        auth.logSecurityAuditEvent('SENSITIVE_EXPORT', permCheck.actor.userId, null, 'Export de sauvegarde JSON');
+      } catch {}
+    }
+    return res;
   });
 
   ipcMain.handle('db:restore-backup', async (_event, jsonString) => {
+    const permCheck = await requireActorPermission('backups.restore', 'Restaurer sauvegarde JSON');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     if (typeof jsonString !== 'string') {
       return { success: false, error: isArabicClinicMode() ? 'تنسيق JSON غير صالح.' : 'Format JSON invalide.' };
     }
@@ -1122,10 +1394,18 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('db:export-raw-recovery', async () => {
+    const permCheck = await requireActorPermission('backups.export', 'Exporter récupération brute');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     return database.exportRawRecovery();
   });
 
   ipcMain.handle('db:discard-raw-recovery', async () => {
+    const permCheck = await requireActorPermission('backups.restore', 'Ignorer récupération brute');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     return database.discardRawRecovery();
   });
 
@@ -1136,18 +1416,35 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
 
-    const res = database.archiveRecord(module, id, userId, reason);
+    const actor = await resolveCurrentActor();
+    if (!actor) {
+      return {
+        success: false,
+        authExpired: true,
+        error: isArabicClinicMode() ? 'يلزم تسجيل الدخول للأرشفة.' : 'Session utilisateur requise pour archiver un dossier.',
+      };
+    }
+
+    const res = database.archiveRecordForActor(actor, module, id, reason);
+    if (!res.success) {
+      if (res.forbidden) {
+        try {
+          auth.logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', actor.userId, id, res.error || `Archive refusée (${module})`);
+        } catch {}
+      }
+      return res;
+    }
     if (res.success && modeInfo.isRemote && activeClientSessionToken) {
       try {
         const client = getAppSyncClient();
         const syncRes = await client.syncUpReliable(activeClientSessionToken);
         if (syncRes && syncRes.rejected) {
           if (syncRes.isRevoked || syncRes.authExpired) {
-            activeClientSessionToken = null;
-            stopRemotePolling();
+            clearActiveAuthState();
           }
           return {
             success: false,
+            forbidden: Boolean(syncRes.forbidden),
             isRevoked: Boolean(syncRes.isRevoked),
             authExpired: Boolean(syncRes.authExpired),
             error: syncRes.error,
@@ -1160,24 +1457,41 @@ function registerIpcHandlers() {
     return res;
   });
 
-  ipcMain.handle('db:restore-record', async (_event, { module, id, userId }) => {
+  ipcMain.handle('db:restore-record', async (_event, { module, id }) => {
     const modeInfo = getOperatingModeInfo();
     if (modeInfo.configError) {
       return { success: false, error: modeInfo.configError };
     }
 
-    const res = database.restoreRecord(module, id, userId);
+    const actor = await resolveCurrentActor();
+    if (!actor) {
+      return {
+        success: false,
+        authExpired: true,
+        error: isArabicClinicMode() ? 'يلزم تسجيل الدخول للاستعادة.' : 'Session utilisateur requise pour restaurer un dossier.',
+      };
+    }
+
+    const res = database.restoreRecordForActor(actor, module, id);
+    if (!res.success) {
+      if (res.forbidden) {
+        try {
+          auth.logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', actor.userId, id, res.error || `Restauration refusée (${module})`);
+        } catch {}
+      }
+      return res;
+    }
     if (res.success && modeInfo.isRemote && activeClientSessionToken) {
       try {
         const client = getAppSyncClient();
         const syncRes = await client.syncUpReliable(activeClientSessionToken);
         if (syncRes && syncRes.rejected) {
           if (syncRes.isRevoked || syncRes.authExpired) {
-            activeClientSessionToken = null;
-            stopRemotePolling();
+            clearActiveAuthState();
           }
           return {
             success: false,
+            forbidden: Boolean(syncRes.forbidden),
             isRevoked: Boolean(syncRes.isRevoked),
             authExpired: Boolean(syncRes.authExpired),
             error: syncRes.error,
@@ -1190,19 +1504,32 @@ function registerIpcHandlers() {
     return res;
   });
 
-  ipcMain.handle('db:permanent-delete-record', async (_event, { module, id, userRole }) => {
+  ipcMain.handle('db:permanent-delete-record', async (_event, { module, id }) => {
     const modeInfo = getOperatingModeInfo();
     if (modeInfo.configError) {
       return { success: false, error: modeInfo.configError };
     }
 
-    const effectiveRole = userRole || 'ADMIN';
-    if (effectiveRole !== 'ADMIN') {
+    const actor = await resolveCurrentActor();
+    if (!actor) {
       return {
         success: false,
+        authExpired: true,
         error: isArabicClinicMode()
-          ? 'تم رفض الصلاحية: المشرف فقط يمكنه حذف سجل نهائياً.'
-          : 'Autorisation refusée : Seul un administrateur peut supprimer définitivement un enregistrement.',
+          ? 'يلزم تسجيل الدخول للحذف النهائي.'
+          : 'Session utilisateur requise pour supprimer définitivement un enregistrement.',
+      };
+    }
+
+    const permCheck = permissions.canActorDeletePermanentTable(actor, module);
+    if (!permCheck.allowed) {
+      try {
+        auth.logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', actor.userId, id, permCheck.error);
+      } catch {}
+      return {
+        success: false,
+        forbidden: true,
+        error: permCheck.error,
       };
     }
 
@@ -1217,19 +1544,19 @@ function registerIpcHandlers() {
         const centralRes = await client.deleteRecord(activeClientSessionToken, module, id);
         if (!centralRes || !centralRes.success) {
           if (centralRes?.isRevoked) {
-            activeClientSessionToken = null;
-            stopRemotePolling();
+            clearActiveAuthState();
           }
           return {
             success: false,
+            forbidden: Boolean(centralRes?.forbidden),
             isRevoked: Boolean(centralRes?.isRevoked),
             error: centralRes?.error || 'Suppression refusée par le serveur central.',
           };
         }
-        database.permanentlyDeleteRecord(module, id, effectiveRole);
+        database.permanentlyDeleteRecordForActor(actor, module, id);
         return { success: true, synced: true, version: centralRes.version };
       } catch (err) {
-        const localRes = database.permanentlyDeleteRecord(module, id, effectiveRole);
+        const localRes = database.permanentlyDeleteRecordForActor(actor, module, id);
         if (localRes.success && typeof database.enqueuePendingSync === 'function') {
           database.enqueuePendingSync({
             action: 'delete_record',
@@ -1247,7 +1574,7 @@ function registerIpcHandlers() {
       }
     }
 
-    return database.permanentlyDeleteRecord(module, id, effectiveRole);
+    return database.permanentlyDeleteRecordForActor(actor, module, id);
   });
 
   ipcMain.handle('db:can-delete-record', async (_event, { module, id }) => {
@@ -1255,7 +1582,16 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('db:get-archived-records', async (_event, moduleName) => {
-    return database.getArchivedRecords(moduleName);
+    const actor = await resolveCurrentActor();
+    if (!actor) {
+      return {
+        success: false,
+        authExpired: true,
+        error: isArabicClinicMode() ? 'يلزم تسجيل الدخول لعرض الأرشيف.' : 'Session utilisateur requise.',
+        results: [],
+      };
+    }
+    return database.getArchivedRecordsForActor(actor, moduleName);
   });
 
   // National Medicine Reference Catalogue IPC Handlers
@@ -1268,10 +1604,18 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('medicine-catalogue:import', async (_event, { items, edition }) => {
+    const permCheck = await requireActorPermission('medications.update', 'Importer catalogue médicaments');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     return database.importCustomMedicineCatalogue(items, edition);
   });
 
   ipcMain.handle('medicine-catalogue:reimport-default', async () => {
+    const permCheck = await requireActorPermission('medications.update', 'Réimporter catalogue national');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     const success = database.importNationalCatalogueFromDisk(database.getDbInstance(), true);
     if (!success) {
       return {
@@ -2288,8 +2632,7 @@ function registerIpcHandlers() {
         clearedAt: new Date().toISOString(),
       };
       fs.writeFileSync(licenseFile, JSON.stringify(clearedState, null, 2), 'utf8');
-      activeClientSessionToken = null;
-      stopRemotePolling();
+      clearActiveAuthState();
       return { success: true, deviceId };
     } catch (err) {
       return { success: false, error: err?.message || String(err) };
@@ -2639,7 +2982,16 @@ function registerIpcHandlers() {
 
     const devId = payload.deviceId || getOrCreateDeviceId();
     if (!modeInfo.isRemote) {
-      return auth.authorizeClinicDevice({ ...payload, deviceId: devId });
+      const localRes = auth.authorizeClinicDevice({ ...payload, deviceId: devId });
+      if (localRes?.success && !localRes.mustChangePassword && localRes.token) {
+        setActiveAuthState({
+          isRemote: false,
+          token: localRes.token,
+          session: localRes.session,
+          user: localRes.user,
+        });
+      }
+      return localRes;
     }
 
     try {
@@ -2648,8 +3000,15 @@ function registerIpcHandlers() {
       if (res.success) {
         const mustChange = Boolean(res.mustChangePassword || res.user?.mustChangePassword);
         if (!mustChange && res.token) {
-          activeClientSessionToken = res.token;
+          setActiveAuthState({
+            isRemote: true,
+            token: res.token,
+            session: res.session,
+            user: res.user,
+          });
           startRemotePollingIfNeeded();
+        } else {
+          clearActiveAuthState();
         }
         const resolvedKey = payload.licenseKey || res.clinic?.licenseKey;
         if (resolvedKey) {
@@ -2664,6 +3023,10 @@ function registerIpcHandlers() {
             pendingSetupToken: null,
           });
         }
+        if (res.databaseData) {
+          const actor = buildActorFromAuthResult(res.session) || buildActorFromAuthResult(res.user);
+          res.databaseData = permissions.sanitizeDatabaseForActor(res.databaseData, actor);
+        }
       }
       return res;
     } catch (err) {
@@ -2677,7 +3040,7 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError, devices: [] };
     }
     if (!modeInfo.isRemote) {
-      return auth.getClinicDevices(token);
+      return auth.getClinicDevices(token || activeLocalSessionToken);
     }
     try {
       const client = getAppSyncClient();
@@ -2694,7 +3057,7 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
     if (!modeInfo.isRemote) {
-      return auth.revokeClinicDevice(token, deviceId);
+      return auth.revokeClinicDevice(token || activeLocalSessionToken, deviceId);
     }
     try {
       const client = getAppSyncClient();
@@ -2767,8 +3130,7 @@ function registerIpcHandlers() {
       const client = getAppSyncClient();
       const res = await client.flushPendingSync(activeClientSessionToken);
       if (res && (res.isRevoked || res.authExpired)) {
-        activeClientSessionToken = null;
-        stopRemotePolling();
+        clearActiveAuthState();
       }
       return res;
     } catch (err) {
@@ -2781,14 +3143,26 @@ function registerIpcHandlers() {
 
   // Medical Attachments IPC Handlers (inline dataUrl stored in SQLite / Express 50MB sync JSON)
   ipcMain.handle('attachments:upload', async () => {
+    const permCheck = await requireActorPermission('medical_attachments.upload', 'Téléverser pièce jointe médicale');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     return { success: true, fallbackLocal: true };
   });
 
   ipcMain.handle('attachments:get-url', async () => {
+    const permCheck = await requireActorPermission('medical_attachments.view', 'Consulter pièce jointe médicale');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     return { success: false, fallbackLocal: true };
   });
 
   ipcMain.handle('attachments:delete', async () => {
+    const permCheck = await requireActorPermission('medical_attachments.delete', 'Supprimer pièce jointe médicale');
+    if (!permCheck.allowed) {
+      return { success: false, forbidden: Boolean(permCheck.forbidden), authExpired: Boolean(permCheck.authExpired), error: permCheck.error };
+    }
     return { success: true };
   });
 
@@ -2846,7 +3220,12 @@ function registerIpcHandlers() {
           appSyncClient = null;
           lastConfiguredProvider = undefined;
           lastConfiguredBackendUrl = undefined;
-          activeClientSessionToken = res.sessionToken || res.token || null;
+          setActiveAuthState({
+            isRemote: true,
+            token: res.sessionToken || res.token || null,
+            session: res.session,
+            user: res.user,
+          });
           getAppSyncClient();
           startRemotePollingIfNeeded();
         }
@@ -2881,8 +3260,7 @@ function registerIpcHandlers() {
         getLicenseFilePath,
         getActiveClientSessionToken: () => activeClientSessionToken,
         onClearActiveToken: () => {
-          activeClientSessionToken = null;
-          stopRemotePolling();
+          clearActiveAuthState();
         },
         isArabic: isArabicClinicMode,
       },
@@ -2911,8 +3289,7 @@ function registerIpcHandlers() {
         getLicenseFilePath,
         isTrustedWindow,
         onClearActiveToken: () => {
-          activeClientSessionToken = null;
-          stopRemotePolling();
+          clearActiveAuthState();
         },
         isArabic: isArabicClinicMode,
       },

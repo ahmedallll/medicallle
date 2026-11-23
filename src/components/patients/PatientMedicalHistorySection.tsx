@@ -21,6 +21,7 @@ import { StorageRepository } from '../../services/storage';
 import { PREDEFINED_HISTORY_TYPES } from '../../services/mockData';
 import { formatDate } from '../../utils/formatters';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface PatientMedicalHistorySectionProps {
   patient: Patient;
@@ -32,8 +33,13 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   onRefresh,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { currentUser, actor, hasPermission } = useAuth();
+  const canView = hasPermission('medical_history.view');
+  const canCreate = hasPermission('medical_history.create');
+  const canUpdate = hasPermission('medical_history.update');
+
   const [entries, setEntries] = useState<PatientMedicalHistoryEntry[]>(() =>
-    StorageRepository.getPatientMedicalHistories(patient.id)
+    canView ? StorageRepository.getPatientMedicalHistories(patient.id) : []
   );
 
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<'ALL' | PatientMedicalHistoryCategory>('ALL');
@@ -52,11 +58,12 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   const [error, setError] = useState<string | null>(null);
 
   const refreshEntries = () => {
-    setEntries(StorageRepository.getPatientMedicalHistories(patient.id));
+    setEntries(canView ? StorageRepository.getPatientMedicalHistories(patient.id) : []);
     onRefresh?.();
   };
 
   const openAddModal = (category: PatientMedicalHistoryCategory = 'ANTECEDENT') => {
+    if (!canCreate) return;
     setEntryToEdit(null);
     setFormCategory(category);
     setFormType(PREDEFINED_HISTORY_TYPES[category][0] || '');
@@ -70,6 +77,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   };
 
   const openEditModal = (entry: PatientMedicalHistoryEntry) => {
+    if (!canUpdate) return;
     setEntryToEdit(entry);
     setFormCategory(entry.category);
     const predefinedList = PREDEFINED_HISTORY_TYPES[entry.category] || [];
@@ -92,11 +100,16 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
     e.preventDefault();
     setError(null);
 
+    if (entryToEdit && !canUpdate) return;
+    if (!entryToEdit && !canCreate) return;
+
     const finalType = formType === '__CUSTOM__' ? customType.trim() : formType.trim();
     if (!finalType) {
       setError(t('history.typeLabel', "Veuillez préciser le type ou nom de l'antécédent / pathologie."));
       return;
     }
+
+    const actorDisplay = currentUser?.username || currentUser?.fullName || (language === 'ar' ? 'د. الممارس' : 'Dr. Praticien');
 
     if (entryToEdit) {
       // Update with audit trail
@@ -109,7 +122,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
           reaction: formCategory === 'ALLERGIE' ? formReaction.trim() : undefined,
           eventDate: formEventDate || undefined,
         },
-        language === 'ar' ? 'د. الممارس' : 'Dr. Praticien',
+        actorDisplay,
         editReason.trim() || t('history.defaultUpdateNote', 'Mise à jour médicale')
       );
       if (!res.success) {
@@ -125,7 +138,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
         content: formContent.trim(),
         reaction: formCategory === 'ALLERGIE' ? formReaction.trim() : undefined,
         eventDate: formEventDate || undefined,
-        createdBy: language === 'ar' ? 'د. الممارس' : 'Dr. Praticien',
+        createdBy: actorDisplay,
       });
       if (!res.success) {
         setError(res.error || t('common.error', "Erreur lors de l'enregistrement."));
@@ -138,10 +151,9 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm(t('history.deleteConfirm', "Voulez-vous vraiment supprimer cet élément de l'historique ?"))) {
-      await StorageRepository.deletePatientMedicalHistory(id);
-      refreshEntries();
-    }
+    if (!canUpdate) return;
+    await StorageRepository.deletePatientMedicalHistory(id);
+    refreshEntries();
   };
 
   const categoryLabels: Record<PatientMedicalHistoryCategory, { label: string; icon: any; color: string }> = {
@@ -172,6 +184,14 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
     return e.category === selectedCategoryFilter;
   });
 
+  if (!canView) {
+    return (
+      <div className="p-8 text-center text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl">
+        Accès à l'historique médical restreint.
+      </div>
+    );
+  }
+
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Banner & Action */}
@@ -186,14 +206,16 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openAddModal()}
-          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{t('history.addEntry', 'Ajouter un antécédent')}</span>
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => openAddModal()}
+            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t('history.addEntry', 'Ajouter un antécédent')}</span>
+          </button>
+        )}
       </div>
 
       {/* Legacy Patient Info Summary */}
@@ -351,22 +373,26 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                         <History className="w-4 h-4" />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(entry)}
-                      title={t('common.edit', 'Modifier')}
-                      className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition cursor-pointer"
-                    >
-                      <Edit2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(entry.id)}
-                      title={t('common.delete', 'Supprimer')}
-                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {canUpdate && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(entry)}
+                          title={t('common.edit', 'Modifier')}
+                          className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition cursor-pointer"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(entry.id)}
+                          title={t('common.delete', 'Supprimer')}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

@@ -386,12 +386,17 @@ export interface InternalMessage {
 
 export type UserRole = 'ADMIN' | 'DOCTOR' | 'SECRETARY';
 
+export type PermissionMap = Record<string, boolean>;
+
 export interface UserAccount {
   id: string;
   username: string;
   displayName: string;
   fullName?: string;
   role: UserRole;
+  permissions?: PermissionMap;
+  effectivePermissions?: PermissionMap;
+  isClinicOwner?: boolean;
   email?: string;
   avatar?: string;
   isActive: boolean;

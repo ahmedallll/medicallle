@@ -10,10 +10,16 @@ import { verifyLegacyScryptPassword } from '../_shared/legacyScrypt.ts';
 import { checkRateLimit, clearRateLimit, recordAuthFailure } from '../_shared/rateLimit.ts';
 import {
   generateInternalAuthEmail,
+  sanitizeDatabaseForActor,
   sanitizeDatabasePayloadForSync,
   stripSensitiveUserObject,
   validateDeletedRecordsForRole,
 } from '../_shared/sanitize.ts';
+import {
+  parsePermissionsJson,
+  resolveEffectivePermissions,
+  type UserRole,
+} from '../_shared/permissions.ts';
 import {
   extractJwtSessionId,
   resolveAuthenticatedContext,
@@ -1337,11 +1343,17 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           doctorName,
         };
 
+        const adminPermissions = {};
+        const adminEffectivePermissions = resolveEffectivePermissions('ADMIN', adminPermissions);
+
         const adminUserObj = {
           id: adminId,
           username: cleanUsername,
           displayName,
-          role: 'ADMIN',
+          role: 'ADMIN' as const,
+          permissions: adminPermissions,
+          effectivePermissions: adminEffectivePermissions,
+          isClinicOwner: true,
           isActive: true,
           createdAt: nowIso,
         };
@@ -1488,6 +1500,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             username: cleanUsername,
             displayName,
             role: 'ADMIN',
+            permissions: adminPermissions,
+            effectivePermissions: adminEffectivePermissions,
+            isClinicOwner: true,
             isLocked: false,
             lastActivityAt: nowIso,
           },
@@ -1527,7 +1542,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         const { data: clinic } = await supabaseAdmin
           .from('clinics')
-          .select('id, license_key, clinic_name, doctor_name, specialty, settings_json, created_at')
+          .select('id, license_key, clinic_name, doctor_name, specialty, settings_json, owner_admin_user_id, created_at')
           .eq('license_key', cleanKey)
           .maybeSingle();
 
@@ -1969,12 +1984,33 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           .eq('clinic_id', clinic.id);
 
         const mustChangePassword = Boolean(member.requires_password_change);
+        const memberRole: UserRole =
+          member.role === 'ADMIN' || member.role === 'DOCTOR' || member.role === 'SECRETARY'
+            ? member.role
+            : 'SECRETARY';
+        const memberPermissions = parsePermissionsJson(
+          (member as Record<string, unknown>).permissions_json ??
+            ((member as Record<string, unknown>).data_json as Record<string, unknown> | undefined)
+              ?.permissions
+        );
+        const memberEffectivePermissions = resolveEffectivePermissions(
+          memberRole,
+          memberPermissions
+        );
+        const isClinicOwner = Boolean(
+          (clinic as Record<string, unknown>).owner_admin_user_id &&
+            (clinic as Record<string, unknown>).owner_admin_user_id === member.id
+        );
+
         const userAccount = stripSensitiveUserObject({
           ...(member.data_json || {}),
           id: member.id,
           username: member.username,
           displayName: member.display_name,
-          role: member.role,
+          role: memberRole,
+          permissions: memberPermissions,
+          effectivePermissions: memberEffectivePermissions,
+          isClinicOwner,
           isActive: true,
           mustChangePassword,
           createdAt: member.created_at,
@@ -1988,7 +2024,10 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           userId: member.id,
           username: member.username,
           displayName: member.display_name,
-          role: member.role,
+          role: memberRole,
+          permissions: memberPermissions,
+          effectivePermissions: memberEffectivePermissions,
+          isClinicOwner,
           isLocked: false,
           lastActivityAt: nowIso,
         };
@@ -2011,18 +2050,11 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         const safeLoginDb =
           dataRow.database_data && typeof dataRow.database_data === 'object'
-            ? {
-                ...(dataRow.database_data as Record<string, unknown>),
-                ...(Array.isArray((dataRow.database_data as Record<string, unknown>).users)
-                  ? {
-                      users: (
-                        (dataRow.database_data as Record<string, unknown>).users as Array<
-                          Record<string, unknown>
-                        >
-                      ).map(stripSensitiveUserObject),
-                    }
-                  : {}),
-              }
+            ? sanitizeDatabaseForActor(dataRow.database_data as Record<string, unknown>, {
+                role: memberRole,
+                permissions: memberPermissions,
+                effectivePermissions: memberEffectivePermissions,
+              })
             : null;
 
         return jsonResponse({
@@ -2225,6 +2257,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             userId: ctx.memberId,
             username: ctx.username,
             role: ctx.role,
+            permissions: ctx.permissions,
+            effectivePermissions: ctx.effectivePermissions,
+            isClinicOwner: ctx.isClinicOwner,
             displayName: ctx.displayName,
             deviceId: ctx.deviceId,
             isLocked: false,

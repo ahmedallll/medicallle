@@ -301,6 +301,11 @@ export interface ElectronAPI {
   changeUserPassword?: (token: string, payload: any) => Promise<{ success: boolean; error?: string }>;
   deleteUserAccount?: (token: string, userId: string) => Promise<{ success: boolean; error?: string }>;
   toggleUserActiveStatus?: (token: string, userId: string, isActive: boolean) => Promise<{ success: boolean; error?: string }>;
+  updateUserAccess?: (
+    token: string,
+    userId: string,
+    payload: { role?: string; permissions?: Record<string, boolean> }
+  ) => Promise<{ success: boolean; user?: any; version?: number; error?: string }>;
 
   adminResetEmployeePassword?: (token: string, employeeUserId: string, adminPassword: string) => Promise<{ success: boolean; temporaryPassword?: string; employeeUsername?: string; message?: string; error?: string }>;
   completeForcedPasswordChange?: (payload: { temporaryToken: string; currentTemporaryPassword?: string; newPassword: string }) => Promise<{ success: boolean; token?: string; session?: any; message?: string; error?: string }>;

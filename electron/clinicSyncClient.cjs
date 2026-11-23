@@ -349,6 +349,8 @@ class ClinicSyncClient {
           return this.inProcessBackend.toggleUserActiveStatus(token, body?.userId, body?.isActive);
         case '/users/delete':
           return this.inProcessBackend.deleteUserAccount(token, body?.userId);
+        case '/users/update-access':
+          return this.inProcessBackend.updateUserAccess(token, body);
         case '/users/change-password':
           return this.inProcessBackend.changeUserPassword(token, body);
         case '/users/admin-reset-password':
@@ -644,7 +646,8 @@ class ClinicSyncClient {
 
       // Server explicitly rejected request (revoked device, invalid session, RBAC violation)
       const isRevoked = Boolean(res?.isRevoked);
-      const isAuthFailure = isRevoked || /session|expir|révoqu|invalide/i.test(String(res?.error || ''));
+      const isForbidden = Boolean(res?.forbidden);
+      const isAuthFailure = !isForbidden && (isRevoked || /session|expir|révoqu|invalide/i.test(String(res?.error || '')));
       if (!isRevoked && !isAuthFailure) {
         // E.g. RBAC violation: restore authoritative central snapshot to prevent silent local divergence
         try {
@@ -655,6 +658,7 @@ class ClinicSyncClient {
         success: false,
         synced: false,
         rejected: true,
+        forbidden: isForbidden,
         isRevoked,
         authExpired: isAuthFailure,
         error: res?.error || 'Synchronisation refusée par le serveur central.',
@@ -857,6 +861,20 @@ class ClinicSyncClient {
   async deleteUser(token, userId) {
     const effectiveToken = token || this.currentSession?.token;
     const res = await this.makeRequest('/users/delete', 'POST', { userId }, effectiveToken);
+    if (res.success) {
+      await this.syncDown(effectiveToken);
+    }
+    return res;
+  }
+
+  async updateUserAccess(token, userId, payload) {
+    const effectiveToken = token || this.currentSession?.token;
+    const res = await this.makeRequest(
+      '/users/update-access',
+      'POST',
+      { userId, ...(payload || {}) },
+      effectiveToken
+    );
     if (res.success) {
       await this.syncDown(effectiveToken);
     }

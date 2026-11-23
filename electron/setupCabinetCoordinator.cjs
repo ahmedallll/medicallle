@@ -185,9 +185,6 @@ async function executeSetupCabinet(payload, deps) {
     });
 
     if (res && res.success) {
-      if (typeof onSessionToken === 'function') {
-        onSessionToken(res.sessionToken);
-      }
       const localSetupRes = auth.setupInitialCabinetAndAdmin({
         ...payload,
         licenseKey: resolvedKey,
@@ -197,8 +194,23 @@ async function executeSetupCabinet(payload, deps) {
         },
         deviceId: persistentDeviceId,
       });
+      if (typeof onSessionToken === 'function') {
+        onSessionToken(res.sessionToken, res);
+      }
       const emergencyRecoveryCode =
         res.emergencyRecoveryCode || localSetupRes?.emergencyRecoveryCode;
+      const mergedUser = res.user
+        ? {
+            ...res.user,
+            permissions: res.user.permissions || localSetupRes?.user?.permissions || {},
+            effectivePermissions:
+              res.user.effectivePermissions || localSetupRes?.user?.effectivePermissions,
+            isClinicOwner:
+              typeof res.user.isClinicOwner === 'boolean'
+                ? res.user.isClinicOwner
+                : Boolean(localSetupRes?.user?.isClinicOwner ?? true),
+          }
+        : localSetupRes?.user;
       const finalKey = String(resolvedKey || res.clinic?.licenseKey || '')
         .trim()
         .toUpperCase();
@@ -223,6 +235,7 @@ async function executeSetupCabinet(payload, deps) {
       }
       return {
         ...res,
+        user: mergedUser,
         emergencyRecoveryCode,
       };
     }

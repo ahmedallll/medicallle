@@ -62,8 +62,8 @@ export const AboutLicenseView: React.FC = () => {
     clearLocalLicenseState,
     isVerifying,
   } = useLicense();
-  const { session, role, clearLocalAuthState } = useAuth();
-  const isAdmin = role === 'ADMIN';
+  const { session, hasPermission, clearLocalAuthState } = useAuth();
+  const canManageLicense = hasPermission('license.manage');
 
   const [storedLicense, setStoredLicense] = useState<LicenseData | null>(licenseData || null);
   const [isKeyRevealed, setIsKeyRevealed] = useState(false);
@@ -149,14 +149,14 @@ export const AboutLicenseView: React.FC = () => {
   };
 
   const handleOpenResetModal = () => {
-    if (!isAdmin) return;
+    if (!canManageLicense) return;
     setResetConfirmInput('');
     setResetError(null);
     setIsResetModalOpen(true);
   };
 
   const handleConfirmDeviceReset = async () => {
-    if (!isAdmin || resetConfirmInput !== 'RESET' || isResettingDevice) return;
+    if (!canManageLicense || resetConfirmInput !== 'RESET' || isResettingDevice) return;
     if (!session?.token) {
       setResetError(
         language === 'ar'
@@ -260,16 +260,18 @@ export const AboutLicenseView: React.FC = () => {
               <span>{t('license.verifyBtn', 'Vérifier')}</span>
             </button>
 
-            <button
-              type="button"
-              data-testid="change-license-btn"
-              onClick={() => setIsChangeModalOpen(true)}
-              className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-lg text-2xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title={t('license.changeLicenseBtn', 'Changer de licence')}
-            >
-              <ArrowRightLeft className="w-3.5 h-3.5" />
-              <span>{t('license.changeLicenseBtn', 'Changer de licence')}</span>
-            </button>
+            {canManageLicense && (
+              <button
+                type="button"
+                data-testid="change-license-btn"
+                onClick={() => setIsChangeModalOpen(true)}
+                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-lg text-2xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title={t('license.changeLicenseBtn', 'Changer de licence')}
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                <span>{t('license.changeLicenseBtn', 'Changer de licence')}</span>
+              </button>
+            )}
 
             <span
               className={`px-2.5 py-1 rounded-full font-bold text-2xs flex items-center gap-1 ${
@@ -300,7 +302,7 @@ export const AboutLicenseView: React.FC = () => {
               </span>
             </div>
 
-            {fullLicenseKey && (
+            {fullLicenseKey && canManageLicense && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -349,7 +351,7 @@ export const AboutLicenseView: React.FC = () => {
             className="font-mono font-bold text-sm sm:text-base tracking-widest text-slate-900 dark:text-white bg-white dark:bg-slate-900 px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 select-all break-all"
           >
             {fullLicenseKey
-              ? isKeyRevealed
+              ? canManageLicense && isKeyRevealed
                 ? fullLicenseKey
                 : maskLicenseKey(fullLicenseKey)
               : t('license.notAvailable', 'Non disponible')}
@@ -513,7 +515,7 @@ export const AboutLicenseView: React.FC = () => {
       </div>
 
       {/* Change Licence Confirmation Dialog */}
-      {isChangeModalOpen && (
+      {canManageLicense && isChangeModalOpen && (
         <div
           dir={dir}
           role="dialog"
@@ -591,7 +593,7 @@ export const AboutLicenseView: React.FC = () => {
       )}
 
       {/* ADMIN-only Dangerous Zone Card */}
-      {isAdmin && (
+      {canManageLicense && (
         <div
           data-testid="danger-zone-card"
           className="bg-rose-50/60 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/70 p-6 shadow-xs space-y-4"
@@ -642,7 +644,7 @@ export const AboutLicenseView: React.FC = () => {
       )}
 
       {/* Dangerous Device Reset Confirmation Modal (ADMIN only) */}
-      {isAdmin && isResetModalOpen && (
+      {canManageLicense && isResetModalOpen && (
         <div
           dir={dir}
           role="dialog"

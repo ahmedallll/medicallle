@@ -26,9 +26,12 @@ import {
 import { StorageRepository } from '../../services/storage';
 import { PREDEFINED_HISTORY_TYPES } from '../../services/mockData';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 export const MedicalLibraryCard: React.FC = () => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canManageTemplates = hasPermission('clinical_templates.manage');
   const [activeTab, setActiveTab] = useState<'TEMPLATES' | 'LABS' | 'HISTORY_TYPES'>('TEMPLATES');
 
   // Clinical Templates State
@@ -62,6 +65,7 @@ export const MedicalLibraryCard: React.FC = () => {
   };
 
   const handleOpenNewTemplate = () => {
+    if (!canManageTemplates) return;
     setTemplateToEdit(null);
     setFormTitle('');
     setFormCategory('EXAMEN_CLINIQUE');
@@ -70,6 +74,7 @@ export const MedicalLibraryCard: React.FC = () => {
   };
 
   const handleOpenEditTemplate = (t: ClinicalTemplate) => {
+    if (!canManageTemplates) return;
     setTemplateToEdit(t);
     setFormTitle(t.title);
     setFormCategory(t.category);
@@ -79,6 +84,7 @@ export const MedicalLibraryCard: React.FC = () => {
 
   const handleSaveTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageTemplates) return;
     if (!formTitle.trim() || !formContent.trim()) return;
 
     await StorageRepository.saveClinicalTemplate({
@@ -93,6 +99,7 @@ export const MedicalLibraryCard: React.FC = () => {
   };
 
   const handleArchiveTemplate = async (id: string) => {
+    if (!canManageTemplates) return;
     if (window.confirm(t('library.archiveConfirm'))) {
       await StorageRepository.archiveClinicalTemplate(id);
       refreshTemplates();
@@ -100,6 +107,7 @@ export const MedicalLibraryCard: React.FC = () => {
   };
 
   const handleRestoreDefaults = async () => {
+    if (!canManageTemplates) return;
     if (window.confirm(t('library.resetConfirm'))) {
       await StorageRepository.restoreDefaultClinicalTemplates();
       refreshTemplates();
@@ -128,7 +136,7 @@ export const MedicalLibraryCard: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {activeTab === 'TEMPLATES' && (
+          {activeTab === 'TEMPLATES' && canManageTemplates && (
             <>
               <button
                 type="button"
@@ -231,24 +239,26 @@ export const MedicalLibraryCard: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEditTemplate(tItem)}
-                    className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 cursor-pointer"
-                    title={t('common.edit')}
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleArchiveTemplate(tItem.id)}
-                    className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
-                    title={t('common.delete')}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {canManageTemplates && (
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditTemplate(tItem)}
+                      className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 cursor-pointer"
+                      title={t('common.edit')}
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleArchiveTemplate(tItem.id)}
+                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
+                      title={t('common.delete')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -357,7 +367,7 @@ export const MedicalLibraryCard: React.FC = () => {
       )}
 
       {/* Template Edit / Create Modal */}
-      {isEditModalOpen && (
+      {isEditModalOpen && canManageTemplates && (
         <div dir={dir} className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg p-5 space-y-4 text-xs">
             <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">

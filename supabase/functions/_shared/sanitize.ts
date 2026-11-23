@@ -1,3 +1,13 @@
+import {
+  type ActorPermissionsContext,
+  PATIENT_MEDICAL_FIELDS,
+  type Permission,
+  type UserRole,
+  hasPermission,
+  parsePermissionsJson,
+  resolveEffectivePermissions,
+} from './permissions.ts';
+
 export const ALLOWED_SYNC_TABLES: ReadonlySet<string> = new Set([
   'patients',
   'consultations',
@@ -67,8 +77,45 @@ export function isAllowedSyncTable(canonicalTable: string): boolean {
   return ALLOWED_SYNC_TABLES.has(String(canonicalTable || '').trim());
 }
 
-export function canRoleDeleteTable(
-  role: 'ADMIN' | 'DOCTOR' | 'SECRETARY',
+function getDeletePermissionForTable(canonicalTable: string): Permission {
+  switch (canonicalTable) {
+    case 'patients':
+      return 'patients.delete_permanent';
+    case 'appointments':
+      return 'appointments.delete_permanent';
+    case 'waitingQueue':
+      return 'waiting_queue.delete_permanent';
+    case 'consultations':
+      return 'consultations.delete_permanent';
+    case 'prescriptions':
+      return 'prescriptions.delete_permanent';
+    case 'medicalDocuments':
+      return 'medical_documents.delete_permanent';
+    case 'medications':
+      return 'medications.delete_permanent';
+    case 'billingRecords':
+      return 'billing.delete_permanent';
+    case 'medicalAttachments':
+      return 'medical_attachments.delete';
+    case 'clinicalTemplates':
+      return 'clinical_templates.manage';
+    case 'medicalActs':
+      return 'medical_acts.manage';
+    case 'internalMessages':
+      return 'messages.archive';
+    case 'patientMedicalHistories':
+      return 'medical_history.update';
+    case 'patientVitalEntries':
+      return 'vitals.update';
+    case 'users':
+      return 'users.delete';
+    default:
+      return 'archive.delete_permanent';
+  }
+}
+
+export function canActorDeleteTable(
+  actor: ActorPermissionsContext | UserRole,
   canonicalTable: string
 ): { allowed: boolean; error?: string } {
   if (!isAllowedSyncTable(canonicalTable)) {
@@ -78,26 +125,39 @@ export function canRoleDeleteTable(
     };
   }
 
-  if (canonicalTable === 'users' && role !== 'ADMIN') {
-    return {
-      allowed: false,
-      error: "Accès refusé : Seul l'administrateur peut supprimer des comptes utilisateurs.",
-    };
+  if (canonicalTable === 'users') {
+    if (!hasPermission(actor, 'users.delete')) {
+      return {
+        allowed: false,
+        error: "Accès refusé : Permission users.delete requise pour supprimer des comptes utilisateurs.",
+      };
+    }
+    return { allowed: true };
   }
 
-  if (
-    role === 'SECRETARY' &&
-    (canonicalTable === 'consultations' ||
-      canonicalTable === 'prescriptions' ||
-      canonicalTable === 'clinicalTemplates')
-  ) {
+  const requiredPerm = getDeletePermissionForTable(canonicalTable);
+  const canGenericArchivePurge =
+    hasPermission(actor, 'archive.delete_permanent') &&
+    canonicalTable !== 'consultations' &&
+    canonicalTable !== 'prescriptions' &&
+    canonicalTable !== 'clinicalTemplates' &&
+    canonicalTable !== 'medicalAttachments';
+
+  if (!hasPermission(actor, requiredPerm) && !canGenericArchivePurge) {
     return {
       allowed: false,
-      error: 'Accès refusé : Le rôle Secrétaire ne peut pas supprimer de dossiers médicaux.',
+      error: `Accès refusé : Permission ${requiredPerm} requise pour supprimer définitivement dans ${canonicalTable}.`,
     };
   }
 
   return { allowed: true };
+}
+
+export function canRoleDeleteTable(
+  role: UserRole,
+  canonicalTable: string
+): { allowed: boolean; error?: string } {
+  return canActorDeleteTable(role, canonicalTable);
 }
 
 export interface NormalizedDeletedRecord {
@@ -106,8 +166,8 @@ export interface NormalizedDeletedRecord {
   deletedAt?: string;
 }
 
-export function validateDeletedRecordsForRole(
-  role: 'ADMIN' | 'DOCTOR' | 'SECRETARY',
+export function validateDeletedRecordsForActor(
+  actor: ActorPermissionsContext | UserRole,
   rawDeletedRecords: unknown
 ): {
   valid: boolean;
@@ -160,12 +220,12 @@ export function validateDeletedRecordsForRole(
       };
     }
 
-    const roleCheck = canRoleDeleteTable(role, canonicalTable);
-    if (!roleCheck.allowed) {
+    const permCheck = canActorDeleteTable(actor, canonicalTable);
+    if (!permCheck.allowed) {
       return {
         valid: false,
         statusCode: 403,
-        error: roleCheck.error,
+        error: permCheck.error,
         normalized: [],
       };
     }
@@ -180,6 +240,13 @@ export function validateDeletedRecordsForRole(
   }
 
   return { valid: true, normalized };
+}
+
+export function validateDeletedRecordsForRole(
+  role: UserRole,
+  rawDeletedRecords: unknown
+) {
+  return validateDeletedRecordsForActor(role, rawDeletedRecords);
 }
 
 export function stripSensitiveUserObject(userObj: Record<string, unknown>) {
@@ -232,6 +299,70 @@ export function stripSensitiveUserObject(userObj: Record<string, unknown>) {
   return safe;
 }
 
+export function sanitizePatientForActor(
+  patient: Record<string, unknown>,
+  actor: ActorPermissionsContext | UserRole
+): Record<string, unknown> {
+  if (!patient || typeof patient !== 'object') return patient;
+  if (hasPermission(actor, 'patients.view_medical')) {
+    return patient;
+  }
+  const clone = { ...patient };
+  for (const field of PATIENT_MEDICAL_FIELDS) {
+    delete clone[field];
+  }
+  return clone;
+}
+
+export function sanitizeDatabaseForActor(
+  db: Record<string, unknown> | null | undefined,
+  actor: ActorPermissionsContext | UserRole
+): Record<string, unknown> {
+  if (!db || typeof db !== 'object') return {};
+  const clone: Record<string, unknown> = { ...db };
+
+  if (Array.isArray(clone.users)) {
+    clone.users = clone.users
+      .filter((u): u is Record<string, unknown> => Boolean(u && typeof u === 'object'))
+      .map((u) => {
+        const clean = stripSensitiveUserObject(u);
+        if (clean.permissions !== undefined) {
+          clean.permissions = parsePermissionsJson(clean.permissions);
+        }
+        return clean;
+      });
+  }
+
+  if (Array.isArray(clone.patients)) {
+    clone.patients = hasPermission(actor, 'patients.view')
+      ? clone.patients.map((p) =>
+          p && typeof p === 'object' ? sanitizePatientForActor(p as Record<string, unknown>, actor) : p
+        )
+      : [];
+  }
+
+  if (!hasPermission(actor, 'consultations.view')) clone.consultations = [];
+  if (!hasPermission(actor, 'prescriptions.view')) clone.prescriptions = [];
+  if (!hasPermission(actor, 'appointments.view')) clone.appointments = [];
+  if (!hasPermission(actor, 'waiting_queue.view')) clone.waitingQueue = [];
+  if (!hasPermission(actor, 'medical_documents.view')) clone.medicalDocuments = [];
+  if (!hasPermission(actor, 'medications.view')) clone.medications = [];
+  if (!hasPermission(actor, 'medical_acts.view')) clone.medicalActs = [];
+  if (!hasPermission(actor, 'billing.view')) clone.billingRecords = [];
+  if (!hasPermission(actor, 'messages.view')) clone.internalMessages = [];
+  if (!hasPermission(actor, 'medical_history.view')) clone.patientMedicalHistories = [];
+  if (!hasPermission(actor, 'vitals.view')) clone.patientVitalEntries = [];
+  if (!hasPermission(actor, 'clinical_templates.view')) clone.clinicalTemplates = [];
+  if (!hasPermission(actor, 'medical_attachments.view')) clone.medicalAttachments = [];
+
+  if (!hasPermission(actor, 'consultations.view') && !hasPermission(actor, 'clinical_templates.view')) {
+    clone.labCatalogues = [];
+    clone.labPanels = [];
+  }
+
+  return clone;
+}
+
 export function sanitizeDatabasePayloadForSync(db: Record<string, unknown>): Record<string, unknown> {
   if (!db || typeof db !== 'object') return {};
   const clone: Record<string, unknown> = { ...db };
@@ -242,8 +373,6 @@ export function sanitizeDatabasePayloadForSync(db: Record<string, unknown>): Rec
       .map(stripSensitiveUserObject);
   }
 
-  // When medical attachments are stored in Supabase Storage (`storagePath` set),
-  // keep metadata lightweight by removing redundant huge inline base64 dataUrl payloads.
   if (Array.isArray(clone.medicalAttachments)) {
     clone.medicalAttachments = clone.medicalAttachments.map((att) => {
       if (!att || typeof att !== 'object') return att;
@@ -263,87 +392,271 @@ export function sanitizeDatabasePayloadForSync(db: Record<string, unknown>): Rec
   return clone;
 }
 
-export function validateSyncRbac(
-  role: 'ADMIN' | 'DOCTOR' | 'SECRETARY',
+function stableJson(val: unknown): string {
+  if (val === null || val === undefined || typeof val !== 'object') {
+    return JSON.stringify(val);
+  }
+  if (Array.isArray(val)) {
+    return `[${val.map((item) => stableJson(item)).join(',')}]`;
+  }
+  const obj = val as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`)
+    .join(',')}}`;
+}
+
+function hasArrayMutation(currentArrRaw: unknown, candidateArrRaw: unknown): boolean {
+  const curArr = Array.isArray(currentArrRaw) ? (currentArrRaw as Array<Record<string, unknown>>) : [];
+  const candArr = Array.isArray(candidateArrRaw) ? (candidateArrRaw as Array<Record<string, unknown>>) : [];
+  const curMap = new Map<string, string>();
+  for (const item of curArr) {
+    if (item && typeof item === 'object' && item.id) {
+      curMap.set(String(item.id), stableJson(item));
+    }
+  }
+  for (const item of candArr) {
+    if (!item || typeof item !== 'object' || !item.id) continue;
+    const id = String(item.id);
+    if (!curMap.has(id) || curMap.get(id) !== stableJson(item)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function validateAndPrepareSyncForActor(
+  actor: ActorPermissionsContext | UserRole,
   currentDb: Record<string, unknown> | null,
   candidateDb: Record<string, unknown>
-): { allowed: boolean; error?: string } {
-  if (!currentDb) return { allowed: true };
+): { allowed: boolean; error?: string; preparedDb: Record<string, unknown> } {
+  const prepared: Record<string, unknown> = { ...candidateDb };
+  const effective = resolveEffectivePermissions(actor);
 
-  if (role === 'SECRETARY') {
-    const curCons = new Map(
-      ((currentDb.consultations as Array<Record<string, unknown>>) || []).map((c) => [
-        c.id,
-        JSON.stringify(c),
-      ])
-    );
-    for (const cons of (candidateDb.consultations as Array<Record<string, unknown>>) || []) {
-      if (!curCons.has(cons.id) || curCons.get(cons.id) !== JSON.stringify(cons)) {
-        return {
-          allowed: false,
-          error:
-            "Accès refusé : Le rôle Secrétaire n'a pas l'autorisation de modifier ou créer des consultations médicales.",
-        };
-      }
+  const canWriteConsultations =
+    effective['consultations.create'] ||
+    effective['consultations.update'] ||
+    effective['consultations.finalize'] ||
+    effective['consultations.archive'];
+  const canWritePrescriptions =
+    effective['prescriptions.create'] ||
+    effective['prescriptions.update'] ||
+    effective['prescriptions.archive'];
+  const canWriteTemplates = effective['clinical_templates.manage'];
+  const canWriteMedDocs =
+    effective['medical_documents.create'] ||
+    effective['medical_documents.update'] ||
+    effective['medical_documents.archive'];
+  const canWriteAttachments =
+    effective['medical_attachments.upload'] ||
+    effective['medical_attachments.update'] ||
+    effective['medical_attachments.delete'];
+  const canWriteHistories =
+    effective['medical_history.create'] || effective['medical_history.update'];
+  const canWriteVitals = effective['vitals.create'] || effective['vitals.update'];
+  const canWriteMedications =
+    effective['medications.create'] ||
+    effective['medications.update'] ||
+    effective['medications.archive'];
+  const canWriteActs = effective['medical_acts.manage'];
+  const canWriteBilling =
+    effective['billing.create'] ||
+    effective['billing.update'] ||
+    effective['billing.record_payment'] ||
+    effective['billing.archive'];
+  const canWriteAppointments =
+    effective['appointments.create'] ||
+    effective['appointments.update'] ||
+    effective['appointments.archive'];
+  const canWriteQueue =
+    effective['waiting_queue.create'] ||
+    effective['waiting_queue.update'] ||
+    effective['waiting_queue.call'] ||
+    effective['waiting_queue.archive'];
+  const canWriteMessages = effective['messages.send'] || effective['messages.archive'];
+  const canWritePatientsBasic =
+    effective['patients.create'] ||
+    effective['patients.update_basic'] ||
+    effective['patients.archive'];
+  const canWritePatientsMedical =
+    effective['patients.view_medical'] && effective['patients.update_medical'];
+
+  const cur = currentDb || {};
+
+  // Reject unauthorized clinical/sensitive writes
+  if (!canWriteConsultations && hasArrayMutation(cur.consultations, prepared.consultations)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de créer ou modifier des consultations médicales.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWritePrescriptions && hasArrayMutation(cur.prescriptions, prepared.prescriptions)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de créer ou modifier des ordonnances médicales.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteTemplates && hasArrayMutation(cur.clinicalTemplates, prepared.clinicalTemplates)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de modifier les modèles cliniques.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteMedDocs && hasArrayMutation(cur.medicalDocuments, prepared.medicalDocuments)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de créer ou modifier des documents médicaux.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteAttachments && hasArrayMutation(cur.medicalAttachments, prepared.medicalAttachments)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de modifier les pièces jointes médicales.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteHistories && hasArrayMutation(cur.patientMedicalHistories, prepared.patientMedicalHistories)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de modifier les antécédents médicaux.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteVitals && hasArrayMutation(cur.patientVitalEntries, prepared.patientVitalEntries)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de modifier les constantes vitales.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteMedications && hasArrayMutation(cur.medications, prepared.medications)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de gérer les médicaments.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteActs && hasArrayMutation(cur.medicalActs, prepared.medicalActs)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de gérer le catalogue des actes.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteBilling && hasArrayMutation(cur.billingRecords, prepared.billingRecords)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de modifier la facturation.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteAppointments && hasArrayMutation(cur.appointments, prepared.appointments)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de modifier les rendez-vous.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteQueue && hasArrayMutation(cur.waitingQueue, prepared.waitingQueue)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation de modifier la salle d'attente.",
+      preparedDb: prepared,
+    };
+  }
+  if (!canWriteMessages && hasArrayMutation(cur.internalMessages, prepared.internalMessages)) {
+    return {
+      allowed: false,
+      error: "Accès refusé : Vous n'avez pas l'autorisation d'envoyer ou archiver des messages.",
+      preparedDb: prepared,
+    };
+  }
+
+  // Patients array: preserve server-side confidential PHI fields if actor cannot view/edit medical data
+  if (Array.isArray(prepared.patients)) {
+    if (!canWritePatientsBasic && !canWritePatientsMedical && hasArrayMutation(cur.patients, prepared.patients)) {
+      return {
+        allowed: false,
+        error: "Accès refusé : Vous n'avez pas l'autorisation de modifier les dossiers patients.",
+        preparedDb: prepared,
+      };
     }
 
-    const curRx = new Map(
-      ((currentDb.prescriptions as Array<Record<string, unknown>>) || []).map((r) => [
-        r.id,
-        JSON.stringify(r),
-      ])
-    );
-    for (const rx of (candidateDb.prescriptions as Array<Record<string, unknown>>) || []) {
-      if (!curRx.has(rx.id) || curRx.get(rx.id) !== JSON.stringify(rx)) {
-        return {
-          allowed: false,
-          error:
-            "Accès refusé : Le rôle Secrétaire n'a pas l'autorisation de prescrire des ordonnances médicales.",
-        };
-      }
+    const curPatientsMap = new Map<string, Record<string, unknown>>();
+    for (const p of Array.isArray(cur.patients) ? (cur.patients as Array<Record<string, unknown>>) : []) {
+      if (p && typeof p === 'object' && p.id) curPatientsMap.set(String(p.id), p);
     }
 
-    const curTpl = new Map(
-      ((currentDb.clinicalTemplates as Array<Record<string, unknown>>) || []).map((tpl) => [
-        tpl.id,
-        JSON.stringify(tpl),
-      ])
-    );
-    for (const tpl of (candidateDb.clinicalTemplates as Array<Record<string, unknown>>) || []) {
-      if (!curTpl.has(tpl.id) || curTpl.get(tpl.id) !== JSON.stringify(tpl)) {
-        return {
-          allowed: false,
-          error:
-            "Accès refusé : Le rôle Secrétaire n'a pas l'autorisation de modifier les modèles cliniques.",
-        };
-      }
+    if (!canWritePatientsMedical) {
+      prepared.patients = prepared.patients.map((rawPat) => {
+        if (!rawPat || typeof rawPat !== 'object') return rawPat;
+        const incomingPat = { ...(rawPat as Record<string, unknown>) };
+        const existingPat = incomingPat.id ? curPatientsMap.get(String(incomingPat.id)) : undefined;
+        for (const field of PATIENT_MEDICAL_FIELDS) {
+          if (existingPat && existingPat[field] !== undefined) {
+            incomingPat[field] = existingPat[field];
+          } else {
+            delete incomingPat[field];
+          }
+        }
+        return incomingPat;
+      });
     }
   }
 
-  if (role !== 'ADMIN' && Array.isArray(candidateDb.users)) {
+  // Non-privileged actors submitting an altered users array directly via /data/sync are rejected
+  const roleStr = typeof actor === 'string' ? actor : actor.role;
+  if (roleStr !== 'ADMIN' && !effective['users.create'] && Array.isArray(prepared.users)) {
+    const normalizeUserCompare = (u: Record<string, unknown>) => {
+      const safe = stripSensitiveUserObject(u) || {};
+      const perms = parsePermissionsJson(safe.permissions);
+      const norm: Record<string, unknown> = {
+        id: safe.id ? String(safe.id) : null,
+        username: String(safe.username || '').trim().toLowerCase(),
+        displayName: String(safe.displayName || safe.fullName || safe.username || '').trim(),
+        role: String(safe.role || 'SECRETARY').toUpperCase(),
+        isActive: safe.isActive !== false,
+      };
+      if (Object.keys(perms).length > 0) {
+        norm.permissions = perms;
+      }
+      return stableJson(norm);
+    };
+
     const curUsersMap = new Map(
-      ((currentDb.users as Array<Record<string, unknown>>) || [])
+      ((cur.users as Array<Record<string, unknown>>) || [])
         .filter((u) => u && typeof u === 'object' && u.id)
-        .map((u) => {
-          const safe = stripSensitiveUserObject(u);
-          return [String(safe.id), JSON.stringify(safe)];
-        })
+        .map((u) => [String(u.id), normalizeUserCompare(u)])
     );
 
-    for (const rawUser of candidateDb.users as Array<Record<string, unknown>>) {
+    for (const rawUser of prepared.users as Array<Record<string, unknown>>) {
       if (!rawUser || typeof rawUser !== 'object') continue;
-      const safe = stripSensitiveUserObject(rawUser);
-      const uId = String(safe.id || '');
-      if (!uId || !curUsersMap.has(uId) || curUsersMap.get(uId) !== JSON.stringify(safe)) {
+      const uId = String(rawUser.id || '');
+      if (!uId || !curUsersMap.has(uId) || curUsersMap.get(uId) !== normalizeUserCompare(rawUser)) {
         return {
           allowed: false,
           error: "Accès refusé : Seul l'administrateur peut modifier les comptes utilisateurs.",
+          preparedDb: prepared,
         };
       }
     }
   }
 
-  return { allowed: true };
+  return { allowed: true, preparedDb: prepared };
+}
+
+export function validateSyncRbac(
+  role: UserRole,
+  currentDb: Record<string, unknown> | null,
+  candidateDb: Record<string, unknown>
+): { allowed: boolean; error?: string } {
+  const res = validateAndPrepareSyncForActor(role, currentDb, candidateDb);
+  return { allowed: res.allowed, ...(res.error ? { error: res.error } : {}) };
 }
 
 export function sanitizeStorageFilename(name: string): string {

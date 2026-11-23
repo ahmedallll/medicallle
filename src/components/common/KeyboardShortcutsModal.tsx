@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { Modal } from './Modal';
 import { useTranslation } from '../../i18n/LanguageContext';
-import { AUTHORITATIVE_SHORTCUTS, shortcutRegistry, ShortcutCategory } from '../../services/shortcutRegistry';
+import { useAuth } from '../../context/AuthContext';
+import { AUTHORITATIVE_SHORTCUTS, shortcutRegistry, isShortcutAllowedForActor } from '../../services/shortcutRegistry';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
@@ -33,7 +34,9 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
   onOpenSettingsShortcuts,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { actor, hasPermission } = useAuth();
   const isAr = language === 'ar';
+  const canOpenSettings = hasPermission('settings.view');
 
   const [searchFilter, setSearchFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'all' | 'navigation' | 'actions' | 'general'>('all');
@@ -62,7 +65,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
   }, [isAr]);
 
   const allItems = useMemo(() => {
-    return AUTHORITATIVE_SHORTCUTS.map((s) => {
+    return AUTHORITATIVE_SHORTCUTS.filter((s) => isShortcutAllowedForActor(s.id, actor)).map((s) => {
       const effectiveKey = shortcutRegistry.getEffectiveKey(s.id);
       const isDisabled = shortcutRegistry.isShortcutDisabled(s.id);
 
@@ -77,7 +80,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
         isDisabled,
       };
     });
-  }, [t, isAr]);
+  }, [t, isAr, actor]);
 
   const filteredItems = useMemo(() => {
     let result = allItems;
@@ -242,7 +245,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
 
         {/* Modal Footer */}
         <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
-          {onOpenSettingsShortcuts ? (
+          {onOpenSettingsShortcuts && canOpenSettings ? (
             <button
               type="button"
               onClick={() => {

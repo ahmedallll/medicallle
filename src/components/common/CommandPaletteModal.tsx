@@ -29,7 +29,7 @@ import {
   ArrowRight,
   CornerDownLeft,
 } from 'lucide-react';
-import { shortcutRegistry, isActionAllowedForRole } from '../../services/shortcutRegistry';
+import { shortcutRegistry, isShortcutAllowedForActor } from '../../services/shortcutRegistry';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { StorageRepository } from '../../services/storage';
@@ -78,7 +78,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onSelectPatient,
 }) => {
   const { t, language, dir } = useTranslation();
-  const { role } = useAuth();
+  const { actor } = useAuth();
   const isAr = language === 'ar';
 
   const [query, setQuery] = useState('');
@@ -441,11 +441,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
     ];
 
-    // Filter according to user role authorization
-    return list.filter((cmd) => isActionAllowedForRole(cmd.id, role));
+    // Filter according to user effective permissions
+    return list.filter((cmd) => isShortcutAllowedForActor(cmd.id, actor));
   }, [
     isAr,
-    role,
+    actor,
     onNavigate,
     onClose,
     onOpenNewPatient,

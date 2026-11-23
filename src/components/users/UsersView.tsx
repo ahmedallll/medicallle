@@ -21,21 +21,43 @@ import {
   Laptop,
   Ban,
   Users as UsersIcon,
+  Sliders,
+  Crown,
+  Lock as LockIcon,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
 import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
-import { UserAccount, UserRole } from '../../types';
+import { PermissionMap, UserAccount, UserRole } from '../../types';
 import { ClinicDevice } from '../../types/electron';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
 import { AuthService } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
+import {
+  PERMISSION_GROUPS,
+  Permission,
+  ROLE_DEFAULT_PERMISSIONS,
+  resolveEffectivePermissions,
+  hasCustomPermissionOverrides,
+} from '../../services/permissions';
 
 export const UsersView: React.FC = () => {
   const { t, language, dir } = useTranslation();
-  const { session } = useAuth();
-  const [activeTab, setActiveTab] = useState<'USERS' | 'DEVICES'>('USERS');
+  const { session, hasPermission } = useAuth();
+  const canViewUsers = hasPermission('users.view');
+  const canCreateUser = hasPermission('users.create');
+  const canChangeRole = hasPermission('users.change_role');
+  const canManagePermissions = hasPermission('users.manage_permissions');
+  const canToggleActive = hasPermission('users.toggle_active');
+  const canResetPassword = hasPermission('users.reset_password');
+  const canDeleteUser = hasPermission('users.delete');
+  const canViewDevices = hasPermission('devices.view');
+  const canRevokeDevice = hasPermission('devices.revoke');
+
+  const [activeTab, setActiveTab] = useState<'USERS' | 'DEVICES'>(() =>
+    !canViewUsers && canViewDevices ? 'DEVICES' : 'USERS'
+  );
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [devices, setDevices] = useState<ClinicDevice[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
@@ -61,6 +83,13 @@ export const UsersView: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [userToArchive, setUserToArchive] = useState<UserAccount | null>(null);
+
+  // Role & Custom Permissions Matrix Modal State
+  const [permissionsModalUser, setPermissionsModalUser] = useState<UserAccount | null>(null);
+  const [editAccessRole, setEditAccessRole] = useState<UserRole>('SECRETARY');
+  const [editAccessOverrides, setEditAccessOverrides] = useState<PermissionMap>({});
+  const [isSavingAccess, setIsSavingAccess] = useState(false);
+  const [accessModalError, setAccessModalError] = useState<string | null>(null);
 
   // Administrator-assisted Employee Password Reset State
   const [resetEmployeeUser, setResetEmployeeUser] = useState<UserAccount | null>(null);
@@ -96,20 +125,89 @@ export const UsersView: React.FC = () => {
   };
 
   useEffect(() => {
-    refreshList();
-    if (session?.token) {
+    if (canViewUsers) {
+      refreshList();
+    }
+    if (session?.token && canViewDevices) {
       loadDevices();
     }
-  }, [session?.token]);
+  }, [session?.token, canViewUsers, canViewDevices]);
 
   useEffect(() => {
-    if (activeTab === 'DEVICES') {
+    if (activeTab === 'DEVICES' && canViewDevices) {
       loadDevices();
     }
-  }, [activeTab]);
+  }, [activeTab, canViewDevices]);
+
+  const activeAdminsCount = users.filter((u) => u.role === 'ADMIN' && u.isActive).length;
+
+  const handleOpenAccessModal = (user: UserAccount) => {
+    if (!canChangeRole && !canManagePermissions) return;
+    setPermissionsModalUser(user);
+    setEditAccessRole(user.role);
+    setEditAccessOverrides({ ...(user.permissions || {}) });
+    setAccessModalError(null);
+  };
+
+  const handleTogglePermissionKey = (permKey: Permission) => {
+    if (!canManagePermissions) return;
+    const roleDefaults = ROLE_DEFAULT_PERMISSIONS[editAccessRole];
+    const currentEffective = resolveEffectivePermissions(editAccessRole, editAccessOverrides);
+    const nextVal = !currentEffective[permKey];
+    const nextOverrides: PermissionMap = { ...editAccessOverrides };
+    if (nextVal === roleDefaults[permKey]) {
+      delete nextOverrides[permKey];
+    } else {
+      nextOverrides[permKey] = nextVal;
+    }
+    setEditAccessOverrides(nextOverrides);
+  };
+
+  const handleResetAccessOverrides = () => {
+    setEditAccessOverrides({});
+  };
+
+  const handleSaveUserAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!permissionsModalUser || !session?.token) return;
+    setAccessModalError(null);
+    setError(null);
+    setSuccess(null);
+    setIsSavingAccess(true);
+    try {
+      const res = await AuthService.updateUserAccess(session.token, {
+        userId: permissionsModalUser.id,
+        role: canChangeRole && editAccessRole !== permissionsModalUser.role ? editAccessRole : undefined,
+        permissions: canManagePermissions ? editAccessOverrides : undefined,
+      });
+      if (!res.success) {
+        setAccessModalError(
+          res.error ||
+            (language === 'ar' ? 'فشل تحديث الصلاحيات.' : 'Échec de la mise à jour des droits d\'accès.')
+        );
+        return;
+      }
+      if (res.user) {
+        StorageRepository.updateUserAccount(res.user);
+        setUsers((prev) => prev.map((u) => (u.id === res.user!.id ? res.user! : u)));
+      } else {
+        await refreshList();
+      }
+      setSuccess(
+        language === 'ar'
+          ? `تم تحديث صلاحيات "@${permissionsModalUser.username}" بنجاح.`
+          : `Droits d'accès mis à jour pour "@${permissionsModalUser.username}".`
+      );
+      setPermissionsModalUser(null);
+    } catch (err: any) {
+      setAccessModalError(err?.message || 'Erreur lors de la mise à jour.');
+    } finally {
+      setIsSavingAccess(false);
+    }
+  };
 
   const handleRevokeDevice = async (device: ClinicDevice) => {
-    if (!session?.token) return;
+    if (!session?.token || !canRevokeDevice) return;
     const confirmMsg = language === 'ar'
       ? `هل تريد بالتأكيد إلغاء ترخيص الجهاز "${device.deviceName || device.deviceId}"؟ لن يتمكن هذا الجهاز من الوصول إلى بيانات العيادة.`
       : `Voulez-vous vraiment révoquer l'appareil "${device.deviceName || device.deviceId}" ? Il ne pourra plus accéder aux données du cabinet.`;
@@ -136,6 +234,7 @@ export const UsersView: React.FC = () => {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreateUser) return;
     setError(null);
     setSuccess(null);
 
@@ -212,14 +311,24 @@ export const UsersView: React.FC = () => {
   };
 
   const handleToggleActive = async (user: UserAccount) => {
+    if (!canToggleActive) return;
     setError(null);
     setSuccess(null);
 
     const newActive = !user.isActive;
 
+    if (!newActive && session?.userId && user.id === session.userId) {
+      setError(language === 'ar' ? 'لا يمكنك تعطيل حسابك الشخصي.' : 'Vous ne pouvez pas désactiver votre propre compte.');
+      return;
+    }
+
+    if (!newActive && user.isClinicOwner) {
+      setError(language === 'ar' ? 'لا يمكن تعطيل حساب مالك العيادة.' : 'Le compte propriétaire du cabinet ne peut pas être désactivé.');
+      return;
+    }
+
     if (!newActive && user.role === 'ADMIN') {
-      const activeAdmins = users.filter((u) => u.role === 'ADMIN' && u.isActive);
-      if (activeAdmins.length <= 1) {
+      if (activeAdminsCount <= 1) {
         setError(language === 'ar' ? 'لا يمكن تعطيل المشرف النشط الوحيد في العيادة.' : 'Impossible de désactiver le dernier administrateur actif du cabinet.');
         return;
       }
@@ -242,12 +351,22 @@ export const UsersView: React.FC = () => {
   };
 
   const handleDelete = async (user: UserAccount) => {
+    if (!canDeleteUser) return;
     setError(null);
     setSuccess(null);
 
+    if (session?.userId && user.id === session.userId) {
+      setError(language === 'ar' ? 'لا يمكنك حذف حسابك الشخصي.' : 'Vous ne pouvez pas supprimer votre propre compte.');
+      return;
+    }
+
+    if (user.isClinicOwner) {
+      setError(language === 'ar' ? 'لا يمكن حذف حساب مالك العيادة.' : 'Le compte fondateur (propriétaire) du cabinet ne peut pas être supprimé.');
+      return;
+    }
+
     if (user.role === 'ADMIN') {
-      const activeAdmins = users.filter((u) => u.role === 'ADMIN' && u.isActive);
-      if (activeAdmins.length <= 1) {
+      if (activeAdminsCount <= 1) {
         setError(t('users.errSoleAdmin', 'Impossible de supprimer le dernier administrateur actif du cabinet.'));
         return;
       }
@@ -376,6 +495,22 @@ export const UsersView: React.FC = () => {
     return matchesQuery && matchesRole && matchesStatus;
   });
 
+  if (!canViewUsers && !canViewDevices) {
+    return (
+      <div dir={dir} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+        <LockIcon className="w-8 h-8 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          {language === 'ar' ? 'الوصول مقيد' : 'Accès restreint'}
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {language === 'ar'
+            ? 'ليس لديك صلاحية لإدارة المستخدمين أو الأجهزة.'
+            : "Vous n'avez pas la permission requise pour consulter les comptes utilisateurs."}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Header */}
@@ -390,14 +525,16 @@ export const UsersView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsAddOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors"
-        >
-          <UserPlus className="w-4 h-4" />
-          {t('users.new', 'Nouvel utilisateur')}
-        </button>
+        {canCreateUser && (
+          <button
+            type="button"
+            onClick={() => setIsAddOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            {t('users.new', 'Nouvel utilisateur')}
+          </button>
+        )}
       </div>
 
       {/* Global Alerts */}
@@ -580,40 +717,44 @@ export const UsersView: React.FC = () => {
 
       {/* Navigation Tabs */}
       <div className="flex border-b border-slate-200 dark:border-slate-800 gap-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('USERS')}
-          className={`flex items-center gap-2 pb-3 px-3 text-xs font-semibold border-b-2 transition-colors ${
-            activeTab === 'USERS'
-              ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <UsersIcon className="w-4 h-4" />
-          <span>{language === 'ar' ? 'حسابات المستخدمين' : 'Comptes Utilisateurs'}</span>
-          <span className="ms-1 px-1.5 py-0.5 rounded-full text-2xs bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-            {users.length}
-          </span>
-        </button>
+        {canViewUsers && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('USERS')}
+            className={`flex items-center gap-2 pb-3 px-3 text-xs font-semibold border-b-2 transition-colors ${
+              activeTab === 'USERS'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <UsersIcon className="w-4 h-4" />
+            <span>{language === 'ar' ? 'حسابات المستخدمين' : 'Comptes Utilisateurs'}</span>
+            <span className="ms-1 px-1.5 py-0.5 rounded-full text-2xs bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+              {users.length}
+            </span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('DEVICES')}
-          className={`flex items-center gap-2 pb-3 px-3 text-xs font-semibold border-b-2 transition-colors ${
-            activeTab === 'DEVICES'
-              ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Laptop className="w-4 h-4" />
-          <span>{language === 'ar' ? 'الأجهزة المصرح بها' : 'Appareils Connectés'}</span>
-          <span className="ms-1 px-1.5 py-0.5 rounded-full text-2xs bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-400 font-bold">
-            {devices.filter((d) => d.status === 'active').length || devices.length}
-          </span>
-        </button>
+        {canViewDevices && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('DEVICES')}
+            className={`flex items-center gap-2 pb-3 px-3 text-xs font-semibold border-b-2 transition-colors ${
+              activeTab === 'DEVICES'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Laptop className="w-4 h-4" />
+            <span>{language === 'ar' ? 'الأجهزة المصرح بها' : 'Appareils Connectés'}</span>
+            <span className="ms-1 px-1.5 py-0.5 rounded-full text-2xs bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-400 font-bold">
+              {devices.filter((d) => d.status === 'active').length || devices.length}
+            </span>
+          </button>
+        )}
       </div>
 
-      {activeTab === 'USERS' ? (
+      {activeTab === 'USERS' && canViewUsers ? (
         <>
           {/* Search & Filter Toolbar */}
           <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
@@ -724,77 +865,138 @@ export const UsersView: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((user) => (
-                    <tr key={user.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
-                        {user.displayName || user.fullName}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">
-                        <span dir="ltr">@{user.username}</span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className={`px-2 py-0.5 rounded-md font-semibold text-2xs border ${
-                          user.role === 'DOCTOR'
-                            ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800'
-                            : user.role === 'ADMIN'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                            : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
-                        }`}>
-                          {user.role === 'DOCTOR' ? t('users.roleDoctor', 'Médecin') : user.role === 'ADMIN' ? t('users.roleAdmin', 'Administrateur') : t('users.roleSecretary', 'Secrétariat')}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleActive(user)}
-                          className={`px-2 py-0.5 rounded-md font-semibold text-2xs transition-colors ${
-                            user.isActive
-                              ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-900'
-                              : 'bg-slate-200 dark:bg-slate-700 text-slate-500 hover:bg-slate-300 dark:hover:bg-slate-600'
-                          }`}
-                        >
-                          {user.isActive ? t('users.statusActive', 'Actif') : t('users.statusInactive', 'Désactivé')}
-                        </button>
-                      </td>
-                      <td className="py-3 px-4 text-slate-500">
-                        <span dir="ltr">{user.lastLoginAt ? formatDateTime(user.lastLoginAt) : t('common.notAvailable', 'N/A')}</span>
-                      </td>
-                      <td className="py-3 px-4 text-end flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenResetEmployee(user)}
-                          title={t('users.tipResetPassword', 'Réinitialiser le mot de passe')}
-                          className="p-1 text-slate-400 hover:text-blue-600 transition-colors"
-                        >
-                          <RotateCcw className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setChangePasswordUser(user)}
-                          title={t('users.tipChangePassword', 'Changer le mot de passe')}
-                          className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
-                        >
-                          <KeyRound className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setUserToArchive(user)}
-                          title={t('users.tipArchiveUser', "Archiver l'utilisateur")}
-                          className="p-1 text-slate-400 hover:text-amber-600 transition-colors"
-                        >
-                          <Archive className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(user)}
-                          title={t('users.tipDeleteUser', "Supprimer l'utilisateur")}
-                          className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  filteredUsers.map((user) => {
+                    const isSelf = Boolean(session?.userId && user.id === session.userId);
+                    const isOwner = Boolean(user.isClinicOwner);
+                    const isSoleActiveAdmin =
+                      user.role === 'ADMIN' && user.isActive && activeAdminsCount <= 1;
+                    const cannotDeactivate = isSelf || isOwner || isSoleActiveAdmin;
+                    const cannotDelete = isSelf || isOwner || isSoleActiveAdmin;
+                    const hasCustom = hasCustomPermissionOverrides(user);
+
+                    return (
+                      <tr key={user.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{user.displayName || user.fullName}</span>
+                            {isOwner && (
+                              <span
+                                title={language === 'ar' ? 'مالك العيادة' : 'Fondateur / Propriétaire du cabinet'}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[10px] font-bold"
+                              >
+                                <Crown className="w-3 h-3" />
+                                {language === 'ar' ? 'المالك' : 'Propriétaire'}
+                              </span>
+                            )}
+                            {isSelf && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] font-semibold">
+                                {language === 'ar' ? 'أنت' : 'Vous'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">
+                          <span dir="ltr">@{user.username}</span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`px-2 py-0.5 rounded-md font-semibold text-2xs border ${
+                              user.role === 'DOCTOR'
+                                ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800'
+                                : user.role === 'ADMIN'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                                : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
+                            }`}>
+                              {user.role === 'DOCTOR' ? t('users.roleDoctor', 'Médecin') : user.role === 'ADMIN' ? t('users.roleAdmin', 'Administrateur') : t('users.roleSecretary', 'Secrétariat')}
+                            </span>
+                            {hasCustom && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                {language === 'ar' ? 'صلاحيات مخصصة' : 'Permissions personnalisées'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <button
+                            type="button"
+                            disabled={!canToggleActive || (user.isActive && cannotDeactivate)}
+                            onClick={() => handleToggleActive(user)}
+                            title={
+                              user.isActive && cannotDeactivate
+                                ? (language === 'ar' ? 'حساب محمي لا يمكن تعطيله' : 'Compte protégé : désactivation bloquée')
+                                : undefined
+                            }
+                            className={`px-2 py-0.5 rounded-md font-semibold text-2xs transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                              user.isActive
+                                ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-900'
+                                : 'bg-slate-200 dark:bg-slate-700 text-slate-500 hover:bg-slate-300 dark:hover:bg-slate-600'
+                            }`}
+                          >
+                            {user.isActive ? t('users.statusActive', 'Actif') : t('users.statusInactive', 'Désactivé')}
+                          </button>
+                        </td>
+                        <td className="py-3 px-4 text-slate-500">
+                          <span dir="ltr">{user.lastLoginAt ? formatDateTime(user.lastLoginAt) : t('common.notAvailable', 'N/A')}</span>
+                        </td>
+                        <td className="py-3 px-4 text-end flex items-center justify-end gap-1">
+                          {(canManagePermissions || canChangeRole) && (
+                            <button
+                              type="button"
+                              data-testid={`manage-permissions-${user.username}`}
+                              onClick={() => handleOpenAccessModal(user)}
+                              title={language === 'ar' ? 'تعديل الدور والصلاحيات' : 'Rôle & Permissions'}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Sliders className="w-3.5 h-3.5" />
+                              <span className="hidden lg:inline">{language === 'ar' ? 'الصلاحيات' : 'Droits'}</span>
+                            </button>
+                          )}
+                          {canResetPassword && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenResetEmployee(user)}
+                              title={t('users.tipResetPassword', 'Réinitialiser le mot de passe')}
+                              className="p-1 text-slate-400 hover:text-blue-600 transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                          )}
+                          {(canResetPassword || isSelf) && (
+                            <button
+                              type="button"
+                              onClick={() => setChangePasswordUser(user)}
+                              title={t('users.tipChangePassword', 'Changer le mot de passe')}
+                              className="p-1 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer"
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canDeleteUser && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={cannotDelete}
+                                onClick={() => setUserToArchive(user)}
+                                title={cannotDelete ? (language === 'ar' ? 'حساب محمي' : 'Compte protégé') : t('users.tipArchiveUser', "Archiver l'utilisateur")}
+                                className="p-1 text-slate-400 hover:text-amber-600 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <Archive className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={cannotDelete}
+                                onClick={() => handleDelete(user)}
+                                title={cannotDelete ? (language === 'ar' ? 'حساب محمي' : 'Compte protégé') : t('users.tipDeleteUser', "Supprimer l'utilisateur")}
+                                className="p-1 text-slate-400 hover:text-rose-600 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -901,15 +1103,21 @@ export const UsersView: React.FC = () => {
                         </td>
                         <td className="py-3 px-4 text-end">
                           {!isRevoked ? (
-                            <button
-                              type="button"
-                              onClick={() => handleRevokeDevice(device)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-2xs font-semibold transition-colors"
-                              title={language === 'ar' ? 'إلغاء ترخيص هذا الجهاز' : 'Révoquer ce poste'}
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                              <span>{language === 'ar' ? 'إلغاء الترخيص' : 'Révoquer'}</span>
-                            </button>
+                            canRevokeDevice ? (
+                              <button
+                                type="button"
+                                onClick={() => handleRevokeDevice(device)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-2xs font-semibold transition-colors cursor-pointer"
+                                title={language === 'ar' ? 'إلغاء ترخيص هذا الجهاز' : 'Révoquer ce poste'}
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>{language === 'ar' ? 'إلغاء الترخيص' : 'Révoquer'}</span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400 text-2xs">
+                                {language === 'ar' ? 'عرض فقط' : 'Lecture seule'}
+                              </span>
+                            )
                           ) : (
                             <span className="text-slate-400 text-2xs italic">
                               {language === 'ar' ? 'تم إلغاء الترخيص' : 'Accès révoqué'}
@@ -1082,7 +1290,7 @@ export const UsersView: React.FC = () => {
         </div>
       )}
 
-      {userToArchive && (
+      {userToArchive && canDeleteUser && (
         <ArchiveConfirmModal
           isOpen={Boolean(userToArchive)}
           onClose={() => setUserToArchive(null)}
@@ -1096,6 +1304,180 @@ export const UsersView: React.FC = () => {
             }
           }}
         />
+      )}
+
+      {/* Role & Granular Permissions Matrix Modal */}
+      {permissionsModalUser && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveUserAccess}
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                  <Sliders className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                    {language === 'ar' ? 'إدارة الدور والصلاحيات' : 'Rôle & Permissions granulaires'} — {permissionsModalUser.displayName || permissionsModalUser.fullName}
+                  </h3>
+                  <p className="text-2xs text-slate-500 font-mono" dir="ltr">
+                    @{permissionsModalUser.username}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPermissionsModalUser(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+              {accessModalError && (
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs rounded-xl flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{accessModalError}</span>
+                </div>
+              )}
+
+              {/* Role Assignment */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                    {language === 'ar' ? 'الدور الأساسي في العيادة' : 'Rôle principal dans le cabinet'}
+                  </label>
+                  <p className="text-2xs text-slate-500">
+                    {language === 'ar'
+                      ? 'يحدد الصلاحيات الافتراضية قبل التخصيص.'
+                      : 'Détermine le socle de permissions par défaut avant toute personnalisation.'}
+                  </p>
+                </div>
+
+                {(() => {
+                  const isSelfTarget = Boolean(session?.userId && permissionsModalUser.id === session.userId);
+                  const isOwnerTarget = Boolean(permissionsModalUser.isClinicOwner);
+                  const isSoleAdminTarget =
+                    permissionsModalUser.role === 'ADMIN' && permissionsModalUser.isActive && activeAdminsCount <= 1;
+                  const roleChangeBlocked = !canChangeRole || isSelfTarget || isOwnerTarget || isSoleAdminTarget;
+
+                  return (
+                    <select
+                      value={editAccessRole}
+                      disabled={roleChangeBlocked}
+                      onChange={(e) => setEditAccessRole(e.target.value as UserRole)}
+                      className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-60"
+                    >
+                      <option value="SECRETARY">{t('users.roleSecretary', 'Secrétariat')}</option>
+                      <option value="DOCTOR">{t('users.roleDoctor', 'Médecin')}</option>
+                      <option value="ADMIN">{t('users.roleAdmin', 'Administrateur')}</option>
+                    </select>
+                  );
+                })()}
+              </div>
+
+              {canManagePermissions && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      {language === 'ar' ? 'مصفوفة الصلاحيات الدقيقة' : 'Matrice détaillée des permissions'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleResetAccessOverrides}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-2xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{language === 'ar' ? 'استعادة افتراضي الدور' : 'Réinitialiser aux droits par défaut du rôle'}</span>
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const effectivePreview = resolveEffectivePermissions(editAccessRole, editAccessOverrides);
+                    const defaultsForRole = ROLE_DEFAULT_PERMISSIONS[editAccessRole];
+                    const adminLockedKeys = new Set<Permission>([
+                      'users.view',
+                      'users.change_role',
+                      'users.manage_permissions',
+                      'settings.view',
+                    ]);
+
+                    return PERMISSION_GROUPS.map((group) => (
+                      <div
+                        key={group.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+                      >
+                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200">
+                          {language === 'ar' ? group.labelAr : group.labelFr}
+                        </div>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {group.permissions.map((perm) => {
+                            const checked = Boolean(effectivePreview[perm.key]);
+                            const isOverride = defaultsForRole[perm.key] !== checked;
+                            const isAdminLocked = editAccessRole === 'ADMIN' && adminLockedKeys.has(perm.key);
+
+                            return (
+                              <label
+                                key={perm.key}
+                                className={`px-4 py-2.5 flex items-center justify-between gap-3 text-xs ${
+                                  isAdminLocked ? 'opacity-70 cursor-not-allowed' : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-slate-700 dark:text-slate-200 font-medium">
+                                    {language === 'ar' ? perm.labelAr : perm.labelFr}
+                                  </span>
+                                  {perm.sensitive && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
+                                      {language === 'ar' ? 'حساس' : 'Sensible'}
+                                    </span>
+                                  )}
+                                  {isOverride && (
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                      {language === 'ar' ? 'مخصص' : 'Modifié'}
+                                    </span>
+                                  )}
+                                </div>
+                                <input
+                                  type="checkbox"
+                                  disabled={isAdminLocked}
+                                  checked={checked}
+                                  onChange={() => handleTogglePermissionKey(perm.key)}
+                                  className="w-4 h-4 accent-indigo-600 rounded shrink-0"
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingAccess}
+                onClick={() => setPermissionsModalUser(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                {t('common.cancel', 'Annuler')}
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingAccess}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingAccess ? t('common.loading', 'Enregistrement...') : t('common.save', 'Enregistrer les droits')}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   changeUserPassword: (token, payload) => ipcRenderer.invoke('auth:change-password', { token, ...payload }),
   deleteUserAccount: (token, userId) => ipcRenderer.invoke('auth:delete-user', { token, userId }),
   toggleUserActiveStatus: (token, userId, isActive) => ipcRenderer.invoke('auth:toggle-user-active', { token, userId, isActive }),
+  updateUserAccess: (token, userId, payload) =>
+    ipcRenderer.invoke('auth:update-user-access', { token, userId, ...(payload || {}) }),
   // Password Recovery & Audit
   adminResetEmployeePassword: (token, employeeUserId, adminPassword) =>
     ipcRenderer.invoke('auth:admin-reset-password', { token, employeeUserId, adminPassword }),

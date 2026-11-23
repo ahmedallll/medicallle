@@ -1,4 +1,11 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import {
+  type Permission,
+  type PermissionMap,
+  type UserRole,
+  parsePermissionsJson,
+  resolveEffectivePermissions,
+} from './permissions.ts';
 
 export interface AuthenticatedClinicContext {
   jwt: string;
@@ -8,7 +15,10 @@ export interface AuthenticatedClinicContext {
   clinicId: string;
   username: string;
   displayName: string;
-  role: 'ADMIN' | 'DOCTOR' | 'SECRETARY';
+  role: UserRole;
+  permissions: PermissionMap;
+  effectivePermissions: Record<Permission, boolean>;
+  isClinicOwner: boolean;
   requiresPasswordChange: boolean;
   deviceId: string;
 }
@@ -120,7 +130,7 @@ export async function resolveAuthenticatedContext(
   const { data: member, error: memberErr } = await supabaseAdmin
     .from('clinic_members')
     .select(
-      'id, clinic_id, auth_user_id, username, display_name, role, is_active, pending_deletion, requires_password_change, session_revoked_at'
+      'id, clinic_id, auth_user_id, username, display_name, role, permissions_json, data_json, is_active, pending_deletion, requires_password_change, session_revoked_at'
     )
     .eq('auth_user_id', authUserId)
     .maybeSingle();
@@ -346,6 +356,32 @@ export async function resolveAuthenticatedContext(
     };
   }
 
+  let isClinicOwner = false;
+  try {
+    const { data: clinicOwnerRow } = await supabaseAdmin
+      .from('clinics')
+      .select('owner_admin_user_id')
+      .eq('id', member.clinic_id)
+      .maybeSingle();
+    if (clinicOwnerRow?.owner_admin_user_id) {
+      isClinicOwner = clinicOwnerRow.owner_admin_user_id === member.id;
+    }
+  } catch {
+    isClinicOwner = false;
+  }
+
+  const rawPerms =
+    (member as Record<string, unknown>).permissions_json ??
+    ((member as Record<string, unknown>).data_json as Record<string, unknown> | undefined)
+      ?.permissions ??
+    {};
+  const permissions = parsePermissionsJson(rawPerms);
+  const role: UserRole =
+    member.role === 'ADMIN' || member.role === 'DOCTOR' || member.role === 'SECRETARY'
+      ? member.role
+      : 'SECRETARY';
+  const effectivePermissions = resolveEffectivePermissions(role, permissions);
+
   return {
     valid: true,
     context: {
@@ -356,7 +392,10 @@ export async function resolveAuthenticatedContext(
       clinicId: member.clinic_id,
       username: member.username,
       displayName: member.display_name,
-      role: member.role,
+      role,
+      permissions,
+      effectivePermissions,
+      isClinicOwner,
       requiresPasswordChange: Boolean(member.requires_password_change),
       deviceId,
     },

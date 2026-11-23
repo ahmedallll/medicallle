@@ -65,8 +65,20 @@ import {
 
 export const SettingsView: React.FC = () => {
   const { t, language, setLanguage, dir } = useTranslation();
-  const { role, currentUser: authUser } = useAuth();
+  const { currentUser: authUser, hasPermission } = useAuth();
   const { theme, toggleTheme } = useTheme();
+
+  const canViewSettings = hasPermission('settings.view');
+  const canUpdateSettings = hasPermission('settings.update');
+  const canViewActs = hasPermission('medical_acts.view');
+  const canManageActs = hasPermission('medical_acts.manage');
+  const canViewLibrary = hasPermission('clinical_templates.view');
+  const canViewCatalogue = hasPermission('medications.view');
+  const canEditCatalogue = hasPermission('medications.create') || hasPermission('medications.update');
+  const canExportBackup = hasPermission('backups.export');
+  const canRestoreBackup = hasPermission('backups.restore');
+  const canManageSecurity = hasPermission('security.manage');
+  const canViewAudit = hasPermission('audit.view');
 
   const [settings, setSettings] = useState<ClinicSettings>(() =>
     StorageRepository.getSettings()
@@ -82,6 +94,7 @@ export const SettingsView: React.FC = () => {
   );
 
   const updateClinicSettings = (patch: Partial<ClinicSettings>) => {
+    if (!canUpdateSettings) return;
     setSettings((prev) => {
       const next: ClinicSettings = {
         ...prev,
@@ -261,6 +274,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleSaveSettings = async () => {
+    if (!canUpdateSettings) return;
     try {
       const normalizedSettings: ClinicSettings = {
         ...settings,
@@ -283,9 +297,10 @@ export const SettingsView: React.FC = () => {
 
   const handleAddAct = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageActs) return;
     if (!newActName.trim()) return;
     if (newActPrice === '' || Number(newActPrice) <= 0) {
-      alert(t('settings.alertValidTariff'));
+      setErrorMessage(t('settings.alertValidTariff'));
       return;
     }
 
@@ -296,6 +311,7 @@ export const SettingsView: React.FC = () => {
       durationMinutes: 20,
     });
 
+    setErrorMessage(null);
     setNewActName('');
     setNewActCode('');
     setNewActPrice('');
@@ -303,6 +319,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleDeleteAct = (id: string) => {
+    if (!canManageActs) return;
     if (window.confirm(t('settings.confirmDeleteAct'))) {
       StorageRepository.deleteMedicalAct(id);
       setMedicalActs(StorageRepository.getMedicalActs());
@@ -310,10 +327,12 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleExportBackup = async () => {
+    if (!canExportBackup) return;
+    setErrorMessage(null);
     try {
       const res = await StorageRepository.exportBackupJSON();
       if (!res.success || !res.data) {
-        alert(res.error || (language === 'ar' ? 'خطأ أثناء تصدير النسخة الاحتياطية.' : 'Erreur lors de l\'exportation de la sauvegarde.'));
+        setErrorMessage(res.error || (language === 'ar' ? 'خطأ أثناء تصدير النسخة الاحتياطية.' : 'Erreur lors de l\'exportation de la sauvegarde.'));
         return;
       }
 
@@ -328,13 +347,15 @@ export const SettingsView: React.FC = () => {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }
-      alert(t('settings.backupExportSuccess'));
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err: any) {
-      alert(err?.message || (language === 'ar' ? 'خطأ أثناء التصدير.' : 'Erreur lors de l\'exportation.'));
+      setErrorMessage(err?.message || (language === 'ar' ? 'خطأ أثناء التصدير.' : 'Erreur lors de l\'exportation.'));
     }
   };
 
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canRestoreBackup) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -349,7 +370,7 @@ export const SettingsView: React.FC = () => {
         const content = event.target?.result as string;
         const res = await StorageRepository.importBackupJSON(content);
         if (!res.success) {
-          alert((language === 'ar' ? 'خطأ أثناء الاستيراد : ' : 'Erreur lors de l\'importation : ') + (res.error || (language === 'ar' ? 'ملف غير صالح' : 'Fichier invalide')));
+          setErrorMessage((language === 'ar' ? 'خطأ أثناء الاستيراد : ' : 'Erreur lors de l\'importation : ') + (res.error || (language === 'ar' ? 'ملف غير صالح' : 'Fichier invalide')));
           return;
         }
 
@@ -359,10 +380,10 @@ export const SettingsView: React.FC = () => {
         setIsCustomSpecialty(restoredSpecState.isCustom);
         setCustomSpecialty(restoredSpecState.customText);
         setMedicalActs(StorageRepository.getMedicalActs());
-        alert(t('settings.backupRestoreSuccess'));
+        setSaveSuccess(true);
         window.location.reload();
       } catch (err: any) {
-        alert((language === 'ar' ? 'خطأ أثناء استعادة النسخة الاحتياطية : ' : 'Erreur lors de l\'importation de la sauvegarde : ') + err.message);
+        setErrorMessage((language === 'ar' ? 'خطأ أثناء استعادة النسخة الاحتياطية : ' : 'Erreur lors de l\'importation de la sauvegarde : ') + err.message);
       } finally {
         e.target.value = '';
       }
@@ -371,6 +392,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleResetDemoData = () => {
+    if (!canRestoreBackup) return;
     if (
       window.confirm(t('settings.confirmResetDemo'))
     ) {
@@ -380,6 +402,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleReimportDefaultCatalogue = async () => {
+    if (!canEditCatalogue) return;
     setIsReimporting(true);
     try {
       const stats = await MedicineCatalogueService.reimportDefaultCatalogue();
@@ -394,6 +417,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleCatalogueFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canEditCatalogue) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -438,13 +462,14 @@ export const SettingsView: React.FC = () => {
         }
 
         if (items.length === 0) {
-          alert(t('settings.nomenclatureEmpty'));
+          setErrorMessage(t('settings.nomenclatureEmpty'));
           return;
         }
 
+        setErrorMessage(null);
         setImportPreviewData({ items, edition });
       } catch (err: any) {
-        alert(t('settings.nomenclatureFileError') + ' ' + (err?.message || (language === 'ar' ? 'تنسيق غير صالح' : 'Format invalide')));
+        setErrorMessage(t('settings.nomenclatureFileError') + ' ' + (err?.message || (language === 'ar' ? 'تنسيق غير صالح' : 'Format invalide')));
       } finally {
         e.target.value = '';
       }
@@ -453,7 +478,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleConfirmCustomImport = async () => {
-    if (!importPreviewData) return;
+    if (!importPreviewData || !canEditCatalogue) return;
     setIsReimporting(true);
     try {
       const stats = await MedicineCatalogueService.importCustomCatalogue(
@@ -462,10 +487,11 @@ export const SettingsView: React.FC = () => {
       );
       setCatalogueStats(stats);
       setImportPreviewData(null);
+      setErrorMessage(null);
       setSaveSuccess(true);
-      alert(`${t('settings.nomenclatureSuccessMsg')} (${stats.totalMedicines} ${language === 'ar' ? 'دواء مستورد' : 'medicaments importés'}) !`);
+      setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err: any) {
-      alert((language === 'ar' ? 'خطأ أثناء الاستيراد : ' : 'Erreur lors de l\'importation : ') + (err?.message || (language === 'ar' ? 'فشل' : 'Échec')));
+      setErrorMessage((language === 'ar' ? 'خطأ أثناء الاستيراد : ' : 'Erreur lors de l\'importation : ') + (err?.message || (language === 'ar' ? 'فشل' : 'Échec')));
     } finally {
       setIsReimporting(false);
     }
@@ -545,6 +571,22 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  if (!canViewSettings) {
+    return (
+      <div dir={dir} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+        <Lock className="w-8 h-8 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          {language === 'ar' ? 'الوصول مقيد' : 'Accès restreint'}
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {language === 'ar'
+            ? 'ليس لديك صلاحية للوصول إلى إعدادات العيادة.'
+            : "Vous n'avez pas la permission requise pour accéder aux paramètres du cabinet."}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Header */}
@@ -559,14 +601,16 @@ export const SettingsView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleSaveSettings}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
-        >
-          <Save className="w-4 h-4" />
-          {t('settings.saveChangesBtn', 'Enregistrer les modifications')}
-        </button>
+        {canUpdateSettings && (
+          <button
+            type="button"
+            onClick={handleSaveSettings}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            {t('settings.saveChangesBtn', 'Enregistrer les modifications')}
+          </button>
+        )}
       </div>
 
       {saveSuccess && (
@@ -590,49 +634,58 @@ export const SettingsView: React.FC = () => {
             id: 'clinic' as const,
             icon: Stethoscope,
             label: t('settings.tabClinic', 'Identité du Cabinet'),
+            visible: true,
           },
           {
             id: 'acts' as const,
             icon: DollarSign,
             label: t('settings.tabActs', 'Actes Médicaux & Tarifs'),
             badge: medicalActs.length,
+            visible: canViewActs || canManageActs,
           },
           {
             id: 'library' as const,
             icon: Library,
             label: t('settings.tabLibrary', 'Bibliothèque Médicale'),
+            visible: canViewLibrary,
           },
           {
             id: 'catalogue' as const,
             icon: BookOpen,
             label: t('settings.tabCatalogue', 'Catalogue des Médicaments'),
+            visible: canViewCatalogue,
           },
           {
             id: 'printing' as const,
             icon: Printer,
             label: t('settings.tabPrinting', 'En-têtes & Impressions A4/A5'),
+            visible: true,
           },
           {
             id: 'shortcuts' as const,
             icon: Keyboard,
             label: t('settings.tabShortcuts', 'Raccourcis Clavier'),
+            visible: true,
           },
           {
             id: 'backup' as const,
             icon: Database,
             label: t('settings.tabBackup', 'Sauvegarde & Données'),
+            visible: canExportBackup || canRestoreBackup,
           },
           {
             id: 'system' as const,
             icon: Globe,
             label: t('settings.tabSystem', 'Langue & Système'),
+            visible: true,
           },
           {
             id: 'security' as const,
             icon: ShieldAlert,
             label: t('settings.tabSecurity', 'Sécurité & Récupération'),
+            visible: canManageSecurity || canViewAudit,
           },
-        ];
+        ].filter((section) => section.visible);
 
         const activeSection = settingsSections.find((s) => s.id === activeTab);
         const ActiveSectionIcon = activeSection?.icon;
@@ -915,29 +968,31 @@ export const SettingsView: React.FC = () => {
                   </div>
 
                   <div className="flex-1 space-y-2 text-center sm:text-start">
-                    <div className="flex flex-wrap items-center gap-2 justify-center sm:justify-start">
-                      <button
-                        type="button"
-                        onClick={() => logoInputRef.current?.click()}
-                        disabled={logoUploading}
-                        className="px-3.5 py-2 text-xs font-bold rounded-xl text-white btn-brand-primary shadow-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{settings.logo ? t('logo.change', 'Changer le logo') : t('logo.choose', 'Choisir un logo')}</span>
-                      </button>
-
-                      {settings.logo && (
+                    {canUpdateSettings && (
+                      <div className="flex flex-wrap items-center gap-2 justify-center sm:justify-start">
                         <button
                           type="button"
-                          onClick={handleRemoveLogo}
+                          onClick={() => logoInputRef.current?.click()}
                           disabled={logoUploading}
-                          className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-rose-200 dark:border-rose-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                          className="px-3.5 py-2 text-xs font-bold rounded-xl text-white btn-brand-primary shadow-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{t('logo.remove', 'Supprimer le logo')}</span>
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{settings.logo ? t('logo.change', 'Changer le logo') : t('logo.choose', 'Choisir un logo')}</span>
                         </button>
-                      )}
-                    </div>
+
+                        {settings.logo && (
+                          <button
+                            type="button"
+                            onClick={handleRemoveLogo}
+                            disabled={logoUploading}
+                            className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-rose-200 dark:border-rose-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{t('logo.remove', 'Supprimer le logo')}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     <p className="text-2xs text-slate-500 dark:text-slate-400">
                       {t('logo.supportedFormats', 'Formats acceptés : PNG, JPG, JPEG, WEBP, SVG (Max. 5 Mo).')}
@@ -985,46 +1040,48 @@ export const SettingsView: React.FC = () => {
       )}
 
       {/* Tab 2: Medical Acts & Tariffs */}
-      {activeTab === 'acts' && (
+      {activeTab === 'acts' && (canViewActs || canManageActs) && (
         <div className="space-y-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-3">
-              {t('settings.addNewActTitle', 'Ajouter un nouvel acte au barème')}
-            </h2>
-            <form onSubmit={handleAddAct} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <div className="sm:col-span-2">
-                <input
-                  type="text"
-                  required
-                  placeholder={t('settings.actNamePlaceholder', "Intitulé de l'acte (ex: Électrocardiogramme ECG)")}
-                  value={newActName}
-                  onChange={(e) => setNewActName(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
-                />
-              </div>
+          {canManageActs && (
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-3">
+                {t('settings.addNewActTitle', 'Ajouter un nouvel acte au barème')}
+              </h2>
+              <form onSubmit={handleAddAct} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="sm:col-span-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder={t('settings.actNamePlaceholder', "Intitulé de l'acte (ex: Électrocardiogramme ECG)")}
+                    value={newActName}
+                    onChange={(e) => setNewActName(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
 
-              <div>
-                <input
-                  type="number"
-                  required
-                  placeholder={t('settings.actPricePlaceholder', 'Tarif en DZD')}
-                  value={newActPrice}
-                  onChange={(e) => setNewActPrice(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white"
-                />
-              </div>
+                <div>
+                  <input
+                    type="number"
+                    required
+                    placeholder={t('settings.actPricePlaceholder', 'Tarif en DZD')}
+                    value={newActPrice}
+                    onChange={(e) => setNewActPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white"
+                  />
+                </div>
 
-              <div>
-                <button
-                  type="submit"
-                  className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  {t('settings.addActBtn', 'Ajouter au barème')}
-                </button>
-              </div>
-            </form>
-          </div>
+                <div>
+                  <button
+                    type="submit"
+                    className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    {t('settings.addActBtn', 'Ajouter au barème')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
             <table className="w-full text-start text-xs">
@@ -1033,7 +1090,7 @@ export const SettingsView: React.FC = () => {
                   <th className="py-3 px-4">{t('settings.colActCode', 'Code')}</th>
                   <th className="py-3 px-4">{t('settings.colActName', "Désignation de l'acte")}</th>
                   <th className="py-3 px-4 text-end">{t('settings.colActPrice', 'Tarif conventionnel (DA)')}</th>
-                  <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
+                  {canManageActs && <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1044,32 +1101,34 @@ export const SettingsView: React.FC = () => {
                     <td className="py-3 px-4 text-end font-mono font-bold text-emerald-600" dir="ltr">
                       {formatDZD(act.defaultPrice)}
                     </td>
-                    <td className="py-3 px-4 text-end">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          title={t('settings.archiveActTip', 'Archiver cet acte')}
-                          onClick={() => setActToArchive(act)}
-                          className="text-slate-400 hover:text-amber-600 p-1 rounded transition-colors"
-                        >
-                          <Archive className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAct(act.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1 rounded transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
+                    {canManageActs && (
+                      <td className="py-3 px-4 text-end">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            title={t('settings.archiveActTip', 'Archiver cet acte')}
+                            onClick={() => setActToArchive(act)}
+                            className="text-slate-400 hover:text-amber-600 p-1 rounded transition-colors cursor-pointer"
+                          >
+                            <Archive className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAct(act.id)}
+                            className="text-slate-400 hover:text-rose-600 p-1 rounded transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          {actToArchive && (
+          {actToArchive && canManageActs && (
             <ArchiveConfirmModal
               isOpen={Boolean(actToArchive)}
               onClose={() => setActToArchive(null)}
@@ -1088,10 +1147,10 @@ export const SettingsView: React.FC = () => {
       )}
 
       {/* Tab: Medical Library */}
-      {activeTab === 'library' && <MedicalLibraryCard />}
+      {activeTab === 'library' && canViewLibrary && <MedicalLibraryCard />}
 
       {/* Tab: Medicine Catalogue */}
-      {activeTab === 'catalogue' && (
+      {activeTab === 'catalogue' && canViewCatalogue && (
         <div className="space-y-6">
           {/* Header & Status Card */}
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
@@ -1106,34 +1165,36 @@ export const SettingsView: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isReimporting}
-                  onClick={handleReimportDefaultCatalogue}
-                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-200 dark:border-slate-700 flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isReimporting ? 'animate-spin' : ''}`} />
-                  {t('settings.reimportDefaultBtn')}
-                </button>
+              {canEditCatalogue && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isReimporting}
+                    onClick={handleReimportDefaultCatalogue}
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-200 dark:border-slate-700 flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isReimporting ? 'animate-spin' : ''}`} />
+                    {t('settings.reimportDefaultBtn')}
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={isReimporting}
-                  onClick={() => catalogueFileInputRef.current?.click()}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  {t('settings.importCustomBtn')}
-                </button>
-                <input
-                  ref={catalogueFileInputRef}
-                  type="file"
-                  accept=".csv,.json,.txt"
-                  className="hidden"
-                  onChange={handleCatalogueFileSelect}
-                />
-              </div>
+                  <button
+                    type="button"
+                    disabled={isReimporting}
+                    onClick={() => catalogueFileInputRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    {t('settings.importCustomBtn')}
+                  </button>
+                  <input
+                    ref={catalogueFileInputRef}
+                    type="file"
+                    accept=".csv,.json,.txt"
+                    className="hidden"
+                    onChange={handleCatalogueFileSelect}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Warning Banner */}
@@ -1353,7 +1414,7 @@ export const SettingsView: React.FC = () => {
       {activeTab === 'shortcuts' && <ShortcutsSettingsCard />}
 
       {/* Tab 4: Backup & Restore */}
-      {activeTab === 'backup' && (
+      {activeTab === 'backup' && (canExportBackup || canRestoreBackup) && (
         <div className="space-y-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
@@ -1364,34 +1425,40 @@ export const SettingsView: React.FC = () => {
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={handleExportBackup}
-                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20"
-              >
-                <Download className="w-4 h-4" />
-                {t('settings.exportBackup', 'Télécharger la sauvegarde JSON')}
-              </button>
+              {canExportBackup && (
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  {t('settings.exportBackup', 'Télécharger la sauvegarde JSON')}
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors border border-slate-200 dark:border-slate-700"
-              >
-                <Upload className="w-4 h-4" />
-                {t('settings.restoreBackup', 'Restaurer depuis un fichier JSON')}
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json"
-                className="hidden"
-                onChange={handleImportBackup}
-              />
+              {canRestoreBackup && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors border border-slate-200 dark:border-slate-700 cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    {t('settings.restoreBackup', 'Restaurer depuis un fichier JSON')}
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json"
+                    className="hidden"
+                    onChange={handleImportBackup}
+                  />
+                </>
+              )}
             </div>
           </div>
 
-          {StorageRepository.isElectron && role === 'ADMIN' && (
+          {StorageRepository.isElectron && canRestoreBackup && (
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-indigo-200 dark:border-indigo-900/60 p-6 shadow-xs space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -1623,7 +1690,7 @@ export const SettingsView: React.FC = () => {
             </div>
           )}
 
-          {!StorageRepository.isElectron && (
+          {!StorageRepository.isElectron && canRestoreBackup && (
             <div className="bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/60 p-6 space-y-3">
               <h2 className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4" />
@@ -1635,7 +1702,7 @@ export const SettingsView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleResetDemoData}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition-colors"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
               >
                 {t('settings.resetDemo', 'Recharger les données de démonstration')}
               </button>
@@ -1788,7 +1855,7 @@ export const SettingsView: React.FC = () => {
       )}
 
       {/* Tab: Security & Offline Recovery */}
-      {activeTab === 'security' && <SecuritySettingsCard />}
+      {activeTab === 'security' && (canManageSecurity || canViewAudit) && <SecuritySettingsCard />}
             </div>
           </div>
         );

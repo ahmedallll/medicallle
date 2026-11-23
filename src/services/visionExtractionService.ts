@@ -9,6 +9,11 @@
 import { StorageRepository } from './storage';
 import { ASSISTANT_CONFIG } from '../config/assistant';
 import type { Patient, DatabaseSchema } from '../types';
+import {
+  getAllowedVisionCategoriesForActor,
+  hasPermission,
+  PermissionActorLike,
+} from './permissions';
 
 export type ListCategory =
   | 'patients'
@@ -592,7 +597,8 @@ export class VisionExtractionService {
   public static async analyzeImage(
     categoryInput: ListCategory | 'auto' | null | undefined,
     files: File[],
-    userMessage?: string
+    userMessage?: string,
+    actor?: PermissionActorLike | null
   ): Promise<ExtractionResult> {
     const isAr = this.isAr();
     if (!files || files.length === 0) {
@@ -604,6 +610,25 @@ export class VisionExtractionService {
 
     if (explicitCategory && !CATEGORY_DEFINITIONS[explicitCategory]) {
       throw new Error(isAr ? `فئة غير معروفة: ${explicitCategory}` : `Catégorie non reconnue: ${explicitCategory}`);
+    }
+
+    const allowedCategories = actor ? getAllowedVisionCategoriesForActor(actor) : null;
+    if (actor && !hasPermission(actor, 'ai_assistant.vision_import')) {
+      throw new Error(
+        isAr
+          ? 'عذراً، دورك الحالي لا يسمح باستيراد البيانات عبر الصور.'
+          : "Accès refusé : votre rôle n'est pas autorisé à utiliser l'importation par image."
+      );
+    }
+    if (explicitCategory && allowedCategories && !allowedCategories.has(explicitCategory)) {
+      const catLabel = isAr
+        ? CATEGORY_DEFINITIONS[explicitCategory].labelAr
+        : CATEGORY_DEFINITIONS[explicitCategory].labelFr;
+      throw new Error(
+        isAr
+          ? `عذراً، دورك الحالي لا يملك صلاحية استيراد فئة "${catLabel}".`
+          : `Accès refusé : votre rôle n'est pas autorisé à importer dans la catégorie « ${catLabel} ».`
+      );
     }
 
     // Preprocess all files cleanly
@@ -638,6 +663,11 @@ export class VisionExtractionService {
       if (response.ok) {
         const data = await response.json().catch(() => null);
         if (data && data.success) {
+          const filterCandidates = (cands: any[]): ListCategory[] =>
+            (Array.isArray(cands) ? cands : []).filter(
+              (c) => !allowedCategories || allowedCategories.has(String(c))
+            ) as ListCategory[];
+
           // Case A: Explicit no-table rejection — NEVER fabricate rows or force OCR guesses
           if (data.tableFound === false) {
             const targetCat = explicitCategory || data.detectedCategory || 'patients';
@@ -655,7 +685,7 @@ export class VisionExtractionService {
                   ? 'لم يتم العثور على أي جدول طبي منظم في هذه الصورة.'
                   : "Aucun tableau médical structuré n'a été détecté dans cette image."),
               categoryDetected: data.detectedCategory || null,
-              candidateCategories: data.candidateCategories || [],
+              candidateCategories: filterCandidates(data.candidateCategories),
               detectedHeaders: data.detectedHeaders || [],
               verificationSummary: data.verificationSummary,
               extractionSource: 'remote_ai',
@@ -689,7 +719,7 @@ export class VisionExtractionService {
               categoryDetected: data.detectedCategory || null,
               categoryAmbiguous: Boolean(data.categoryAmbiguous),
               multipleTablesAmbiguous: Boolean(data.multipleTablesAmbiguous),
-              candidateCategories: data.candidateCategories || [],
+              candidateCategories: filterCandidates(data.candidateCategories),
               detectedHeaders: data.detectedHeaders || [],
               verificationSummary: data.verificationSummary,
               extractionSource: 'remote_ai',
@@ -708,6 +738,31 @@ export class VisionExtractionService {
                 ? (data.detectedCategory as ListCategory)
                 : explicitCategory || 'patients';
 
+            if (allowedCategories && !allowedCategories.has(resolvedCategory)) {
+              const catLabel = isAr
+                ? CATEGORY_DEFINITIONS[resolvedCategory].labelAr
+                : CATEGORY_DEFINITIONS[resolvedCategory].labelFr;
+              const deniedReason = isAr
+                ? `تم رفض الاستخراج: تم التعرف على جدول "${catLabel}" لكن دورك لا يملك صلاحية استيراد هذه البيانات.`
+                : `Accès refusé : le tableau détecté concerne « ${catLabel} », qui n'est pas autorisé pour votre rôle.`;
+              return {
+                category: resolvedCategory,
+                totalDetected: 0,
+                validCount: 0,
+                uncertainCount: 0,
+                duplicateCount: 0,
+                rows: [],
+                tableFound: false,
+                noTableReason: deniedReason,
+                categoryDetected: resolvedCategory,
+                candidateCategories: [],
+                detectedHeaders: data.detectedHeaders || [],
+                verificationSummary: data.verificationSummary,
+                extractionSource: 'remote_ai',
+                summaryMessage: deniedReason,
+              };
+            }
+
             const result = this.formatAndValidateRows(resolvedCategory, data.rows);
             return {
               ...result,
@@ -716,7 +771,7 @@ export class VisionExtractionService {
               categoryMatchesHint:
                 typeof data.categoryMatchesHint === 'boolean' ? data.categoryMatchesHint : true,
               categoryAmbiguous: Boolean(data.categoryAmbiguous),
-              candidateCategories: data.candidateCategories || [],
+              candidateCategories: filterCandidates(data.candidateCategories),
               detectedHeaders: data.detectedHeaders || [],
               verificationSummary: data.verificationSummary,
               extractionSource: 'remote_ai',
@@ -735,6 +790,11 @@ export class VisionExtractionService {
         preprocessed.map((p, idx) => p.ocrInput || files[idx])
       );
 
+      const filterCandidates = (cands: any[]): ListCategory[] =>
+        (Array.isArray(cands) ? cands : []).filter(
+          (c) => !allowedCategories || allowedCategories.has(String(c))
+        ) as ListCategory[];
+
       if (!localOutcome.tableFound) {
         const fallbackCat = explicitCategory || localOutcome.detectedCategory || 'patients';
         return {
@@ -752,7 +812,7 @@ export class VisionExtractionService {
               : "Aucun tableau médical structuré n'a été reconnu dans cette image."),
           categoryDetected: localOutcome.detectedCategory,
           categoryAmbiguous: localOutcome.categoryAmbiguous,
-          candidateCategories: localOutcome.candidateCategories,
+          candidateCategories: filterCandidates(localOutcome.candidateCategories),
           multipleTablesAmbiguous: localOutcome.multipleTablesAmbiguous,
           detectedHeaders: localOutcome.detectedHeaders,
           extractionSource: 'local_ocr',
@@ -778,7 +838,7 @@ export class VisionExtractionService {
           categoryDetected: localOutcome.detectedCategory,
           categoryAmbiguous: localOutcome.categoryAmbiguous,
           multipleTablesAmbiguous: localOutcome.multipleTablesAmbiguous,
-          candidateCategories: localOutcome.candidateCategories,
+          candidateCategories: filterCandidates(localOutcome.candidateCategories),
           detectedHeaders: localOutcome.detectedHeaders,
           extractionSource: 'local_ocr',
           summaryMessage: localOutcome.noTableReason,
@@ -786,6 +846,29 @@ export class VisionExtractionService {
       }
 
       if (localOutcome.rows.length > 0 && localOutcome.detectedCategory) {
+        if (allowedCategories && !allowedCategories.has(localOutcome.detectedCategory)) {
+          const catLabel = isAr
+            ? CATEGORY_DEFINITIONS[localOutcome.detectedCategory].labelAr
+            : CATEGORY_DEFINITIONS[localOutcome.detectedCategory].labelFr;
+          const deniedReason = isAr
+            ? `تم رفض الاستخراج: تم التعرف على جدول "${catLabel}" لكن دورك لا يملك صلاحية استيراد هذه البيانات.`
+            : `Accès refusé : le tableau détecté concerne « ${catLabel} », qui n'est pas autorisé pour votre rôle.`;
+          return {
+            category: localOutcome.detectedCategory,
+            totalDetected: 0,
+            validCount: 0,
+            uncertainCount: 0,
+            duplicateCount: 0,
+            rows: [],
+            tableFound: false,
+            noTableReason: deniedReason,
+            categoryDetected: localOutcome.detectedCategory,
+            candidateCategories: [],
+            detectedHeaders: localOutcome.detectedHeaders,
+            extractionSource: 'local_ocr',
+            summaryMessage: deniedReason,
+          };
+        }
         const validated = this.formatAndValidateRows(localOutcome.detectedCategory, localOutcome.rows);
         return {
           ...validated,
@@ -3189,7 +3272,8 @@ export class VisionExtractionService {
    */
   public static async importApprovedRecords(
     category: ListCategory,
-    rows: ExtractedRecordRow[]
+    rows: ExtractedRecordRow[],
+    actor?: PermissionActorLike | null
   ): Promise<{
     importedCount: number;
     skippedCount: number;
@@ -3197,6 +3281,17 @@ export class VisionExtractionService {
     errors: string[];
     importedItems: any[];
   }> {
+    if (actor) {
+      const allowedCats = getAllowedVisionCategoriesForActor(actor);
+      if (!hasPermission(actor, 'ai_assistant.vision_import') || !allowedCats.has(category)) {
+        throw new Error(
+          this.isAr()
+            ? 'عذراً، دورك الحالي لا يملك صلاحية استيراد هذه البيانات.'
+            : "Accès refusé : votre rôle n'est pas autorisé à importer des enregistrements dans cette catégorie."
+        );
+      }
+    }
+
     const selectedRows = rows.filter((r) => r._selected);
     const unselectedCount = rows.length - selectedRows.length;
     let importedCount = 0;

@@ -5,6 +5,7 @@
  */
 
 import { StorageRepository } from './storage';
+import { hasPermission, canAccessModule, PermissionActorLike, Permission } from './permissions';
 import type {
   ArchivableModule,
   Patient,
@@ -458,15 +459,39 @@ export class ArchiveService {
   public static async permanentlyDeleteRecord(
     module: ArchivableModule,
     recordId: string,
-    userRole: string = 'ADMIN'
+    userRoleOrActor: string | PermissionActorLike = 'ADMIN'
   ): Promise<{ success: boolean; error?: string }> {
     const isAr = this.isAr();
-    if (userRole !== 'ADMIN') {
+    const actorObj: PermissionActorLike =
+      typeof userRoleOrActor === 'string'
+        ? { role: userRoleOrActor }
+        : userRoleOrActor || { role: 'SECRETARY' };
+    const roleLabel = typeof userRoleOrActor === 'string' ? userRoleOrActor : String(actorObj.role || 'SECRETARY');
+
+    const moduleDeletePermMap: Partial<Record<ArchivableModule, Permission>> = {
+      patients: 'patients.delete_permanent',
+      consultations: 'consultations.delete_permanent',
+      prescriptions: 'prescriptions.delete_permanent',
+      appointments: 'appointments.delete_permanent',
+      waiting_queue: 'waiting_queue.delete_permanent',
+      medical_documents: 'medical_documents.delete_permanent',
+      billing: 'billing.delete_permanent',
+      medications: 'medications.delete_permanent',
+      medical_acts: 'medical_acts.manage',
+      messages: 'messages.archive',
+      users: 'users.delete',
+    };
+    const modPerm = moduleDeletePermMap[module];
+    const allowedPermanent =
+      hasPermission(actorObj, 'archive.delete_permanent') ||
+      (modPerm ? hasPermission(actorObj, modPerm) : false);
+
+    if (!allowedPermanent) {
       return {
         success: false,
         error: isAr
-          ? 'تم رفض الصلاحية: المشرف فقط يمكنه حذف سجل مؤرشف نهائياً.'
-          : 'Autorisation refusée : Seul un administrateur peut supprimer définitivement un enregistrement archivé.',
+          ? 'تم رفض الصلاحية: لا تملك صلاحية الحذف النهائي للسجلات المؤرشفة.'
+          : 'Autorisation refusée : Permission insuffisante pour supprimer définitivement un enregistrement archivé.',
       };
     }
 
@@ -482,7 +507,7 @@ export class ArchiveService {
           const res = await (window as any).electronAPI.permanentDeleteRecord(
             module,
             recordId,
-            userRole
+            roleLabel
           );
           if (res.success) {
             const db = StorageRepository.getDatabase();
@@ -528,12 +553,35 @@ export class ArchiveService {
   /**
    * Retrieves all archived items across all modules in normalized summary format.
    */
-  public static getAllArchivedRecords(moduleFilter?: ArchivableModule): ArchivedItemSummary[] {
+  public static getAllArchivedRecords(
+    moduleFilter?: ArchivableModule,
+    actor?: PermissionActorLike | null
+  ): ArchivedItemSummary[] {
     const isAr = this.isAr();
     const db = StorageRepository.getDatabase();
-    const modulesToScan: ArchivableModule[] = moduleFilter
-      ? [moduleFilter]
-      : (Object.keys(MODULE_CONFIG) as ArchivableModule[]);
+    const archiveToAppModule: Record<ArchivableModule, string> = {
+      patients: 'patients',
+      consultations: 'consultations',
+      prescriptions: 'prescriptions',
+      appointments: 'appointments',
+      waiting_queue: 'waiting_room',
+      medical_documents: 'documents',
+      billing: 'billing',
+      medications: 'medications',
+      medical_acts: 'settings',
+      messages: 'messages',
+      users: 'users',
+    };
+    const isModuleAllowed = (mod: ArchivableModule): boolean => {
+      if (!actor) return true;
+      if (mod === 'medical_acts') {
+        return hasPermission(actor, 'medical_acts.view') || hasPermission(actor, 'medical_acts.manage');
+      }
+      return canAccessModule(actor, archiveToAppModule[mod]);
+    };
+    const modulesToScan: ArchivableModule[] = (
+      moduleFilter ? [moduleFilter] : (Object.keys(MODULE_CONFIG) as ArchivableModule[])
+    ).filter(isModuleAllowed);
 
     const summaries: ArchivedItemSummary[] = [];
 

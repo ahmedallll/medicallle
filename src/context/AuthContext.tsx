@@ -4,9 +4,18 @@
  * and first-run setup state.
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { UserRole, UserAccount } from '../types';
 import { AuthService, UserSession } from '../services/authService';
+import { StorageRepository } from '../services/storage';
+import {
+  Permission,
+  PermissionActorLike,
+  resolveEffectivePermissions,
+  hasPermission as checkHasPermission,
+  hasAnyPermission as checkHasAnyPermission,
+  canAccessModule as checkCanAccessModule,
+} from '../services/permissions';
 
 interface ForcedPasswordChangeState {
   temporaryToken: string;
@@ -17,6 +26,12 @@ interface AuthContextType {
   session: UserSession | null;
   currentUser: UserAccount | null;
   role: UserRole | null;
+  actor: PermissionActorLike | null;
+  effectivePermissions: Record<Permission, boolean>;
+  isClinicOwner: boolean;
+  hasPermission: (permission: Permission) => boolean;
+  hasAnyPermission: (permissions: readonly Permission[]) => boolean;
+  canAccessModule: (moduleId: string) => boolean;
   isAuthenticated: boolean;
   isLocked: boolean;
   isSetupComplete: boolean;
@@ -111,14 +126,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       fallbackUsername = ''
     ) => {
       if (res.success) {
-        const userObj: UserAccount = res.user || {
-          id: res.session?.userId || '',
-          username: res.session?.username || fallbackUsername,
-          displayName: res.session?.displayName || fallbackUsername,
-          role: res.session?.role || 'SECRETARY',
-          isActive: true,
-          createdAt: new Date().toISOString(),
-        };
+        const resolvedRole = res.user?.role || res.session?.role || 'SECRETARY';
+        const resolvedPerms = res.user?.permissions ?? res.session?.permissions ?? undefined;
+        const resolvedEffective =
+          res.user?.effectivePermissions ??
+          res.session?.effectivePermissions ??
+          resolveEffectivePermissions(resolvedRole, resolvedPerms);
+        const resolvedOwner = Boolean(res.user?.isClinicOwner ?? res.session?.isClinicOwner);
+
+        const userObj: UserAccount = res.user
+          ? {
+              ...res.user,
+              permissions: resolvedPerms,
+              effectivePermissions: resolvedEffective,
+              isClinicOwner: resolvedOwner,
+            }
+          : {
+              id: res.session?.userId || '',
+              username: res.session?.username || fallbackUsername,
+              displayName: res.session?.displayName || fallbackUsername,
+              role: resolvedRole,
+              permissions: resolvedPerms,
+              effectivePermissions: resolvedEffective,
+              isClinicOwner: resolvedOwner,
+              isActive: true,
+              createdAt: new Date().toISOString(),
+            };
 
         if (res.mustChangePassword) {
           const tempToken = res.temporaryToken || res.token || '';
@@ -134,7 +167,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (res.session) {
-          setSession(res.session);
+          const enrichedSession: UserSession = {
+            ...res.session,
+            permissions: res.session.permissions ?? resolvedPerms,
+            effectivePermissions: res.session.effectivePermissions ?? resolvedEffective,
+            isClinicOwner: res.session.isClinicOwner ?? resolvedOwner,
+          };
+          setSession(enrichedSession);
           setCurrentUser(userObj);
           setForcedPasswordChangeState(null);
           return { success: true };
@@ -144,6 +183,103 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     []
   );
+
+  // Sync role / permission changes live when clinic data or users refresh (or logout if deactivated)
+  useEffect(() => {
+    if (!session || typeof window === 'undefined') return;
+
+    const syncFromLocalUsers = () => {
+      try {
+        const dbUsers = StorageRepository.getDatabase()?.users || [];
+        const match = dbUsers.find(
+          (u) =>
+            (session.userId && u.id === session.userId) ||
+            (session.username && u.username?.toLowerCase() === session.username.toLowerCase())
+        );
+        if (!match) return;
+        if (match.isActive === false || match.archived) {
+          setSession(null);
+          setCurrentUser(null);
+          return;
+        }
+        const nextRole = match.role;
+        const nextPerms = match.permissions;
+        const nextEffective = match.effectivePermissions || resolveEffectivePermissions(nextRole, nextPerms);
+        const nextOwner = Boolean(match.isClinicOwner);
+
+        const changed =
+          session.role !== nextRole ||
+          Boolean(session.isClinicOwner) !== nextOwner ||
+          JSON.stringify(session.permissions || {}) !== JSON.stringify(nextPerms || {}) ||
+          JSON.stringify(session.effectivePermissions || {}) !== JSON.stringify(nextEffective || {});
+
+        if (changed) {
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  role: nextRole,
+                  permissions: nextPerms,
+                  effectivePermissions: nextEffective,
+                  isClinicOwner: nextOwner,
+                }
+              : null
+          );
+          setCurrentUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  role: nextRole,
+                  permissions: nextPerms,
+                  effectivePermissions: nextEffective,
+                  isClinicOwner: nextOwner,
+                }
+              : null
+          );
+        }
+      } catch {}
+    };
+
+    const handleSessionRefresh = async () => {
+      syncFromLocalUsers();
+      if (AuthService.isElectron && session?.token) {
+        try {
+          const check = await AuthService.validateSession(session.token);
+          if (!check.valid) {
+            setSession(null);
+            setCurrentUser(null);
+            return;
+          }
+          if (check.session) {
+            const srv = check.session;
+            setSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    role: srv.role,
+                    permissions: srv.permissions ?? prev.permissions,
+                    effectivePermissions:
+                      srv.effectivePermissions ??
+                      resolveEffectivePermissions(srv.role, srv.permissions),
+                    isClinicOwner: srv.isClinicOwner ?? prev.isClinicOwner,
+                  }
+                : null
+            );
+          }
+        } catch {}
+      }
+    };
+
+    window.addEventListener('mediflow_data_imported', syncFromLocalUsers);
+    window.addEventListener('mediflow_settings_changed', syncFromLocalUsers);
+    const interval = setInterval(handleSessionRefresh, 30000);
+
+    return () => {
+      window.removeEventListener('mediflow_data_imported', syncFromLocalUsers);
+      window.removeEventListener('mediflow_settings_changed', syncFromLocalUsers);
+      clearInterval(interval);
+    };
+  }, [session]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
@@ -173,7 +309,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     if (res.success && res.session) {
       setSession(res.session);
-      setCurrentUser(forcedPasswordChangeState.user);
+      setCurrentUser({
+        ...forcedPasswordChangeState.user,
+        role: res.session.role,
+        permissions: res.session.permissions ?? forcedPasswordChangeState.user.permissions,
+        effectivePermissions:
+          res.session.effectivePermissions ??
+          resolveEffectivePermissions(
+            res.session.role,
+            res.session.permissions ?? forcedPasswordChangeState.user.permissions
+          ),
+      });
       setForcedPasswordChangeState(null);
       return { success: true, message: res.message || 'Votre mot de passe a été modifié avec succès.' };
     }
@@ -217,10 +363,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { success: false, error: res.error || 'Mot de passe incorrect.' };
   };
 
+  const actor: PermissionActorLike | null = useMemo(() => {
+    if (!session) return null;
+    const perms = session.permissions ?? currentUser?.permissions ?? undefined;
+    const eff =
+      session.effectivePermissions ??
+      currentUser?.effectivePermissions ??
+      resolveEffectivePermissions(session.role, perms);
+    return {
+      role: session.role,
+      permissions: perms,
+      effectivePermissions: eff,
+    };
+  }, [session, currentUser]);
+
+  const effectivePermissions = useMemo(
+    () =>
+      actor
+        ? resolveEffectivePermissions(actor)
+        : resolveEffectivePermissions(null),
+    [actor]
+  );
+
+  const hasPermissionFn = useCallback(
+    (permission: Permission) => (actor ? checkHasPermission(actor, permission) : false),
+    [actor]
+  );
+
+  const hasAnyPermissionFn = useCallback(
+    (permissions: readonly Permission[]) => (actor ? checkHasAnyPermission(actor, permissions) : false),
+    [actor]
+  );
+
+  const canAccessModuleFn = useCallback(
+    (moduleId: string) => (actor ? checkCanAccessModule(actor, moduleId) : false),
+    [actor]
+  );
+
   const value: AuthContextType = {
     session,
     currentUser,
     role: session?.role || null,
+    actor,
+    effectivePermissions,
+    isClinicOwner: Boolean(session?.isClinicOwner ?? currentUser?.isClinicOwner),
+    hasPermission: hasPermissionFn,
+    hasAnyPermission: hasAnyPermissionFn,
+    canAccessModule: canAccessModuleFn,
     isAuthenticated: Boolean(session && !session.isLocked && !forcedPasswordChangeState),
     isLocked: Boolean(session?.isLocked),
     isSetupComplete,
