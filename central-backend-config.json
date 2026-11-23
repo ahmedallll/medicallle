@@ -1,4 +1,5 @@
 {
-  "provider": "express",
-  "backendUrl": "https://unopened-blast-tackling.ngrok-free.dev/api/central"
+  "provider": "supabase",
+  "supabaseUrl": "",
+  "supabasePublishableKey": ""
 }

@@ -27,7 +27,7 @@ export function extractBearerToken(req: Request): string {
   return header.replace(/^Bearer\s+/i, '').trim();
 }
 
-export function extractJwtSessionId(jwt: string): string | null {
+function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
   try {
     const parts = String(jwt || '').split('.');
     if (parts.length !== 3) return null;
@@ -37,12 +37,32 @@ export function extractJwtSessionId(jwt: string): string | null {
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     const jsonStr = new TextDecoder().decode(bytes);
-    const payload = JSON.parse(jsonStr) as Record<string, unknown>;
-    const sid = payload?.session_id ?? payload?.sid;
-    return typeof sid === 'string' && sid.trim() ? sid.trim() : null;
+    const payload = JSON.parse(jsonStr);
+    return payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
+}
+
+export function extractJwtSessionId(jwt: string): string | null {
+  const payload = decodeJwtPayload(jwt);
+  const sid = payload?.session_id ?? payload?.sid;
+  return typeof sid === 'string' && sid.trim() ? sid.trim() : null;
+}
+
+export function extractJwtIat(jwt: string): number | null {
+  const payload = decodeJwtPayload(jwt);
+  const rawIat = payload?.iat;
+  if (typeof rawIat === 'number' && Number.isFinite(rawIat) && rawIat > 0) {
+    return rawIat;
+  }
+  if (typeof rawIat === 'string' && rawIat.trim() && Number.isFinite(Number(rawIat))) {
+    const parsed = Number(rawIat);
+    return parsed > 0 ? parsed : null;
+  }
+  return null;
 }
 
 export async function resolveAuthenticatedContext(
@@ -82,7 +102,7 @@ export async function resolveAuthenticatedContext(
   const { data: member, error: memberErr } = await supabaseAdmin
     .from('clinic_members')
     .select(
-      'id, clinic_id, auth_user_id, username, display_name, role, is_active, requires_password_change'
+      'id, clinic_id, auth_user_id, username, display_name, role, is_active, pending_deletion, requires_password_change, session_revoked_at'
     )
     .eq('auth_user_id', authUserId)
     .maybeSingle();
@@ -100,6 +120,14 @@ export async function resolveAuthenticatedContext(
       valid: false,
       statusCode: 403,
       error: 'Aucun profil de clinique associé à ce compte.',
+    };
+  }
+
+  if (member.pending_deletion) {
+    return {
+      valid: false,
+      statusCode: 403,
+      error: 'Ce compte utilisateur est en cours de suppression.',
     };
   }
 
@@ -168,23 +196,68 @@ export async function resolveAuthenticatedContext(
     };
   }
 
-  // Enforce session-to-device binding when session claims/metadata track bound device
+  // Enforce session revocation timestamps, session-to-device binding, and fail closed after invalidation
   const sessionId = extractJwtSessionId(jwt);
+  const jwtIatSec = extractJwtIat(jwt);
   const userMeta = (userData.user.user_metadata || {}) as Record<string, unknown>;
   const sessionDevices =
-    userMeta.session_devices && typeof userMeta.session_devices === 'object'
+    userMeta.session_devices && typeof userMeta.session_devices === 'object' && !Array.isArray(userMeta.session_devices)
       ? (userMeta.session_devices as Record<string, unknown>)
       : null;
 
-  if (sessionId && sessionDevices) {
-    const boundDeviceId = sessionDevices[sessionId];
-    if (typeof boundDeviceId !== 'string' || !boundDeviceId || boundDeviceId !== deviceId) {
+  const memberRevokedMs = member.session_revoked_at ? Date.parse(String(member.session_revoked_at)) : NaN;
+  const metaInvalidatedMs = userMeta.sessions_invalidated_at
+    ? Date.parse(String(userMeta.sessions_invalidated_at))
+    : NaN;
+  const effectiveRevokedMs = Math.max(
+    Number.isFinite(memberRevokedMs) ? memberRevokedMs : -1,
+    Number.isFinite(metaInvalidatedMs) ? metaInvalidatedMs : -1
+  );
+
+  if (effectiveRevokedMs > 0) {
+    if (jwtIatSec === null) {
+      return {
+        valid: false,
+        statusCode: 403,
+        error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
+      };
+    }
+    const revokedFloorSec = Math.floor(effectiveRevokedMs / 1000);
+    if (jwtIatSec < revokedFloorSec) {
+      return {
+        valid: false,
+        statusCode: 403,
+        error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
+      };
+    }
+    // Same-second revocation vs login: only permit if a fresh session_id was bound post-revocation
+    if (
+      jwtIatSec * 1000 <= effectiveRevokedMs &&
+      (!sessionDevices || !sessionId || sessionDevices[sessionId] !== deviceId)
+    ) {
+      return {
+        valid: false,
+        statusCode: 403,
+        error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
+      };
+    }
+  }
+
+  if (sessionDevices !== null) {
+    const boundDeviceId = sessionId ? sessionDevices[sessionId] : undefined;
+    if (!sessionId || typeof boundDeviceId !== 'string' || !boundDeviceId || boundDeviceId !== deviceId) {
       return {
         valid: false,
         statusCode: 403,
         error: 'Cette session est liée à un autre poste ou a été fermée.',
       };
     }
+  } else if (userMeta.sessions_invalidated_at || member.session_revoked_at) {
+    return {
+      valid: false,
+      statusCode: 403,
+      error: 'Cette session a été révoquée. Veuillez vous reconnecter.',
+    };
   } else if (
     typeof userMeta.bound_device_id === 'string' &&
     userMeta.bound_device_id.trim() &&

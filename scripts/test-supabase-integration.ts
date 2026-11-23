@@ -53,7 +53,7 @@ function createInMemorySupabaseBackend() {
 
   const authUsersById = new Map<
     string,
-    { id: string; email: string; password: string; user_metadata: Record<string, any> }
+    { id: string; email: string; password: string; banned_until?: string | null; user_metadata: Record<string, any> }
   >();
   const authUsersByEmail = new Map<string, string>();
   const tokens = new Map<string, { userId: string; sessionId: string }>();
@@ -68,6 +68,26 @@ function createInMemorySupabaseBackend() {
   let injectSetupAuthUpdateError = false;
   let injectSetupAuthDeleteError = false;
   let injectSetupAuthInsertError = false;
+  let injectAuthDeleteUserError = false;
+  let injectCreateMemberTxError = false;
+  let injectLogoutRevokeError = false;
+
+  const clinicLocks = new Map<string, Promise<void>>();
+  async function withClinicLock<T>(clinicId: string, work: () => Promise<T>): Promise<T> {
+    const key = String(clinicId || '__global__');
+    const prev = clinicLocks.get(key) || Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((res) => {
+      release = res;
+    });
+    clinicLocks.set(key, prev.then(() => next));
+    await prev;
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
 
   const allowedTables = new Set([
     'patients',
@@ -133,6 +153,31 @@ function createInMemorySupabaseBackend() {
           const clone = structuredClone(item);
           if (tableName === 'clinic_setup_authorizations' && !clone.created_at) {
             clone.created_at = new Date().toISOString();
+          }
+          if (tableName === 'clinic_members') {
+            clone.pending_deletion = Boolean(clone.pending_deletion);
+            if (clone.pending_deletion && clone.is_active !== false) {
+              return {
+                data: null,
+                error: { message: 'violates check constraint chk_clinic_members_pending_deletion_inactive' },
+              };
+            }
+            const lowerUser = String(clone.username || '').trim().toLowerCase();
+            if (
+              arr.some(
+                (m) =>
+                  m.clinic_id === clone.clinic_id &&
+                  String(m.username || '').trim().toLowerCase() === lowerUser
+              )
+            ) {
+              return {
+                data: null,
+                error: {
+                  code: '23505',
+                  message: 'duplicate key value violates unique constraint uq_clinic_members_clinic_lower_username',
+                },
+              };
+            }
           }
           arr.push(clone);
           inserted.push(clone);
@@ -334,16 +379,36 @@ function createInMemorySupabaseBackend() {
           if (!rec) return { data: { user: null }, error: { message: 'User not found' } };
           if (attrs.password) rec.password = attrs.password;
           if (attrs.user_metadata) rec.user_metadata = structuredClone(attrs.user_metadata);
+          if (attrs.ban_duration !== undefined) {
+            if (attrs.ban_duration === 'none' || attrs.ban_duration === '0s') {
+              rec.banned_until = null;
+            } else {
+              const hours = Number.parseInt(String(attrs.ban_duration), 10) || 24;
+              rec.banned_until = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+            }
+          }
           return { data: { user: structuredClone(rec) }, error: null };
         },
         async deleteUser(userId: string) {
+          if (injectAuthDeleteUserError) {
+            return { data: {}, error: { status: 500, message: 'Simulated Auth deleteUser failure' } };
+          }
           const rec = authUsersById.get(userId);
-          if (rec) authUsersByEmail.delete(rec.email);
+          if (!rec) {
+            return { data: {}, error: { status: 404, code: 'user_not_found', message: 'User not found' } };
+          }
+          authUsersByEmail.delete(rec.email);
           authUsersById.delete(userId);
           return { data: {}, error: null };
         },
-        async signOut(jwtOrUserId: string) {
-          revokedTokens.add(jwtOrUserId);
+        async signOut(jwt: string, _scope?: string) {
+          if (injectLogoutRevokeError) {
+            return { error: { message: 'Simulated Auth signOut failure' } };
+          }
+          if (typeof jwt !== 'string' || jwt.split('.').length !== 3) {
+            return { error: { message: 'signOut requires a valid JWT, never a user UUID' } };
+          }
+          revokedTokens.add(jwt);
           return { error: null };
         },
       },
@@ -353,12 +418,17 @@ function createInMemorySupabaseBackend() {
         if (!rec || rec.password !== password) {
           return { data: { user: null, session: null }, error: { message: 'Invalid login credentials' } };
         }
+        if (rec.banned_until && Date.parse(rec.banned_until) > Date.now()) {
+          return { data: { user: null, session: null }, error: { message: 'User is banned' } };
+        }
         const sessionId = `sid-${crypto.randomUUID()}`;
+        const nowSec = Math.floor(Date.now() / 1000);
         const accessToken = createFakeJwt({
           sub: rec.id,
           role: 'authenticated',
           session_id: sessionId,
-          exp: Math.floor(Date.now() / 1000) + 3600,
+          iat: nowSec,
+          exp: nowSec + 3600,
         });
         tokens.set(accessToken, { userId: rec.id, sessionId });
         return {
@@ -367,7 +437,7 @@ function createInMemorySupabaseBackend() {
             session: {
               access_token: accessToken,
               refresh_token: `ref-${sessionId}`,
-              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              expires_at: nowSec + 3600,
             },
           },
           error: null,
@@ -381,6 +451,9 @@ function createInMemorySupabaseBackend() {
         if (!tokInfo) return { data: { user: null }, error: { message: 'Invalid JWT' } };
         const rec = authUsersById.get(tokInfo.userId);
         if (!rec) return { data: { user: null }, error: { message: 'User missing' } };
+        if (rec.banned_until && Date.parse(rec.banned_until) > Date.now()) {
+          return { data: { user: null }, error: { message: 'User is banned' } };
+        }
         return { data: { user: structuredClone(rec) }, error: null };
       },
     },
@@ -416,6 +489,27 @@ function createInMemorySupabaseBackend() {
     },
     async rpc(fnName: string, params: Record<string, any>) {
       const nowIso = new Date().toISOString();
+
+      const buildClinicUsersProjectionMock = (clinicId: string) =>
+        tables.clinic_members
+          .filter((m) => m.clinic_id === clinicId && !m.pending_deletion)
+          .sort(
+            (a, b) =>
+              String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+              String(a.id || '').localeCompare(String(b.id || ''))
+          )
+          .map((m) =>
+            stripSensitiveUserObject({
+              ...(m.data_json || {}),
+              id: m.id,
+              username: m.username,
+              displayName: m.display_name || m.username,
+              role: m.role,
+              isActive: m.is_active !== false,
+              mustChangePassword: Boolean(m.requires_password_change),
+              createdAt: m.created_at || nowIso,
+            })
+          );
 
       if (fnName === 'setup_initial_clinic_tx') {
         const cleanKey = String(params.p_license_key || '').trim().toUpperCase();
@@ -493,7 +587,7 @@ function createInMemorySupabaseBackend() {
           created_at: nowIso,
         });
         const cleanDb = structuredClone(params.p_initial_db || {});
-        cleanDb.users = (cleanDb.users || []).map(stripSensitiveUserObject);
+        cleanDb.users = buildClinicUsersProjectionMock(params.p_clinic_id);
         tables.clinic_data.push({
           clinic_id: params.p_clinic_id,
           database_data: cleanDb,
@@ -786,7 +880,7 @@ function createInMemorySupabaseBackend() {
           created_at: nowIso,
         });
         const cleanDb = structuredClone(params.p_database_data || {});
-        cleanDb.users = (cleanDb.users || []).map(stripSensitiveUserObject);
+        cleanDb.users = buildClinicUsersProjectionMock(params.p_clinic_id);
         tables.clinic_data.push({
           clinic_id: params.p_clinic_id,
           database_data: cleanDb,
@@ -800,48 +894,538 @@ function createInMemorySupabaseBackend() {
         };
       }
 
-      if (fnName === 'sync_clinic_data_atomic') {
-        const row = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
-        if (!row) return { data: { success: false, error: 'Données introuvables.' }, error: null };
-
-        const curVer = row.version || 1;
-        let isStale = false;
-        if (params.p_base_version !== null && params.p_base_version !== undefined) {
-          if (params.p_base_version < 1 || params.p_base_version > curVer) {
-            return { data: { success: false, conflict: true, currentVersion: curVer }, error: null };
+      if (fnName === 'create_clinic_member_tx') {
+        if (injectCreateMemberTxError) {
+          return { data: null, error: { message: 'Simulated create_clinic_member_tx DB failure' } };
+        }
+        return withClinicLock(params.p_clinic_id, async () => {
+          await Promise.resolve();
+          const clinic = tables.clinics.find((c) => c.id === params.p_clinic_id);
+          if (!clinic) {
+            return { data: { success: false, statusCode: 404, error: 'Clinique introuvable.' }, error: null };
           }
-          if (params.p_base_version < curVer) {
-            if (params.p_strict) {
+          const actor = tables.clinic_members.find(
+            (m) =>
+              m.clinic_id === params.p_clinic_id &&
+              m.id === params.p_actor_member_id &&
+              m.is_active === true &&
+              !m.pending_deletion
+          );
+          if (!actor || actor.role !== 'ADMIN') {
+            return {
+              data: {
+                success: false,
+                statusCode: 403,
+                error: 'Accès non autorisé. Seul un administrateur actif peut créer des utilisateurs.',
+              },
+              error: null,
+            };
+          }
+          const dev = tables.clinic_devices.find(
+            (d) => d.clinic_id === params.p_clinic_id && d.device_id === params.p_device_id
+          );
+          if (!dev || dev.status !== 'active' || dev.member_id !== actor.id) {
+            return { data: { success: false, statusCode: 403, error: 'Appareil non autorisé.' }, error: null };
+          }
+          const cleanUsername = String(params.p_username || '').trim().toLowerCase();
+          const cleanRole = String(params.p_role || '').trim().toUpperCase();
+          const cleanDisplay =
+            String(params.p_display_name || '').trim() || cleanUsername;
+          if (!cleanUsername || !['ADMIN', 'DOCTOR', 'SECRETARY'].includes(cleanRole)) {
+            return { data: { success: false, statusCode: 400, error: 'Paramètres utilisateur invalides.' }, error: null };
+          }
+          if (
+            tables.clinic_members.some(
+              (m) =>
+                m.clinic_id === params.p_clinic_id &&
+                String(m.username || '').trim().toLowerCase() === cleanUsername
+            )
+          ) {
+            return {
+              data: {
+                success: false,
+                statusCode: 409,
+                conflict: true,
+                error: "Ce nom d'utilisateur existe déjà dans cette clinique.",
+              },
+              error: null,
+            };
+          }
+          const reqPwd = Boolean(params.p_requires_password_change);
+          const userObj = {
+            id: params.p_new_member_id,
+            username: cleanUsername,
+            displayName: cleanDisplay,
+            role: cleanRole,
+            isActive: true,
+            mustChangePassword: reqPwd,
+            createdAt: nowIso,
+          };
+          tables.clinic_members.push({
+            id: params.p_new_member_id,
+            clinic_id: params.p_clinic_id,
+            auth_user_id: params.p_auth_user_id,
+            internal_auth_email: params.p_internal_auth_email,
+            username: cleanUsername,
+            display_name: cleanDisplay,
+            role: cleanRole,
+            is_active: true,
+            pending_deletion: false,
+            requires_password_change: reqPwd,
+            password_migrated_at: nowIso,
+            data_json: userObj,
+            created_at: nowIso,
+            updated_at: nowIso,
+          });
+          tables.clinic_deleted_records = tables.clinic_deleted_records.filter(
+            (d) =>
+              !(
+                d.clinic_id === params.p_clinic_id &&
+                d.table_name === 'users' &&
+                d.record_id === params.p_new_member_id
+              )
+          );
+          const dataRow = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
+          if (!dataRow) return { data: null, error: { message: 'Données de clinique introuvables.' } };
+          dataRow.database_data = {
+            ...dataRow.database_data,
+            users: buildClinicUsersProjectionMock(params.p_clinic_id),
+          };
+          dataRow.version = (dataRow.version || 1) + 1;
+          dataRow.updated_at = nowIso;
+          dataRow.updated_by = actor.id;
+
+          tables.clinic_audit_log.push({
+            id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: params.p_clinic_id,
+            event_type: 'USER_CREATED',
+            member_id: actor.id,
+            device_id: params.p_device_id,
+            details: `Utilisateur @${cleanUsername} (${cleanRole}) créé`,
+            created_at: nowIso,
+          });
+          return { data: { success: true, user: userObj, version: dataRow.version }, error: null };
+        });
+      }
+
+      if (fnName === 'toggle_clinic_member_active_tx') {
+        return withClinicLock(params.p_clinic_id, async () => {
+          await Promise.resolve();
+          const clinic = tables.clinics.find((c) => c.id === params.p_clinic_id);
+          if (!clinic) {
+            return { data: { success: false, statusCode: 404, error: 'Clinique introuvable.' }, error: null };
+          }
+          const actor = tables.clinic_members.find(
+            (m) =>
+              m.clinic_id === params.p_clinic_id &&
+              m.id === params.p_actor_member_id &&
+              m.is_active === true &&
+              !m.pending_deletion
+          );
+          if (!actor || actor.role !== 'ADMIN') {
+            return { data: { success: false, statusCode: 403, error: 'Accès non autorisé.' }, error: null };
+          }
+          const dev = tables.clinic_devices.find(
+            (d) => d.clinic_id === params.p_clinic_id && d.device_id === params.p_device_id
+          );
+          if (!dev || dev.status !== 'active' || dev.member_id !== actor.id) {
+            return { data: { success: false, statusCode: 403, error: 'Appareil non autorisé.' }, error: null };
+          }
+          const target = tables.clinic_members.find(
+            (m) => m.clinic_id === params.p_clinic_id && m.id === params.p_target_member_id
+          );
+          if (!target) {
+            return { data: { success: false, statusCode: 404, error: 'Utilisateur introuvable.' }, error: null };
+          }
+          if (target.pending_deletion) {
+            return {
+              data: {
+                success: false,
+                statusCode: 409,
+                error: 'Ce compte est marqué pour suppression. Veuillez relancer la suppression complète.',
+              },
+              error: null,
+            };
+          }
+          const nextActive = Boolean(params.p_is_active);
+          if (!nextActive) {
+            if (clinic.owner_admin_user_id && target.id === clinic.owner_admin_user_id) {
               return {
-                data: { success: false, conflict: true, currentVersion: curVer, data: row.database_data },
+                data: {
+                  success: false,
+                  statusCode: 400,
+                  error: 'Impossible de désactiver le propriétaire principal de la clinique.',
+                },
                 error: null,
               };
             }
-            isStale = true;
+            if (target.role === 'ADMIN') {
+              const remainingAdmins = tables.clinic_members.filter(
+                (m) =>
+                  m.clinic_id === params.p_clinic_id &&
+                  m.role === 'ADMIN' &&
+                  m.is_active === true &&
+                  !m.pending_deletion &&
+                  m.id !== target.id
+              ).length;
+              if (remainingAdmins < 1) {
+                return {
+                  data: {
+                    success: false,
+                    statusCode: 400,
+                    error: 'Impossible de désactiver le dernier administrateur actif de la clinique.',
+                  },
+                  error: null,
+                };
+              }
+            }
           }
-        }
-
-        for (const d of params.p_deleted_records || []) {
-          const recId = d.recordId || d.id;
-          const tbl = normalizeSyncTableName(d.tableName || d.module);
-          if (!allowedTables.has(tbl) || !recId) {
-            return { data: { success: false, error: 'Tombstone invalide.' }, error: null };
-          }
-          tables.clinic_deleted_records.push({
-            id: `tomb-${crypto.randomUUID().slice(0, 8)}`,
-            clinic_id: params.p_clinic_id,
-            table_name: tbl,
-            record_id: recId,
-            deleted_at: nowIso,
-            deleted_by: params.p_member_id,
-          });
-        }
-
-        const merged = structuredClone(row.database_data || {});
-        for (const key of allowedTables) {
-          if (key === 'users' && params.p_role !== 'ADMIN' && row.database_data?.users) {
-            merged.users = (row.database_data.users || []).map(stripSensitiveUserObject);
+          const previousIsActive = Boolean(target.is_active);
+          target.is_active = nextActive;
+          if (!nextActive) {
+            target.session_revoked_at = nowIso;
+            for (const d of tables.clinic_devices) {
+              if (d.clinic_id === params.p_clinic_id && d.member_id === target.id) {
+                d.member_id = null;
+              }
+            }
           } else {
+            target.session_revoked_at = target.session_revoked_at || nowIso;
+          }
+          target.data_json = { ...(target.data_json || {}), isActive: nextActive };
+          target.updated_at = nowIso;
+
+          const dataRow = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
+          if (dataRow?.database_data) {
+            dataRow.database_data = {
+              ...dataRow.database_data,
+              users: buildClinicUsersProjectionMock(params.p_clinic_id),
+            };
+            dataRow.version = (dataRow.version || 1) + 1;
+            dataRow.updated_at = nowIso;
+            dataRow.updated_by = actor.id;
+          }
+          tables.clinic_audit_log.push({
+            id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: params.p_clinic_id,
+            event_type: nextActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+            member_id: actor.id,
+            device_id: params.p_device_id,
+            details: `Statut de @${target.username} modifié: ${nextActive ? 'Actif' : 'Désactivé'}`,
+            created_at: nowIso,
+          });
+          return {
+            data: {
+              success: true,
+              authUserId: target.auth_user_id || null,
+              username: target.username,
+              role: target.role,
+              previousIsActive,
+              isActive: nextActive,
+              version: dataRow?.version || 1,
+            },
+            error: null,
+          };
+        });
+      }
+
+      if (fnName === 'begin_clinic_member_deletion_tx') {
+        return withClinicLock(params.p_clinic_id, async () => {
+          await Promise.resolve();
+          const clinic = tables.clinics.find((c) => c.id === params.p_clinic_id);
+          if (!clinic) {
+            return { data: { success: false, statusCode: 404, error: 'Clinique introuvable.' }, error: null };
+          }
+          const actor = tables.clinic_members.find(
+            (m) =>
+              m.clinic_id === params.p_clinic_id &&
+              m.id === params.p_actor_member_id &&
+              m.is_active === true &&
+              !m.pending_deletion
+          );
+          if (!actor || actor.role !== 'ADMIN') {
+            return { data: { success: false, statusCode: 403, error: 'Accès non autorisé.' }, error: null };
+          }
+          const dev = tables.clinic_devices.find(
+            (d) => d.clinic_id === params.p_clinic_id && d.device_id === params.p_device_id
+          );
+          if (!dev || dev.status !== 'active' || dev.member_id !== actor.id) {
+            return { data: { success: false, statusCode: 403, error: 'Appareil non autorisé.' }, error: null };
+          }
+          const target = tables.clinic_members.find(
+            (m) => m.clinic_id === params.p_clinic_id && m.id === params.p_target_member_id
+          );
+          if (!target) {
+            return { data: { success: false, statusCode: 404, error: 'Utilisateur introuvable.' }, error: null };
+          }
+          if (clinic.owner_admin_user_id && target.id === clinic.owner_admin_user_id) {
+            return {
+              data: {
+                success: false,
+                statusCode: 400,
+                error: 'Impossible de supprimer le propriétaire principal de la clinique.',
+              },
+              error: null,
+            };
+          }
+          if (target.role === 'ADMIN') {
+            const remainingAdmins = tables.clinic_members.filter(
+              (m) =>
+                m.clinic_id === params.p_clinic_id &&
+                m.role === 'ADMIN' &&
+                m.is_active === true &&
+                !m.pending_deletion &&
+                m.id !== target.id
+            ).length;
+            if (remainingAdmins < 1) {
+              return {
+                data: {
+                  success: false,
+                  statusCode: 400,
+                  error: 'Impossible de supprimer le dernier administrateur actif de la clinique.',
+                },
+                error: null,
+              };
+            }
+          }
+          const alreadyPending = Boolean(target.pending_deletion);
+          target.is_active = false;
+          target.pending_deletion = true;
+          target.deletion_requested_at = target.deletion_requested_at || nowIso;
+          target.deletion_requested_by = target.deletion_requested_by || actor.id;
+          target.deletion_last_error = null;
+          target.session_revoked_at = target.session_revoked_at || nowIso;
+          target.data_json = { ...(target.data_json || {}), isActive: false };
+          target.updated_at = nowIso;
+
+          for (const d of tables.clinic_devices) {
+            if (d.clinic_id === params.p_clinic_id && d.member_id === target.id) {
+              d.member_id = null;
+            }
+          }
+
+          if (
+            !tables.clinic_deleted_records.some(
+              (t) => t.clinic_id === params.p_clinic_id && t.table_name === 'users' && t.record_id === target.id
+            )
+          ) {
+            tables.clinic_deleted_records.push({
+              id: `tomb-${crypto.randomUUID().slice(0, 8)}`,
+              clinic_id: params.p_clinic_id,
+              table_name: 'users',
+              record_id: target.id,
+              deleted_at: nowIso,
+              deleted_by: actor.id,
+            });
+          }
+
+          const dataRow = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
+          if (dataRow?.database_data) {
+            dataRow.database_data = {
+              ...dataRow.database_data,
+              users: buildClinicUsersProjectionMock(params.p_clinic_id),
+            };
+            dataRow.version = (dataRow.version || 1) + 1;
+            dataRow.updated_at = nowIso;
+            dataRow.updated_by = actor.id;
+          }
+
+          tables.clinic_audit_log.push({
+            id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: params.p_clinic_id,
+            event_type: 'USER_DELETION_INITIATED',
+            member_id: actor.id,
+            device_id: params.p_device_id,
+            details: `Suppression engagée pour @${target.username}`,
+            created_at: nowIso,
+          });
+
+          return {
+            data: {
+              success: true,
+              authUserId: target.auth_user_id || null,
+              username: target.username,
+              alreadyPending,
+              version: dataRow?.version || 1,
+            },
+            error: null,
+          };
+        });
+      }
+
+      if (fnName === 'finalize_clinic_member_deletion_tx') {
+        return withClinicLock(params.p_clinic_id, async () => {
+          await Promise.resolve();
+          const idx = tables.clinic_members.findIndex(
+            (m) => m.clinic_id === params.p_clinic_id && m.id === params.p_target_member_id
+          );
+          if (idx === -1) {
+            return { data: { success: false, statusCode: 404, error: 'Utilisateur introuvable.' }, error: null };
+          }
+          const target = tables.clinic_members[idx];
+          if (!target.pending_deletion) {
+            return {
+              data: {
+                success: false,
+                statusCode: 409,
+                error: "Le compte n'est pas dans un état de suppression en attente.",
+              },
+              error: null,
+            };
+          }
+          tables.clinic_members.splice(idx, 1);
+          tables.clinic_audit_log.push({
+            id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: params.p_clinic_id,
+            event_type: 'USER_DELETED',
+            member_id: params.p_actor_member_id,
+            device_id: params.p_device_id,
+            details: `Utilisateur @${target.username} supprimé définitivement`,
+            created_at: nowIso,
+          });
+          return { data: { success: true, username: target.username }, error: null };
+        });
+      }
+
+      if (fnName === 'record_clinic_member_deletion_error_tx') {
+        return withClinicLock(params.p_clinic_id, async () => {
+          const target = tables.clinic_members.find(
+            (m) =>
+              m.clinic_id === params.p_clinic_id &&
+              m.id === params.p_target_member_id &&
+              m.pending_deletion === true
+          );
+          if (target) {
+            target.deletion_last_error = String(params.p_error || '').slice(0, 500);
+            target.updated_at = nowIso;
+          }
+          tables.clinic_audit_log.push({
+            id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: params.p_clinic_id,
+            event_type: 'USER_DELETION_AUTH_FAILED',
+            member_id: params.p_actor_member_id,
+            device_id: params.p_device_id || null,
+            details: `Échec suppression Auth pour ${params.p_target_member_id}: ${params.p_error}`,
+            created_at: nowIso,
+          });
+          return { data: { success: true }, error: null };
+        });
+      }
+
+      if (fnName === 'update_clinic_member_password_state_tx') {
+        return withClinicLock(params.p_clinic_id, async () => {
+          const target = tables.clinic_members.find(
+            (m) => m.clinic_id === params.p_clinic_id && m.id === params.p_target_member_id
+          );
+          if (!target || target.pending_deletion) {
+            return { data: { success: false, statusCode: 404, error: 'Utilisateur introuvable.' }, error: null };
+          }
+          if (params.p_auth_user_id) target.auth_user_id = params.p_auth_user_id;
+          if (params.p_internal_auth_email) target.internal_auth_email = params.p_internal_auth_email;
+          target.requires_password_change = Boolean(params.p_requires_password_change);
+          target.legacy_password_hash = null;
+          target.legacy_password_salt = null;
+          target.password_migrated_at = target.password_migrated_at || nowIso;
+          if (params.p_mark_sessions_revoked) target.session_revoked_at = nowIso;
+          target.data_json = {
+            ...(target.data_json || {}),
+            mustChangePassword: target.requires_password_change,
+          };
+          target.updated_at = nowIso;
+
+          const dataRow = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
+          if (dataRow?.database_data) {
+            dataRow.database_data = {
+              ...dataRow.database_data,
+              users: buildClinicUsersProjectionMock(params.p_clinic_id),
+            };
+            dataRow.version = (dataRow.version || 1) + 1;
+            dataRow.updated_at = nowIso;
+            dataRow.updated_by = params.p_actor_member_id;
+          }
+          tables.clinic_audit_log.push({
+            id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: params.p_clinic_id,
+            event_type: params.p_audit_event || 'PASSWORD_CHANGED',
+            member_id: params.p_actor_member_id,
+            device_id: params.p_device_id || null,
+            details: params.p_audit_details || `Mot de passe mis à jour pour @${target.username}`,
+            created_at: nowIso,
+          });
+          return { data: { success: true, version: dataRow?.version || 1 }, error: null };
+        });
+      }
+
+      if (fnName === 'sync_clinic_data_atomic') {
+        return withClinicLock(params.p_clinic_id, async () => {
+          const clinic = tables.clinics.find((c) => c.id === params.p_clinic_id);
+          if (!clinic) return { data: { success: false, error: 'Clinique introuvable.' }, error: null };
+
+          const member = tables.clinic_members.find(
+            (m) =>
+              m.clinic_id === params.p_clinic_id &&
+              m.id === params.p_member_id &&
+              m.is_active === true &&
+              !m.pending_deletion
+          );
+          if (!member) {
+            return { data: { success: false, error: 'Membre de clinique inactif ou introuvable.' }, error: null };
+          }
+          const actorRole = member.role;
+          if (params.p_role && String(params.p_role).toUpperCase() !== actorRole) {
+            return { data: { success: false, error: 'Incohérence de rôle utilisateur détectée.' }, error: null };
+          }
+
+          const row = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
+          if (!row) return { data: { success: false, error: 'Données introuvables.' }, error: null };
+
+          const curVer = row.version || 1;
+          let isStale = false;
+          if (params.p_base_version !== null && params.p_base_version !== undefined) {
+            if (params.p_base_version < 1 || params.p_base_version > curVer) {
+              return { data: { success: false, conflict: true, currentVersion: curVer }, error: null };
+            }
+            if (params.p_base_version < curVer) {
+              if (params.p_strict) {
+                return {
+                  data: { success: false, conflict: true, currentVersion: curVer, data: row.database_data },
+                  error: null,
+                };
+              }
+              isStale = true;
+            }
+          }
+
+          for (const d of params.p_deleted_records || []) {
+            const recId = d.recordId || d.id;
+            const tbl = normalizeSyncTableName(d.tableName || d.module);
+            if (!allowedTables.has(tbl) || !recId) {
+              return { data: { success: false, error: 'Tombstone invalide.' }, error: null };
+            }
+            if (tbl === 'users') {
+              return {
+                data: {
+                  success: false,
+                  statusCode: 400,
+                  error:
+                    'La suppression des employés doit passer exclusivement par les points de terminaison dédiés (/users/delete).',
+                },
+                error: null,
+              };
+            }
+            tables.clinic_deleted_records.push({
+              id: `tomb-${crypto.randomUUID().slice(0, 8)}`,
+              clinic_id: params.p_clinic_id,
+              table_name: tbl,
+              record_id: recId,
+              deleted_at: nowIso,
+              deleted_by: params.p_member_id,
+            });
+          }
+
+          const merged = structuredClone(row.database_data || {});
+          for (const key of allowedTables) {
+            if (key === 'users') continue;
             merged[key] = mergeJsonbArray(
               params.p_clinic_id,
               key,
@@ -850,49 +1434,73 @@ function createInMemorySupabaseBackend() {
               isStale
             );
           }
-        }
-        if (params.p_role === 'ADMIN' && params.p_incoming_db?.settings) {
-          merged.settings = { ...(row.database_data?.settings || {}), ...params.p_incoming_db.settings };
-        }
-        row.database_data = merged;
-        row.version = curVer + 1;
-        row.updated_at = nowIso;
-        row.updated_by = params.p_member_id;
+          merged.users = buildClinicUsersProjectionMock(params.p_clinic_id);
+          if (actorRole === 'ADMIN' && params.p_incoming_db?.settings) {
+            merged.settings = { ...(row.database_data?.settings || {}), ...params.p_incoming_db.settings };
+          }
+          row.database_data = merged;
+          row.version = curVer + 1;
+          row.updated_at = nowIso;
+          row.updated_by = params.p_member_id;
 
-        return {
-          data: {
-            success: true,
-            version: row.version,
-            data: merged,
-            deletedRecords: tables.clinic_deleted_records
-              .filter((d) => d.clinic_id === params.p_clinic_id)
-              .map((d) => ({ tableName: d.table_name, recordId: d.record_id, deletedAt: d.deleted_at })),
-          },
-          error: null,
-        };
+          return {
+            data: {
+              success: true,
+              version: row.version,
+              data: merged,
+              deletedRecords: tables.clinic_deleted_records
+                .filter((d) => d.clinic_id === params.p_clinic_id)
+                .map((d) => ({ tableName: d.table_name, recordId: d.record_id, deletedAt: d.deleted_at })),
+            },
+            error: null,
+          };
+        });
       }
 
       if (fnName === 'delete_clinic_record_atomic') {
-        const tbl = normalizeSyncTableName(params.p_table_name);
-        const recId = String(params.p_record_id || '').trim();
-        if (!allowedTables.has(tbl) || !recId) {
-          return { data: { success: false, error: 'Paramètres invalides.' }, error: null };
-        }
-        const row = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
-        if (!row) return { data: { success: false, error: 'Clinique introuvable.' }, error: null };
-        tables.clinic_deleted_records.push({
-          id: `tomb-${crypto.randomUUID().slice(0, 8)}`,
-          clinic_id: params.p_clinic_id,
-          table_name: tbl,
-          record_id: recId,
-          deleted_at: nowIso,
-          deleted_by: params.p_member_id,
+        return withClinicLock(params.p_clinic_id, async () => {
+          const clinic = tables.clinics.find((c) => c.id === params.p_clinic_id);
+          if (!clinic) return { data: { success: false, error: 'Clinique introuvable.' }, error: null };
+          const tbl = normalizeSyncTableName(params.p_table_name);
+          const recId = String(params.p_record_id || '').trim();
+          if (!allowedTables.has(tbl) || !recId) {
+            return { data: { success: false, error: 'Paramètres invalides.' }, error: null };
+          }
+          if (tbl === 'users') {
+            return {
+              data: {
+                success: false,
+                statusCode: 400,
+                error:
+                  'La suppression des employés doit passer exclusivement par les points de terminaison dédiés (/users/delete).',
+              },
+              error: null,
+            };
+          }
+          const member = tables.clinic_members.find(
+            (m) =>
+              m.clinic_id === params.p_clinic_id &&
+              m.id === params.p_member_id &&
+              m.is_active === true &&
+              !m.pending_deletion
+          );
+          if (!member) return { data: { success: false, error: 'Membre inactif.' }, error: null };
+          const row = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
+          if (!row) return { data: { success: false, error: 'Clinique introuvable.' }, error: null };
+          tables.clinic_deleted_records.push({
+            id: `tomb-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: params.p_clinic_id,
+            table_name: tbl,
+            record_id: recId,
+            deleted_at: nowIso,
+            deleted_by: params.p_member_id,
+          });
+          if (Array.isArray(row.database_data?.[tbl])) {
+            row.database_data[tbl] = row.database_data[tbl].filter((item: any) => item?.id !== recId);
+          }
+          row.version = (row.version || 1) + 1;
+          return { data: { success: true, version: row.version }, error: null };
         });
-        if (Array.isArray(row.database_data?.[tbl])) {
-          row.database_data[tbl] = row.database_data[tbl].filter((item: any) => item?.id !== recId);
-        }
-        row.version = (row.version || 1) + 1;
-        return { data: { success: true, version: row.version }, error: null };
       }
 
       return { data: null, error: { message: `Unknown RPC ${fnName}` } };
@@ -904,6 +1512,7 @@ function createInMemorySupabaseBackend() {
     tables,
     storageObjects,
     revokedTokens,
+    authUsersById,
     setInjectDeviceLookupError: (flag: boolean) => {
       injectDeviceLookupError = flag;
     },
@@ -927,6 +1536,15 @@ function createInMemorySupabaseBackend() {
     },
     setInjectSetupAuthInsertError: (flag: boolean) => {
       injectSetupAuthInsertError = flag;
+    },
+    setInjectAuthDeleteUserError: (flag: boolean) => {
+      injectAuthDeleteUserError = flag;
+    },
+    setInjectCreateMemberTxError: (flag: boolean) => {
+      injectCreateMemberTxError = flag;
+    },
+    setInjectLogoutRevokeError: (flag: boolean) => {
+      injectLogoutRevokeError = flag;
     },
   };
 }
@@ -2340,6 +2958,11 @@ async function runTests() {
       assert.strictEqual(clientRt.realtimeStatus, 'SUBSCRIBED');
     } finally {
       await clientRt.stopRealtimeSync();
+      for (const sock of activeSockets) {
+        try {
+          sock.terminate();
+        } catch {}
+      }
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     }
 
@@ -2958,10 +3581,657 @@ async function runTests() {
     assert.strictEqual(revM2Act.valid, false);
     assert.strictEqual(revM2Act.isRevoked, true);
 
-    console.log('   ✔ PASS [12/12] Multi-device PC2/PC3 activation idempotency, pending auth enforcement & atomic consumption verified');
+    console.log('   ✔ PASS [12/13] Multi-device PC2/PC3 activation idempotency, pending auth enforcement & atomic consumption verified');
+
+    // =========================================================================
+    // [13] Canonical Employee Lifecycle, Concurrency Locks, Session Revocation
+    //      & Retryable Auth Deletion Guarantees
+    // =========================================================================
+    const lifecycleSql = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/202611230001_canonical_employee_lifecycle.sql'),
+      'utf8'
+    );
+    assert(lifecycleSql.includes('uq_clinic_members_clinic_lower_username'));
+    assert(lifecycleSql.includes('chk_clinic_members_pending_deletion_inactive'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.create_clinic_member_tx'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.toggle_clinic_member_active_tx'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.begin_clinic_member_deletion_tx'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.finalize_clinic_member_deletion_tx'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.record_clinic_member_deletion_error_tx'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.update_clinic_member_password_state_tx'));
+    assert(lifecycleSql.includes('m.pending_deletion = false'));
+    assert(lifecycleSql.includes('FOR UPDATE'));
+    assert(
+      lifecycleSql.includes('REVOKE ALL ON FUNCTION public.create_clinic_member_tx') &&
+        lifecycleSql.includes('GRANT EXECUTE ON FUNCTION public.create_clinic_member_tx')
+    );
+    assert(
+      lifecycleSql.includes('REVOKE ALL ON FUNCTION public.toggle_clinic_member_active_tx') &&
+        lifecycleSql.includes('GRANT EXECUTE ON FUNCTION public.toggle_clinic_member_active_tx')
+    );
+    assert(
+      lifecycleSql.includes('REVOKE ALL ON FUNCTION public.begin_clinic_member_deletion_tx') &&
+        lifecycleSql.includes('GRANT EXECUTE ON FUNCTION public.begin_clinic_member_deletion_tx')
+    );
+    assert(
+      lifecycleSql.includes('REVOKE ALL ON FUNCTION public.finalize_clinic_member_deletion_tx') &&
+        lifecycleSql.includes('GRANT EXECUTE ON FUNCTION public.finalize_clinic_member_deletion_tx')
+    );
+    assert(
+      lifecycleSql.includes('REVOKE ALL ON FUNCTION public.record_clinic_member_deletion_error_tx') &&
+        lifecycleSql.includes('GRANT EXECUTE ON FUNCTION public.record_clinic_member_deletion_error_tx')
+    );
+    assert(
+      lifecycleSql.includes('REVOKE ALL ON FUNCTION public.update_clinic_member_password_state_tx') &&
+        lifecycleSql.includes('GRANT EXECUTE ON FUNCTION public.update_clinic_member_password_state_tx')
+    );
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.build_clinic_users_projection'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.current_clinic_id') && lifecycleSql.includes('session_revoked_at'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.current_member_id') && lifecycleSql.includes('to_timestamp'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.current_member_role'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.is_active_clinic_member'));
+    assert(lifecycleSql.includes('CREATE OR REPLACE FUNCTION public.is_clinic_admin'));
+    assert(lifecycleSql.includes("'-' || '{authUserId,auth_user_id") || lifecycleSql.includes("'authUserId'"));
+    assert(lifecycleSql.includes("'internal_auth_email'") && lifecycleSql.includes("'legacy_password_hash'"));
+    assert(lifecycleSql.includes("v_tbl = 'users'") && lifecycleSql.includes('v_merged, \'{users}\''));
+
+    const lcLicKey = 'MFDZ-LIFECYCLE-2026';
+    workerBehavior = {
+      mode: 'valid',
+      licenseType: 'multi-device',
+      status: 'active',
+      expiresAt: '2099-12-31T23:59:59Z',
+      maxDevices: 10,
+    };
+    const lcDbDir1 = path.join(tmpBase, 'lc-pc1');
+    fs.mkdirSync(lcDbDir1, { recursive: true });
+    assert.strictEqual(database.initDatabase(path.join(lcDbDir1, 'mediflow.db')).success, true);
+
+    const lcAdminClient = new SupabaseSyncClient({
+      supabaseUrl: 'https://clinic-test.supabase.co',
+      supabasePublishableKey: anonJwt,
+      localDatabase: database,
+      deviceId: 'DEV-LC-PC1',
+      fetch: realHandlerFetch,
+    });
+    const lcAct1 = await lcAdminClient.activateLicense(lcLicKey, 'LC-Admin-PC');
+    assert.strictEqual(lcAct1.valid, true);
+    const lcSetup = await lcAdminClient.setupInitialClinic({
+      licenseKey: lcLicKey,
+      clinic: { clinicName: 'Clinique El-Chifa', doctorName: 'Dr. Mansour', specialty: 'Pédiatrie' },
+      admin: { username: 'owner_admin', password: 'OwnerStrongPassword#1', displayName: 'Dr. Mansour' },
+      databaseData: {
+        settings: { clinicName: 'Clinique El-Chifa', customFlag: 'keep-me' },
+        patients: [{ id: 'pat-lc-1', firstName: 'Rania', lastName: 'B.', updatedAt: '2026-11-23T08:00:00Z' }],
+        consultations: [{ id: 'con-lc-1', patientId: 'pat-lc-1', updatedAt: '2026-11-23T08:00:00Z' }],
+      },
+    });
+    assert.strictEqual(lcSetup.success, true);
+    const lcClinicId = lcSetup.clinic.id;
+    const lcAdminTok = lcSetup.sessionToken;
+    const lcOwnerId = lcSetup.user.id;
+
+    // 13.1 Create employee via canonical clinic_members + atomic RPC preserving unrelated clinic_data
+    const aliRes = await callApi(
+      '/users/create',
+      'POST',
+      {
+        user: { username: 'Ali', displayName: 'Ali Secrétaire', role: 'SECRETARY' },
+        password: 'AliStrongPassword#1',
+      },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(aliRes.status, 200);
+    assert.strictEqual(aliRes.data.success, true);
+    assert.strictEqual(aliRes.data.user.username, 'ali');
+    const aliId = aliRes.data.user.id;
+
+    const lcDataAfterCreate = backend.tables.clinic_data.find((d) => d.clinic_id === lcClinicId)!;
+    assert.strictEqual(lcDataAfterCreate.database_data.settings.customFlag, 'keep-me', 'Unrelated settings preserved');
+    assert.strictEqual(lcDataAfterCreate.database_data.patients.length, 1, 'Unrelated patients preserved');
+    assert.strictEqual(lcDataAfterCreate.database_data.consultations.length, 1, 'Unrelated consultations preserved');
+
+    // 13.2 Case-insensitive duplicate username rejected cleanly + zero orphaned Auth users
+    const authCountBeforeDup = backend.authUsersById.size;
+    const dupCaseRes = await callApi(
+      '/users/create',
+      'POST',
+      {
+        user: { username: 'aLi', displayName: 'Fake Ali', role: 'DOCTOR' },
+        password: 'DupStrongPassword#1',
+      },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(dupCaseRes.status, 409);
+    assert.strictEqual(dupCaseRes.data.success, false);
+    assert.strictEqual(backend.authUsersById.size, authCountBeforeDup, 'Duplicate check must leave 0 orphan Auth users');
+
+    // 13.3 Failed create_clinic_member_tx rolls back Auth user AND reports cleanup failure loudly
+    backend.setInjectCreateMemberTxError(true);
+    const txFailCleanRes = await callApi(
+      '/users/create',
+      'POST',
+      {
+        user: { username: 'temp_rollback', displayName: 'Temp Rollback', role: 'DOCTOR' },
+        password: 'TempStrongPassword#1',
+      },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(txFailCleanRes.status, 500);
+    assert.strictEqual(txFailCleanRes.data.success, false);
+    assert.strictEqual(backend.authUsersById.size, authCountBeforeDup, 'TX failure must delete newly created Auth user');
+
+    backend.setInjectAuthDeleteUserError(true);
+    const txFailCleanupErrRes = await callApi(
+      '/users/create',
+      'POST',
+      {
+        user: { username: 'temp_cleanup_fail', displayName: 'Temp Fail', role: 'DOCTOR' },
+        password: 'TempStrongPassword#1',
+      },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    backend.setInjectAuthDeleteUserError(false);
+    backend.setInjectCreateMemberTxError(false);
+    assert.strictEqual(txFailCleanupErrRes.status, 500);
+    assert.strictEqual(txFailCleanupErrRes.data.authCleanupFailed, true, 'Cleanup error must be reported, never swallowed');
+    // Clean up leaked auth user from simulated cleanup failure
+    for (const [aid, aRec] of backend.authUsersById.entries()) {
+      if (aRec.user_metadata?.username === 'temp_cleanup_fail') {
+        await backend.client.auth.admin.deleteUser(aid);
+      }
+    }
+
+    // Authorize Ali on DEV-LC-PC2
+    const aliAct = await callPublic('/license/activate', {
+      licenseKey: lcLicKey,
+      deviceId: 'DEV-LC-PC2',
+      deviceName: 'PC-Ali',
+    });
+    assert.strictEqual(aliAct.status, 200);
+    const aliLogin1 = await callPublic('/auth/login', {
+      licenseKey: lcLicKey,
+      username: 'ali',
+      password: 'AliStrongPassword#1',
+      deviceId: 'DEV-LC-PC2',
+      deviceName: 'PC-Ali',
+    });
+    assert.strictEqual(aliLogin1.status, 200);
+    const aliOldToken = aliLogin1.data.token;
+
+    // 13.4 Stale/tampered clinic_data.users projection CANNOT escalate permissions
+    const projBeforeTamper = structuredClone(lcDataAfterCreate.database_data.users);
+    lcDataAfterCreate.database_data.users = lcDataAfterCreate.database_data.users.map((u: any) =>
+      u.id === aliId ? { ...u, role: 'ADMIN', isActive: true } : u
+    );
+    const tamperedCreateAttempt = await callApi(
+      '/users/create',
+      'POST',
+      { user: { username: 'hacker', displayName: 'Hacker', role: 'ADMIN' }, password: 'HackerPassword#1' },
+      aliOldToken,
+      'DEV-LC-PC2'
+    );
+    assert.strictEqual(tamperedCreateAttempt.status, 403, 'clinic_members role must override tampered clinic_data.users');
+    lcDataAfterCreate.database_data.users = projBeforeTamper;
+
+    // 13.5 Owner cannot be deleted or deactivated
+    const deactOwner = await callApi('/users/toggle-active', 'POST', { userId: lcOwnerId, isActive: false }, lcAdminTok, 'DEV-LC-PC1');
+    assert.strictEqual(deactOwner.status, 400);
+    const delOwner = await callApi('/users/delete', 'POST', { userId: lcOwnerId }, lcAdminTok, 'DEV-LC-PC1');
+    assert.strictEqual(delOwner.status, 400);
+
+    // 13.6 Create two co-admins and test last-active-admin + concurrent Promise.all lock serialization
+    const coAdmin1 = await callApi(
+      '/users/create',
+      'POST',
+      { user: { username: 'admin2', displayName: 'Admin Deux', role: 'ADMIN' }, password: 'Admin2Password#1' },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(coAdmin1.status, 200);
+    const coAdmin1Id = coAdmin1.data.user.id;
+
+    // Simulate an isolated 2-non-owner-admin clinic scenario by temporarily clearing owner_admin_user_id on a second clinic
+    const concLicKey = 'MFDZ-CONC-2026';
+    const concClinicId = 'cln-conc-1';
+    const concAdmAId = 'usr-conc-a';
+    const concAdmBId = 'usr-conc-b';
+    const concAuthA = await backend.client.auth.admin.createUser({
+      email: `${concAdmAId}@auth.mediflow.invalid`,
+      password: 'ConcStrongPassword#1',
+      user_metadata: { clinic_id: concClinicId, member_id: concAdmAId, session_devices: { 'sid-conc-a': 'DEV-CONC-A' } },
+    });
+    const concAuthB = await backend.client.auth.admin.createUser({
+      email: `${concAdmBId}@auth.mediflow.invalid`,
+      password: 'ConcStrongPassword#2',
+      user_metadata: { clinic_id: concClinicId, member_id: concAdmBId, session_devices: { 'sid-conc-b': 'DEV-CONC-B' } },
+    });
+    backend.tables.clinics.push({
+      id: concClinicId,
+      license_key: concLicKey,
+      clinic_name: 'Clinique Concurrency',
+      doctor_name: 'Dr. Conc',
+      specialty: 'Générale',
+      owner_admin_user_id: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    backend.tables.clinic_members.push(
+      {
+        id: concAdmAId,
+        clinic_id: concClinicId,
+        auth_user_id: concAuthA.data.user.id,
+        internal_auth_email: concAuthA.data.user.email,
+        username: 'adm_a',
+        display_name: 'Adm A',
+        role: 'ADMIN',
+        is_active: true,
+        pending_deletion: false,
+      },
+      {
+        id: concAdmBId,
+        clinic_id: concClinicId,
+        auth_user_id: concAuthB.data.user.id,
+        internal_auth_email: concAuthB.data.user.email,
+        username: 'adm_b',
+        display_name: 'Adm B',
+        role: 'ADMIN',
+        is_active: true,
+        pending_deletion: false,
+      }
+    );
+    backend.tables.clinic_devices.push(
+      { id: 'dev-conc-a', clinic_id: concClinicId, device_id: 'DEV-CONC-A', member_id: concAdmAId, status: 'active' },
+      { id: 'dev-conc-b', clinic_id: concClinicId, device_id: 'DEV-CONC-B', member_id: concAdmBId, status: 'active' }
+    );
+    activatedDevicesByLicense.set(concLicKey, new Set(['DEV-CONC-A', 'DEV-CONC-B']));
+    backend.tables.clinic_data.push({
+      clinic_id: concClinicId,
+      database_data: { users: [], patients: [] },
+      version: 1,
+    });
+    const [concSignA, concSignB] = await Promise.all([
+      backend.client.auth.signInWithPassword({ email: concAuthA.data.user.email, password: 'ConcStrongPassword#1' }),
+      backend.client.auth.signInWithPassword({ email: concAuthB.data.user.email, password: 'ConcStrongPassword#2' }),
+    ]);
+    const concTokA = concSignA.data.session.access_token;
+    const concTokB = concSignB.data.session.access_token;
+    const sidConcA = JSON.parse(Buffer.from(concTokA.split('.')[1], 'base64url').toString()).session_id;
+    const sidConcB = JSON.parse(Buffer.from(concTokB.split('.')[1], 'base64url').toString()).session_id;
+    await backend.client.auth.admin.updateUserById(concAuthA.data.user.id, { user_metadata: { session_devices: { [sidConcA]: 'DEV-CONC-A' } } });
+    await backend.client.auth.admin.updateUserById(concAuthB.data.user.id, { user_metadata: { session_devices: { [sidConcB]: 'DEV-CONC-B' } } });
+
+    const [raceRes1, raceRes2] = await Promise.all([
+      callApi('/users/toggle-active', 'POST', { userId: concAdmBId, isActive: false }, concTokA, 'DEV-CONC-A'),
+      callApi('/users/delete', 'POST', { userId: concAdmAId }, concTokB, 'DEV-CONC-B'),
+    ]);
+    assert.strictEqual(raceRes1.status, 200);
+    assert.strictEqual(raceRes2.status, 403, 'Concurrent request by just-deactivated admin must be blocked inside DB TX lock');
+    assert.strictEqual(
+      backend.tables.clinic_members.filter(
+        (m) => m.clinic_id === concClinicId && m.role === 'ADMIN' && m.is_active === true && !m.pending_deletion
+      ).length,
+      1,
+      'Clinic must ALWAYS retain at least 1 active ADMIN after concurrent cross-admin race'
+    );
+
+    // Reactivate concAdmB, then race concTokA deleting concAdmB vs deactivating concAdmA (tests exact last-admin 400 guard under lock)
+    await callApi('/users/toggle-active', 'POST', { userId: concAdmBId, isActive: true }, concTokA, 'DEV-CONC-A');
+    const [lastRace1, lastRace2] = await Promise.all([
+      callApi('/users/delete', 'POST', { userId: concAdmBId }, concTokA, 'DEV-CONC-A'),
+      callApi('/users/toggle-active', 'POST', { userId: concAdmAId, isActive: false }, concTokA, 'DEV-CONC-A'),
+    ]);
+    assert.deepStrictEqual([lastRace1.status, lastRace2.status], [200, 400], 'Second concurrent removal/deactivation hits last-admin 400 guard');
+    const remainingConcAdmins = backend.tables.clinic_members.filter(
+      (m) => m.clinic_id === concClinicId && m.role === 'ADMIN' && m.is_active === true && !m.pending_deletion
+    );
+    assert.strictEqual(remainingConcAdmins.length, 1, 'Clinic must ALWAYS retain at least 1 active ADMIN after concurrent requests');
+
+    // Also delete coAdmin1 cleanly after testing owner+coAdmin
+    const delCoAdmin1 = await callApi('/users/delete', 'POST', { userId: coAdmin1Id }, lcAdminTok, 'DEV-LC-PC1');
+    assert.strictEqual(delCoAdmin1.status, 200);
+
+    // 13.7 Session revocation on deactivation, cleared device binding & non-resurrection across reactivation
+    backend.setInjectUpdateUserMetaError(true);
+    const deactRevokeFail = await callApi(
+      '/users/toggle-active',
+      'POST',
+      { userId: aliId, isActive: false },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    backend.setInjectUpdateUserMetaError(false);
+    assert.strictEqual(deactRevokeFail.status, 500);
+    assert.strictEqual(deactRevokeFail.data.success, false);
+    assert.strictEqual(deactRevokeFail.data.sessionRevocationFailed, true, 'Session revocation failure must fail loudly');
+
+    // Reactivate -> deactivate cleanly -> verify device binding cleared, old token rejected -> reactivate -> verify old token STILL rejected!
+    await callApi('/users/toggle-active', 'POST', { userId: aliId, isActive: true }, lcAdminTok, 'DEV-LC-PC1');
+    const deactAliClean = await callApi('/users/toggle-active', 'POST', { userId: aliId, isActive: false }, lcAdminTok, 'DEV-LC-PC1');
+    assert.strictEqual(deactAliClean.status, 200);
+
+    const aliDeviceAfterDeact = backend.tables.clinic_devices.find(
+      (d) => d.clinic_id === lcClinicId && d.device_id === 'DEV-LC-PC2'
+    );
+    assert.strictEqual(
+      aliDeviceAfterDeact?.member_id,
+      null,
+      'Deactivation must clear clinic_devices.member_id binding for the deactivated employee'
+    );
+
+    const aliOldWhileDeactivated = await callApi('/data', 'GET', null, aliOldToken, 'DEV-LC-PC2');
+    assert(
+      [401, 403].includes(aliOldWhileDeactivated.status),
+      `Old token must fail while deactivated (got ${aliOldWhileDeactivated.status})`
+    );
+
+    const reactAli = await callApi('/users/toggle-active', 'POST', { userId: aliId, isActive: true }, lcAdminTok, 'DEV-LC-PC1');
+    assert.strictEqual(reactAli.status, 200);
+
+    const aliDeviceAfterReactBeforeLogin = backend.tables.clinic_devices.find(
+      (d) => d.clinic_id === lcClinicId && d.device_id === 'DEV-LC-PC2'
+    );
+    assert.strictEqual(
+      aliDeviceAfterReactBeforeLogin?.member_id,
+      null,
+      'Reactivation alone must not restore device binding before a fresh login'
+    );
+
+    const aliOldAfterReactivate = await callApi('/data', 'GET', null, aliOldToken, 'DEV-LC-PC2');
+    assert.strictEqual(
+      aliOldAfterReactivate.status,
+      403,
+      'CRITICAL: Pre-deactivation JWT must NEVER work again after account reactivation'
+    );
+
+    const aliFreshLogin = await callPublic('/auth/login', {
+      licenseKey: lcLicKey,
+      username: 'ali',
+      password: 'AliStrongPassword#1',
+      deviceId: 'DEV-LC-PC2',
+      deviceName: 'PC-Ali',
+    });
+    assert.strictEqual(aliFreshLogin.status, 200);
+    const aliFreshToken = aliFreshLogin.data.token;
+    assert.strictEqual((await callApi('/data', 'GET', null, aliFreshToken, 'DEV-LC-PC2')).status, 200);
+    assert.strictEqual(
+      backend.tables.clinic_devices.find((d) => d.clinic_id === lcClinicId && d.device_id === 'DEV-LC-PC2')?.member_id,
+      aliId,
+      'Fresh login after reactivation must re-bind clinic_devices.member_id'
+    );
+
+    // 13.7b Canonical employee projection & sync hardening:
+    //   - Ordinary /data/sync cannot create phantom employees
+    //   - Ordinary /data/sync omitting employees cannot delete real employees
+    //   - Ordinary /data/sync cannot push users tombstones
+    //   - /records/delete cannot delete users
+    //   - Sanitization strips authUserId, auth_user_id, internal_auth_email, internalAuthEmail, legacy hashes, etc.
+    const adminMemberCountBeforeSync = backend.tables.clinic_members.filter((m) => m.clinic_id === lcClinicId).length;
+    const phantomSyncRes = await callApi(
+      '/data/sync',
+      'POST',
+      {
+        databaseData: {
+          patients: [
+            { id: 'pat-lc-2', firstName: 'Sami', lastName: 'K.', updatedAt: '2026-11-23T09:00:00Z' },
+          ],
+          settings: { clinicName: 'Clinique El-Chifa', customFlag: 'keep-me', extraSyncedFlag: 'synced-ok' },
+          users: [
+            {
+              id: 'usr-phantom-1',
+              username: 'phantom_admin',
+              displayName: 'Phantom Admin',
+              role: 'ADMIN',
+              isActive: true,
+              updatedAt: '2026-11-23T09:00:00Z',
+            },
+          ],
+        },
+      },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(phantomSyncRes.status, 200);
+    assert.strictEqual(
+      backend.tables.clinic_members.filter((m) => m.clinic_id === lcClinicId).length,
+      adminMemberCountBeforeSync,
+      'Ordinary sync must NEVER create clinic_members rows from incomingDb.users'
+    );
+    const syncedUsersProj = phantomSyncRes.data.data.users || [];
+    assert(
+      !syncedUsersProj.some((u: any) => u.id === 'usr-phantom-1' || u.username === 'phantom_admin'),
+      'Ordinary sync must NEVER inject phantom users into clinic_data.database_data.users'
+    );
+    assert(
+      syncedUsersProj.some((u: any) => u.id === lcOwnerId) && syncedUsersProj.some((u: any) => u.id === aliId),
+      'Omitting real employees in incomingDb.users must NEVER delete them from canonical users projection'
+    );
+    assert(
+      (phantomSyncRes.data.data.patients || []).some((p: any) => p.id === 'pat-lc-2'),
+      'Ordinary sync must still merge legitimate non-users clinic_data records'
+    );
+    assert.strictEqual(
+      phantomSyncRes.data.data.settings?.extraSyncedFlag,
+      'synced-ok',
+      'Ordinary sync must still preserve and update settings cleanly'
+    );
+
+    const adminTombUser = await callApi(
+      '/data/sync',
+      'POST',
+      {
+        databaseData: {},
+        deletedRecords: [{ tableName: 'users', recordId: aliId }],
+      },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(adminTombUser.status, 400, '/data/sync must reject users tombstones even for ADMIN');
+
+    const adminRecDelUser = await callApi(
+      '/records/delete',
+      'POST',
+      { tableName: 'users', recordId: aliId },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(adminRecDelUser.status, 400, '/records/delete must reject users deletions even for ADMIN');
+
+    // Sanitization check across all new sensitive field names
+    const unsanitizedObj = {
+      id: 'usr-san-1',
+      username: 'san_user',
+      role: 'DOCTOR',
+      isActive: true,
+      authUserId: 'auth-secret-uuid',
+      auth_user_id: 'auth-secret-uuid',
+      internal_auth_email: 'san@auth.mediflow.invalid',
+      internalAuthEmail: 'san@auth.mediflow.invalid',
+      legacy_password_hash: 'deadbeef',
+      legacy_password_salt: 'cafebabe',
+      passwordHash: 'deadbeef',
+      session_devices: { s1: 'd1' },
+      sessions_invalidated_at: '2026-11-23T00:00:00Z',
+      session_revoked_at: '2026-11-23T00:00:00Z',
+      pending_deletion: true,
+      token: 'jwt-secret',
+    };
+    const sanitizedOut = stripSensitiveUserObject(unsanitizedObj);
+    for (const forbiddenKey of [
+      'authUserId',
+      'auth_user_id',
+      'internal_auth_email',
+      'internalAuthEmail',
+      'legacy_password_hash',
+      'legacy_password_salt',
+      'passwordHash',
+      'session_devices',
+      'sessions_invalidated_at',
+      'session_revoked_at',
+      'pending_deletion',
+      'token',
+    ]) {
+      assert.strictEqual(
+        Object.prototype.hasOwnProperty.call(sanitizedOut, forbiddenKey),
+        false,
+        `stripSensitiveUserObject must strip ${forbiddenKey}`
+      );
+    }
+    const getDataAfterPoison = await callApi('/data', 'GET', null, lcAdminTok, 'DEV-LC-PC1');
+    assert.strictEqual(getDataAfterPoison.status, 200);
+    for (const projectedUser of getDataAfterPoison.data.data.users || []) {
+      assert.strictEqual(projectedUser.authUserId, undefined);
+      assert.strictEqual(projectedUser.auth_user_id, undefined);
+      assert.strictEqual(projectedUser.internal_auth_email, undefined);
+      assert.strictEqual(projectedUser.internalAuthEmail, undefined);
+      assert.strictEqual(projectedUser.legacy_password_hash, undefined);
+      assert.strictEqual(projectedUser.legacy_password_salt, undefined);
+    }
+
+    // 13.8 Admin password reset invalidates active employee session loudly & requires password change
+    backend.setInjectUpdateUserMetaError(true);
+    const resetMetaFail = await callApi(
+      '/users/admin-reset-password',
+      'POST',
+      { userId: aliId, adminPassword: 'OwnerStrongPassword#1' },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    backend.setInjectUpdateUserMetaError(false);
+    assert.strictEqual(resetMetaFail.status, 500);
+    assert.strictEqual(resetMetaFail.data.sessionRevocationFailed, true);
+
+    const resetOk = await callApi(
+      '/users/admin-reset-password',
+      'POST',
+      { userId: aliId, adminPassword: 'OwnerStrongPassword#1' },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(resetOk.status, 200);
+    assert(resetOk.data.temporaryPassword);
+
+    const aliAfterAdminReset = await callApi('/data', 'GET', null, aliFreshToken, 'DEV-LC-PC2');
+    assert.strictEqual(aliAfterAdminReset.status, 403, 'Admin password reset must immediately invalidate existing employee JWT');
+
+    // Cross-clinic isolation & Secretary RBAC negative check
+    const crossClinicDel = await callApi('/users/delete', 'POST', { userId: concAdmAId }, lcAdminTok, 'DEV-LC-PC1');
+    assert.strictEqual(crossClinicDel.status, 404, 'Admin of clinic A cannot delete member of clinic B');
+
+    const secTryCreate = await callApi(
+      '/users/create',
+      'POST',
+      { user: { username: 'sec_try', displayName: 'Sec', role: 'DOCTOR' }, password: 'StrongPassword#123' },
+      secToken2b,
+      'DEV-PC2B-SEC'
+    );
+    assert.strictEqual(secTryCreate.status, 403);
+
+    // Log out test: fail loudly if signOut fails, and revoke session cleanly when it succeeds
+    backend.setInjectLogoutRevokeError(true);
+    const logoutFailRes = await callApi('/logout', 'POST', {}, aliFreshToken, 'DEV-LC-PC2');
+    assert.strictEqual(logoutFailRes.status, 403, 'Already-invalidated token rejected before logout');
+    const concLogoutFail = await callApi('/logout', 'POST', {}, concTokA, 'DEV-CONC-A');
+    backend.setInjectLogoutRevokeError(false);
+    assert.strictEqual(concLogoutFail.status, 500, '/logout must fail loudly when token revocation fails');
+    const concReLogin = await callPublic('/auth/login', {
+      licenseKey: concLicKey,
+      username: 'adm_a',
+      password: 'ConcStrongPassword#1',
+      deviceId: 'DEV-CONC-A',
+      deviceName: 'PC-Conc-A',
+    });
+    assert.strictEqual(concReLogin.status, 200);
+    const concTokA2 = concReLogin.data.token;
+    const concLogoutOk = await callApi('/logout', 'POST', {}, concTokA2, 'DEV-CONC-A');
+    assert.strictEqual(concLogoutOk.status, 200);
+    const loggedOutGetRes = await callApi('/data', 'GET', null, concTokA2, 'DEV-CONC-A');
+    assert([401, 403].includes(loggedOutGetRes.status), `Logged-out JWT must be rejected (got ${loggedOutGetRes.status})`);
+
+    // 13.9 Deletion Auth-failure retryable state & clean idempotent retry + /records/delete routing
+    // Log Ali back in first to verify immediate session blocking on pending deletion
+    const aliResetLogin = await callPublic('/auth/login', {
+      licenseKey: lcLicKey,
+      username: 'ali',
+      password: resetOk.data.temporaryPassword,
+      deviceId: 'DEV-LC-PC2',
+      deviceName: 'PC-Ali',
+    });
+    assert.strictEqual(aliResetLogin.status, 200);
+    const aliTempTok = aliResetLogin.data.token;
+    const aliForcedChange = await callPublic(
+      '/auth/forced-password-change',
+      { newPassword: 'AliNewStrongPassword#2', temporaryToken: aliTempTok },
+      { 'X-Device-Id': 'DEV-LC-PC2' }
+    );
+    assert.strictEqual(aliForcedChange.status, 200);
+    const aliActiveTok = aliForcedChange.data.token;
+
+    // Inject Auth deleteUser failure
+    backend.setInjectAuthDeleteUserError(true);
+    const partialDelRes = await callApi('/users/delete', 'POST', { userId: aliId }, lcAdminTok, 'DEV-LC-PC1');
+    backend.setInjectAuthDeleteUserError(false);
+    assert.strictEqual(partialDelRes.status, 500);
+    assert.strictEqual(partialDelRes.data.success, false);
+    assert.strictEqual(partialDelRes.data.retryable, true);
+    assert.strictEqual(partialDelRes.data.pendingDeletion, true);
+
+    const pendingMemberRow = backend.tables.clinic_members.find((m) => m.id === aliId);
+    assert(pendingMemberRow, 'Pending deletion row must remain until Auth user is deleted');
+    assert.strictEqual(pendingMemberRow.is_active, false);
+    assert.strictEqual(pendingMemberRow.pending_deletion, true);
+    assert(typeof pendingMemberRow.deletion_last_error === 'string' && pendingMemberRow.deletion_last_error.length > 0);
+    assert(!lcDataAfterCreate.database_data.users.some((u: any) => u.id === aliId), 'Deleted user removed from users projection immediately');
+
+    // Verify deleted/pending account session and login are immediately rejected
+    const aliPendingGet = await callApi('/data', 'GET', null, aliActiveTok, 'DEV-LC-PC2');
+    assert([401, 403].includes(aliPendingGet.status), `Pending deletion session must fail (got ${aliPendingGet.status})`);
+    const loginWhilePending = await callPublic('/auth/login', {
+      licenseKey: lcLicKey,
+      username: 'ali',
+      password: 'AliNewStrongPassword#2',
+      deviceId: 'DEV-LC-PC2',
+      deviceName: 'PC-Ali',
+    });
+    assert([401, 403].includes(loginWhilePending.status), `Pending deletion login must fail (got ${loginWhilePending.status})`);
+
+    // Verify /records/delete (tableName: 'users') is strictly rejected, then retry deletion via /users/delete -> completes cleanly!
+    const retryViaRecordsDel = await callApi(
+      '/records/delete',
+      'POST',
+      { tableName: 'users', recordId: aliId },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(retryViaRecordsDel.status, 400, '/records/delete must refuse generic employee deletion');
+
+    const retryDelRes = await callApi(
+      '/users/delete',
+      'POST',
+      { userId: aliId },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(retryDelRes.status, 200);
+    assert.strictEqual(retryDelRes.data.success, true);
+    assert(!backend.tables.clinic_members.some((m) => m.id === aliId), 'clinic_members row finalized and removed on retry');
+    assert(!backend.authUsersById.has(pendingMemberRow.auth_user_id), 'Supabase Auth user deleted on retry');
+    assert.strictEqual(lcDataAfterCreate.database_data.settings.customFlag, 'keep-me', 'Deletion preserves clinic_data settings');
+    assert.strictEqual(lcDataAfterCreate.database_data.patients.length, 2, 'Deletion preserves clinic_data patients');
+
+    // Sync down to local SQLite and confirm deleted user is purged cleanly
+    const lcSyncAfterDel = await lcAdminClient.syncDown(lcAdminTok);
+    assert.strictEqual(lcSyncAfterDel.success, true);
+    assert(!database.getDatabase().data.users.some((u: any) => u.id === aliId), 'Local SQLite must purge deleted user');
+
+    console.log('   ✔ PASS [13/13] Canonical employee lifecycle, concurrency locks, session revocation & retryable deletion verified');
 
     console.log('===================================================================');
-    console.log('   ALL SUPABASE MULTI-DEVICE & SECURITY TESTS PASSED (12/12)       ');
+    console.log('   ALL SUPABASE MULTI-DEVICE & SECURITY TESTS PASSED (13/13)       ');
     console.log('===================================================================');
   } finally {
     try {

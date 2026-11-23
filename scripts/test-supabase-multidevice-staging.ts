@@ -225,7 +225,24 @@ async function run() {
       docPassword
     );
     assert.strictEqual(docCreateRes?.success, true, `Doctor creation failed: ${docCreateRes?.error}`);
-    console.log('   ✔ PASS [4/12] SECRETARY and DOCTOR employees created via deployed clinic-api');
+
+    // Verify case-insensitive duplicate username rejection
+    const dupCaseRes = await pc1.createUser(
+      adminToken,
+      {
+        username: secUsername.toUpperCase(),
+        displayName: 'Duplicate Case Check',
+        role: 'SECRETARY',
+      },
+      secPassword
+    );
+    assert.strictEqual(dupCaseRes?.success, false, 'Case-insensitive duplicate username must be rejected');
+
+    // Verify owner admin cannot be deleted
+    const adminUserId = setupRes.user.id;
+    const ownerDelAttempt = await pc1.deleteUser(adminToken, adminUserId);
+    assert.strictEqual(ownerDelAttempt?.success, false, 'Owner admin deletion must be rejected');
+    console.log('   ✔ PASS [4/12] SECRETARY & DOCTOR created + duplicate-username & owner-protection verified');
 
     // 5. PC2 existing-clinic activation + SECRETARY login
     const pc2Act = await pc2.activateLicense(rawLicenseKey, 'Staging PC2 Secretaire');
@@ -469,6 +486,18 @@ async function run() {
     const deactivateRes = await pc1.toggleUserActive(adminToken, secretaryId, false);
     assert.strictEqual(deactivateRes?.success, true, `Employee deactivation failed: ${deactivateRes?.error}`);
 
+    // Verify clinic_devices.member_id was cleared for PC2 on deactivation
+    const devicesAfterDeact = await pc1.getDevices(adminToken);
+    const pc2DeviceAfterDeact = (devicesAfterDeact?.devices || []).find(
+      (d: any) => (d.deviceId || d.device_id) === pc2Restarted.deviceId
+    );
+    assert(pc2DeviceAfterDeact, 'PC2 must still appear in /devices list after employee deactivation');
+    assert.strictEqual(
+      pc2DeviceAfterDeact?.userId ?? pc2DeviceAfterDeact?.member_id ?? null,
+      null,
+      'Deactivation must clear clinic_devices.member_id binding'
+    );
+
     const deactivatedSync = await pc2Restarted.syncDown(secTokenAfterRestart);
     assert.notStrictEqual(deactivatedSync?.success, true, 'Deactivated employee session must be rejected');
 
@@ -480,6 +509,71 @@ async function run() {
     });
     assert.notStrictEqual(deactivatedLogin?.success, true, 'Deactivated employee login must fail');
 
+    // Reactivate employee -> pre-deactivation token must remain invalid; only fresh login succeeds
+    const reactivateRes = await pc1.toggleUserActive(adminToken, secretaryId, true);
+    assert.strictEqual(reactivateRes?.success, true, `Employee reactivation failed: ${reactivateRes?.error}`);
+    const oldTokenAfterReactivate = await pc2Restarted.syncDown(secTokenAfterRestart);
+    assert.notStrictEqual(oldTokenAfterReactivate?.success, true, 'Pre-deactivation session must NOT survive reactivation');
+
+    const freshSecAfterReactivate = await pc2Restarted.authorizeDevice({
+      licenseKey: rawLicenseKey,
+      username: secUsername,
+      password: secPassword,
+      deviceName: 'Staging PC2 Secretaire',
+    });
+    assert.strictEqual(freshSecAfterReactivate?.success, true, 'Fresh login after reactivation must succeed');
+    const freshSecToken2 = freshSecAfterReactivate.token;
+
+    // Verify generic /records/delete and /data/sync cannot create or delete employees
+    const recDelUserAttempt = await pc1.deleteRecord(adminToken, 'users', secretaryId);
+    assert.strictEqual(recDelUserAttempt?.success, false, '/records/delete must reject users deletions');
+
+    const syncTombUserAttempt = await pc1.makeRequest(
+      '/data/sync',
+      'POST',
+      { databaseData: {}, deletedRecords: [{ tableName: 'users', recordId: secretaryId }] },
+      adminToken
+    );
+    assert.strictEqual(syncTombUserAttempt?.success, false, '/data/sync must reject users tombstones');
+
+    const phantomUserSync = await pc1.makeRequest(
+      '/data/sync',
+      'POST',
+      {
+        databaseData: {
+          users: [{ id: `usr-phantom-${runId}`, username: 'phantom_stg', role: 'ADMIN', isActive: true }],
+        },
+      },
+      adminToken
+    );
+    assert.strictEqual(phantomUserSync?.success, true);
+    const serverUsersAfterPhantom = phantomUserSync?.data?.users || [];
+    assert(
+      !serverUsersAfterPhantom.some((u: any) => u?.id === `usr-phantom-${runId}` || u?.username === 'phantom_stg'),
+      'Ordinary sync must not inject phantom users into server projection'
+    );
+    for (const u of serverUsersAfterPhantom) {
+      assert.strictEqual(u?.authUserId, undefined);
+      assert.strictEqual(u?.auth_user_id, undefined);
+      assert.strictEqual(u?.internal_auth_email, undefined);
+      assert.strictEqual(u?.internalAuthEmail, undefined);
+      assert.strictEqual(u?.legacy_password_hash, undefined);
+      assert.strictEqual(u?.legacy_password_salt, undefined);
+    }
+
+    // Admin password reset must immediately revoke active employee session
+    const adminResetRes = await pc1.adminResetPassword(adminToken, {
+      userId: secretaryId,
+      adminPassword,
+    });
+    assert.strictEqual(adminResetRes?.success, true, `Admin reset password failed: ${adminResetRes?.error}`);
+    const secSessionAfterReset = await pc2Restarted.syncDown(freshSecToken2);
+    assert.notStrictEqual(secSessionAfterReset?.success, true, 'Active session must be invalidated after admin password reset');
+
+    // Canonical employee deletion removes user from both clinic_members & users projection
+    const delSecRes = await pc1.deleteUser(adminToken, secretaryId);
+    assert.strictEqual(delSecRes?.success, true, `Canonical employee deletion failed: ${delSecRes?.error}`);
+
     const revokeRes = await pc1.revokeDevice(adminToken, pc3Restarted.deviceId);
     assert.strictEqual(revokeRes?.success, true, `Device revocation failed: ${revokeRes?.error}`);
 
@@ -489,7 +583,7 @@ async function run() {
     const revokedVerify = await pc3Restarted.verifyLicense(rawLicenseKey, Date.now());
     assert.strictEqual(revokedVerify?.valid, false);
     assert.strictEqual(revokedVerify?.isRevoked, true, 'Revoked PC3 verifyLicense must return isRevoked=true');
-    console.log('   ✔ PASS [11/12] Employee deactivation & device revocation enforced by deployed backend');
+    console.log('   ✔ PASS [11/12] Lifecycle revocation, admin reset, employee deletion & device revocation enforced');
 
     // 12. License expiration & Worker rejection
     const unknownKeyRes = await pc1.activateLicense(`MFDZ-INVALID-STG-${runId.slice(-4)}`, 'Invalid Check');

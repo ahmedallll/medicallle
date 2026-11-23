@@ -112,4 +112,80 @@ BEGIN
   END IF;
 END $$;
 
+-- 5. Verify session_revoked_at enforcement in all 5 RLS helpers even after reactivation
+RESET ROLE;
+UPDATE public.clinic_members
+SET session_revoked_at = timezone('utc', now()) - interval '10 seconds',
+    is_active = true
+WHERE id = 'usr-admin-a';
+
+SET LOCAL ROLE authenticated;
+
+-- 5a. JWT without iat must fail when session_revoked_at is set
+SELECT set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}', true);
+DO $$
+BEGIN
+  IF public.is_active_clinic_member()
+     OR public.is_clinic_admin()
+     OR public.current_clinic_id() IS NOT NULL
+     OR public.current_member_id() IS NOT NULL
+     OR public.current_member_role() IS NOT NULL THEN
+    RAISE EXCEPTION 'SECURITY FAILURE: Missing iat bypassed session_revoked_at RLS helpers';
+  END IF;
+END $$;
+
+-- 5b. Pre-revocation JWT (iat before session_revoked_at) must remain blocked after reactivation
+SELECT set_config(
+  'request.jwt.claims',
+  json_build_object(
+    'sub', '11111111-1111-1111-1111-111111111111',
+    'role', 'authenticated',
+    'iat', floor(extract(epoch from (timezone('utc', now()) - interval '60 seconds')))::bigint
+  )::text,
+  true
+);
+DO $$
+DECLARE v_clinics INTEGER;
+BEGIN
+  IF public.is_active_clinic_member()
+     OR public.is_clinic_admin()
+     OR public.current_clinic_id() IS NOT NULL
+     OR public.current_member_id() IS NOT NULL
+     OR public.current_member_role() IS NOT NULL THEN
+    RAISE EXCEPTION 'SECURITY FAILURE: Pre-revocation JWT regained RLS access after reactivation';
+  END IF;
+
+  SELECT COUNT(*) INTO v_clinics FROM public.clinics;
+  IF v_clinics <> 0 THEN
+    RAISE EXCEPTION 'SECURITY FAILURE: Pre-revocation JWT could still read clinics via RLS';
+  END IF;
+END $$;
+
+-- 5c. Fresh post-revocation JWT (iat after session_revoked_at) restores RLS access
+SELECT set_config(
+  'request.jwt.claims',
+  json_build_object(
+    'sub', '11111111-1111-1111-1111-111111111111',
+    'role', 'authenticated',
+    'iat', floor(extract(epoch from timezone('utc', now())))::bigint
+  )::text,
+  true
+);
+DO $$
+DECLARE v_clinics INTEGER;
+BEGIN
+  IF NOT public.is_active_clinic_member()
+     OR NOT public.is_clinic_admin()
+     OR public.current_clinic_id() <> 'cln-test-a'
+     OR public.current_member_id() <> 'usr-admin-a'
+     OR public.current_member_role() <> 'ADMIN' THEN
+    RAISE EXCEPTION 'RLS FAILURE: Fresh post-revocation JWT should pass all 5 RLS helpers';
+  END IF;
+
+  SELECT COUNT(*) INTO v_clinics FROM public.clinics;
+  IF v_clinics <> 1 THEN
+    RAISE EXCEPTION 'RLS FAILURE: Fresh post-revocation JWT expected 1 clinic row, got %', v_clinics;
+  END IF;
+END $$;
+
 ROLLBACK;

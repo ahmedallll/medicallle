@@ -1396,13 +1396,25 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         });
 
         if (txErr || !txRes?.success) {
-          await supabaseAdmin.auth.admin.deleteUser(authUserId).catch(() => {});
+          let cleanupErrorMsg = '';
+          try {
+            const { error: cleanupErr } = await supabaseAdmin.auth.admin.deleteUser(authUserId);
+            if (cleanupErr) {
+              cleanupErrorMsg = cleanupErr.message || 'Échec du nettoyage du compte Auth.';
+            }
+          } catch (cleanupEx) {
+            cleanupErrorMsg =
+              cleanupEx instanceof Error ? cleanupEx.message : 'Échec du nettoyage du compte Auth.';
+          }
+          const baseErr = txRes?.error || txErr?.message || 'Erreur lors de la création de la clinique.';
           return jsonResponse(
             {
               success: false,
-              error: txRes?.error || txErr?.message || 'Erreur lors de la création de la clinique.',
+              error: cleanupErrorMsg
+                ? `${baseErr} (Nettoyage Auth incomplet : ${cleanupErrorMsg})`
+                : baseErr,
             },
-            400
+            cleanupErrorMsg ? 500 : 400
           );
         }
 
@@ -1678,16 +1690,33 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           }
         }
 
-        const { data: member } = await supabaseAdmin
+        const { data: member, error: memberLookupErr } = await supabaseAdmin
           .from('clinic_members')
           .select('*')
           .eq('clinic_id', clinic.id)
           .ilike('username', cleanUser)
           .maybeSingle();
 
+        if (memberLookupErr) {
+          return jsonResponse(
+            {
+              success: false,
+              error: "Impossible de vérifier le compte employé en base de données. Veuillez réessayer.",
+            },
+            503
+          );
+        }
+
         if (!member) {
           await recordAuthFailure(supabaseAdmin, bucketKey);
           return jsonResponse({ success: false, error: 'Identifiant ou mot de passe incorrect.' }, 401);
+        }
+
+        if (member.pending_deletion) {
+          return jsonResponse(
+            { success: false, error: 'Ce compte utilisateur a été supprimé ou est en cours de suppression.' },
+            403
+          );
         }
 
         if (!member.is_active) {
@@ -1773,6 +1802,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
                 legacy_password_salt: null,
                 password_migrated_at: new Date().toISOString(),
               })
+              .eq('clinic_id', clinic.id)
               .eq('id', member.id);
 
             if (memUpdErr) {
@@ -1978,6 +2008,22 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           lastVerifiedAt: Date.now(),
         };
 
+        const safeLoginDb =
+          dataRow.database_data && typeof dataRow.database_data === 'object'
+            ? {
+                ...(dataRow.database_data as Record<string, unknown>),
+                ...(Array.isArray((dataRow.database_data as Record<string, unknown>).users)
+                  ? {
+                      users: (
+                        (dataRow.database_data as Record<string, unknown>).users as Array<
+                          Record<string, unknown>
+                        >
+                      ).map(stripSensitiveUserObject),
+                    }
+                  : {}),
+              }
+            : null;
+
         return jsonResponse({
           success: true,
           mustChangePassword,
@@ -2001,7 +2047,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             licenseKey: cleanKey,
           },
           licenseData: licenseDataPayload,
-          databaseData: dataRow.database_data || null,
+          databaseData: safeLoginDb,
           deletedRecords: (tombstones || []).map(
             (t: { table_name: string; record_id: string; deleted_at: string }) => ({
               tableName: t.table_name,
@@ -2042,11 +2088,19 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         }
 
         const ctx = authRes.context;
-        const { data: member } = await supabaseAdmin
+        const { data: member, error: memberFetchErr } = await supabaseAdmin
           .from('clinic_members')
           .select('*')
+          .eq('clinic_id', ctx.clinicId)
           .eq('id', ctx.memberId)
           .single();
+
+        if (memberFetchErr || !member || !member.is_active || member.pending_deletion) {
+          return jsonResponse(
+            { success: false, error: 'Compte utilisateur introuvable ou désactivé.' },
+            memberFetchErr ? 503 : 403
+          );
+        }
 
         if (member?.internal_auth_email) {
           const sameCheck = await supabasePublic.auth.signInWithPassword({
@@ -2064,89 +2118,128 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           }
         }
 
+        let existingAuthMeta: Record<string, unknown> = {
+          clinic_id: ctx.clinicId,
+          member_id: ctx.memberId,
+          username: ctx.username,
+          role: ctx.role,
+        };
+        if (typeof supabaseAdmin.auth.admin.getUserById === 'function') {
+          const { data: authLookup, error: authLookupErr } =
+            await supabaseAdmin.auth.admin.getUserById(ctx.authUserId);
+          if (authLookupErr || !authLookup?.user) {
+            return jsonResponse(
+              { success: false, error: authLookupErr?.message || 'Compte Auth introuvable.' },
+              500
+            );
+          }
+          if (authLookup.user.user_metadata && typeof authLookup.user.user_metadata === 'object') {
+            existingAuthMeta = {
+              ...(authLookup.user.user_metadata as Record<string, unknown>),
+            };
+          }
+        }
+
+        const nowIso = new Date().toISOString();
+        const invalidatedMeta = {
+          ...existingAuthMeta,
+          session_devices: {},
+          bound_device_id: null,
+          sessions_invalidated_at: nowIso,
+        };
+
         const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(ctx.authUserId, {
           password: newPassword,
+          user_metadata: invalidatedMeta,
         });
         if (updErr) {
           return jsonResponse({ success: false, error: updErr.message }, 400);
         }
 
-        const nowIso = new Date().toISOString();
-        await supabaseAdmin
-          .from('clinic_members')
-          .update({
-            requires_password_change: false,
-            legacy_password_hash: null,
-            legacy_password_salt: null,
-            updated_at: nowIso,
-          })
-          .eq('id', ctx.memberId);
+        const { data: pwdTxRes, error: pwdTxErr } = await supabaseAdmin.rpc(
+          'update_clinic_member_password_state_tx',
+          {
+            p_clinic_id: ctx.clinicId,
+            p_actor_member_id: ctx.memberId,
+            p_device_id: ctx.deviceId,
+            p_target_member_id: ctx.memberId,
+            p_requires_password_change: false,
+            p_auth_user_id: null,
+            p_internal_auth_email: null,
+            p_audit_event: 'FORCED_PASSWORD_CHANGE_COMPLETED',
+            p_audit_details: `Changement obligatoire du mot de passe effectué par @${ctx.username}`,
+            p_mark_sessions_revoked: true,
+          }
+        );
 
-        const { data: dataRow } = await supabaseAdmin
-          .from('clinic_data')
-          .select('database_data, version')
-          .eq('clinic_id', ctx.clinicId)
-          .maybeSingle();
-        if (dataRow?.database_data && Array.isArray(dataRow.database_data.users)) {
-          const updatedUsers = dataRow.database_data.users.map((u: Record<string, unknown>) =>
-            u && u.id === ctx.memberId ? { ...u, mustChangePassword: false } : u
+        if (pwdTxErr || !pwdTxRes?.success) {
+          return jsonResponse(
+            {
+              success: false,
+              error:
+                pwdTxRes?.error ||
+                pwdTxErr?.message ||
+                'Erreur lors de la mise à jour du profil utilisateur.',
+            },
+            500
           );
-          await supabaseAdmin
-            .from('clinic_data')
-            .update({
-              database_data: { ...dataRow.database_data, users: updatedUsers },
-              version: (dataRow.version || 1) + 1,
-              updated_at: nowIso,
-              updated_by: ctx.memberId,
-            })
-            .eq('clinic_id', ctx.clinicId);
         }
 
-        await supabaseAdmin.from('clinic_audit_log').insert({
-          id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
-          clinic_id: ctx.clinicId,
-          event_type: 'FORCED_PASSWORD_CHANGE_COMPLETED',
-          member_id: ctx.memberId,
-          device_id: ctx.deviceId,
-          details: `Changement obligatoire du mot de passe effectué par @${ctx.username}`,
-        });
+        if (!member?.internal_auth_email) {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'Adresse Auth interne manquante pour renouveler la session.',
+            },
+            500
+          );
+        }
 
         let finalToken = tempToken;
         let refreshToken: string | undefined;
         let expiresAt: number | undefined;
 
-        if (member?.internal_auth_email) {
-          const { data: reAuth } = await supabasePublic.auth.signInWithPassword({
+        {
+          const { data: reAuth, error: reAuthErr } = await supabasePublic.auth.signInWithPassword({
             email: member.internal_auth_email,
             password: newPassword,
           });
-          if (reAuth?.session) {
-            finalToken = reAuth.session.access_token;
-            refreshToken = reAuth.session.refresh_token;
-            expiresAt = reAuth.session.expires_at;
-            const meta =
-              reAuth.user?.user_metadata && typeof reAuth.user.user_metadata === 'object'
-                ? (reAuth.user.user_metadata as Record<string, unknown>)
-                : {};
-            const bindRes = await bindSessionDeviceMetadata(
-              supabaseAdmin,
-              ctx.authUserId,
-              finalToken,
-              ctx.deviceId,
-              meta
+          if (reAuthErr || !reAuth?.session) {
+            return jsonResponse(
+              {
+                success: false,
+                error:
+                  reAuthErr?.message ||
+                  "Mot de passe mis à jour, mais échec d'ouverture de la nouvelle session.",
+              },
+              500
             );
-            if (!bindRes.success) {
-              await cleanupFailedAuthSession(supabaseAdmin, ctx.authUserId, finalToken, meta);
-              return jsonResponse(
-                {
-                  success: false,
-                  error:
-                    bindRes.error ||
-                    "Impossible de lier la nouvelle session à l'identifiant du poste.",
-                },
-                500
-              );
-            }
+          }
+          finalToken = reAuth.session.access_token;
+          refreshToken = reAuth.session.refresh_token;
+          expiresAt = reAuth.session.expires_at;
+          const meta =
+            reAuth.user?.user_metadata && typeof reAuth.user.user_metadata === 'object'
+              ? (reAuth.user.user_metadata as Record<string, unknown>)
+              : invalidatedMeta;
+          const bindRes = await bindSessionDeviceMetadata(
+            supabaseAdmin,
+            ctx.authUserId,
+            finalToken,
+            ctx.deviceId,
+            meta
+          );
+          if (!bindRes.success) {
+            await cleanupFailedAuthSession(supabaseAdmin, ctx.authUserId, finalToken, meta);
+            return jsonResponse(
+              {
+                success: false,
+                error:
+                  bindRes.error ||
+                  "Impossible de lier la nouvelle session à l'identifiant du poste.",
+              },
+              500
+            );
           }
         }
 
@@ -2649,14 +2742,26 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         });
 
         if (txErr || !txRes?.success) {
-          await supabaseAdmin.auth.admin.deleteUser(adminAuthUid).catch(() => {});
+          let cleanupErrorMsg = '';
+          try {
+            const { error: cleanupErr } = await supabaseAdmin.auth.admin.deleteUser(adminAuthUid);
+            if (cleanupErr) {
+              cleanupErrorMsg = cleanupErr.message || 'Échec du nettoyage du compte Auth.';
+            }
+          } catch (cleanupEx) {
+            cleanupErrorMsg =
+              cleanupEx instanceof Error ? cleanupEx.message : 'Échec du nettoyage du compte Auth.';
+          }
+          const baseErr = txRes?.error || txErr?.message || 'Échec de la migration vers Supabase.';
           return jsonResponse(
             {
               success: false,
               conflict: Boolean(txRes?.conflict),
-              error: txRes?.error || txErr?.message || 'Échec de la migration vers Supabase.',
+              error: cleanupErrorMsg
+                ? `${baseErr} (Nettoyage Auth incomplet : ${cleanupErrorMsg})`
+                : baseErr,
             },
-            txRes?.conflict ? 409 : 400
+            cleanupErrorMsg ? 500 : txRes?.conflict ? 409 : 400
           );
         }
 

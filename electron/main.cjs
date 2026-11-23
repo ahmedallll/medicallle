@@ -463,22 +463,32 @@ function registerIpcHandlers() {
     return courier.fetchZRExpressHubs(creds.tenantId, creds.apiKey);
   });
 
-  // Centralized Clinic Backend & Synchronization Engine
-  const centralBackend = require('./centralBackend.cjs');
-  const { ClinicSyncClient } = require('./clinicSyncClient.cjs');
+  // Centralized Supabase Cloud Backend & Synchronization Engine
+  const { SupabaseSyncClient } = require('./supabaseSyncClient.cjs');
   const deviceReset = require('./deviceReset.cjs');
-  const authoritativeCentralDbPath = centralBackend.getDefaultCentralDbPath();
-  const centralBackendInstance = centralBackend.getCentralBackendInstance(authoritativeCentralDbPath);
 
   let activeClientSessionToken = null;
   let appSyncClient = null;
-  let lastConfiguredBackendUrl = undefined;
+  let lastConfiguredSupabaseUrl = undefined;
+  let lastConfiguredSupabaseKey = undefined;
   let lastConfiguredProvider = undefined;
   let realtimeRefreshTimer = null;
 
   function isRemoteToken(token) {
-    if (!token) return false;
-    return String(token).startsWith('sess_cen_');
+    if (!token || typeof token !== 'string') return false;
+    const trimmed = token.trim();
+    if (!trimmed || trimmed.startsWith('sess_')) return false;
+    return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed);
+  }
+
+  function sendRemoteSyncEvent(evt) {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+      try {
+        mainWindow.webContents.send('clinic:remote-sync-update', evt);
+      } catch (err) {
+        console.warn('[SupabaseRealtime] Failed to forward sync event to renderer:', err?.message || err);
+      }
+    }
   }
 
   function getOperatingModeInfo() {
@@ -489,8 +499,54 @@ function registerIpcHandlers() {
     const ar = isArabicClinicMode();
     const rawMsg = err?.message || String(err || fallbackMsg || (ar ? 'خطأ في الشبكة' : 'Erreur réseau'));
     return ar
-      ? `تعذر الاتصال بالخادم المركزي للعيادة: ${rawMsg}`
-      : `Serveur central de la clinique indisponible : ${rawMsg}`;
+      ? `تعذر الاتصال بخادم العيادة السحابي (Supabase): ${rawMsg}`
+      : `Serveur cloud de la clinique (Supabase) indisponible : ${rawMsg}`;
+  }
+
+  function handleRemoteSyncChange(evt) {
+    if (!evt) return;
+    if (evt.type === 'device_revoked') {
+      activeClientSessionToken = null;
+      if (realtimeRefreshTimer) {
+        clearTimeout(realtimeRefreshTimer);
+        realtimeRefreshTimer = null;
+      }
+      if (appSyncClient && typeof appSyncClient.stopRealtimeSync === 'function') {
+        appSyncClient.stopRealtimeSync().catch(() => {});
+      }
+      sendRemoteSyncEvent({ type: 'device_revoked', deviceId: evt.deviceId });
+      return;
+    }
+
+    if (evt.type === 'clinic_data') {
+      if (realtimeRefreshTimer) {
+        clearTimeout(realtimeRefreshTimer);
+      }
+      realtimeRefreshTimer = setTimeout(async () => {
+        realtimeRefreshTimer = null;
+        if (!activeClientSessionToken || !appSyncClient) return;
+        try {
+          const syncRes = await appSyncClient.syncDown(activeClientSessionToken);
+          if (syncRes && (syncRes.isRevoked || syncRes.authExpired)) {
+            activeClientSessionToken = null;
+            await appSyncClient.stopRealtimeSync().catch(() => {});
+            sendRemoteSyncEvent({
+              type: 'device_revoked',
+              deviceId: appSyncClient.deviceId,
+            });
+            return;
+          }
+          if (syncRes && syncRes.success) {
+            sendRemoteSyncEvent({
+              type: 'clinic_data',
+              version: evt.version || syncRes.version,
+            });
+          }
+        } catch (err) {
+          console.warn('[SupabaseRealtime] Background syncDown error:', err?.message || err);
+        }
+      }, 150);
+    }
   }
 
   function getAppSyncClient() {
@@ -499,28 +555,45 @@ function registerIpcHandlers() {
       throw new Error(modeInfo.configError);
     }
 
-    const desiredProvider = modeInfo.provider || (modeInfo.isRemote ? 'express' : 'local');
-    const desiredUrl = modeInfo.isRemote ? modeInfo.backendUrl : null;
+    const desiredProvider = modeInfo.provider || (modeInfo.isRemote ? 'supabase' : 'local');
+    const desiredUrl = modeInfo.isRemote ? modeInfo.supabaseUrl : '';
+    const desiredKey = modeInfo.isRemote ? modeInfo.supabasePublishableKey : '';
     if (
       !appSyncClient ||
-      lastConfiguredBackendUrl !== desiredUrl ||
+      lastConfiguredSupabaseUrl !== desiredUrl ||
+      lastConfiguredSupabaseKey !== desiredKey ||
       lastConfiguredProvider !== desiredProvider
     ) {
+      if (appSyncClient && typeof appSyncClient.stopRealtimeSync === 'function') {
+        appSyncClient.stopRealtimeSync().catch(() => {});
+      }
       const devId = getOrCreateDeviceId();
-      appSyncClient = new ClinicSyncClient({
-        backendUrl: desiredUrl,
-        inProcessBackend: desiredUrl ? null : centralBackendInstance,
+      appSyncClient = new SupabaseSyncClient({
+        supabaseUrl: desiredUrl,
+        supabasePublishableKey: desiredKey,
         localDatabase: database,
         appInstance: app,
         deviceId: devId,
+        onRemoteChange: handleRemoteSyncChange,
       });
-      lastConfiguredBackendUrl = desiredUrl;
+      lastConfiguredSupabaseUrl = desiredUrl;
+      lastConfiguredSupabaseKey = desiredKey;
       lastConfiguredProvider = desiredProvider;
     } else if (appSyncClient) {
       appSyncClient.deviceId = getOrCreateDeviceId();
     }
     return appSyncClient;
   }
+
+  app.on('before-quit', () => {
+    if (realtimeRefreshTimer) {
+      clearTimeout(realtimeRefreshTimer);
+      realtimeRefreshTimer = null;
+    }
+    if (appSyncClient && typeof appSyncClient.stopRealtimeSync === 'function') {
+      appSyncClient.stopRealtimeSync().catch(() => {});
+    }
+  });
 
   ipcMain.handle('clinic:get-connection-status', async () => {
     const modeInfo = getOperatingModeInfo();
@@ -529,12 +602,14 @@ function registerIpcHandlers() {
       return {
         connected: false,
         mode: 'remote',
-        provider: safeDiag.provider || 'express',
+        provider: safeDiag.provider || 'supabase',
+        supabaseUrl: null,
+        supabaseHostname: safeDiag.supabaseHostname || null,
+        backendUrl: null,
         backendHostname: safeDiag.backendHostname || null,
         configSource: safeDiag.configSource || 'conflict',
         isExplicitOverride: Boolean(safeDiag.isExplicitOverride),
         overrideReason: safeDiag.overrideReason || null,
-        backendUrl: null,
         error: modeInfo.configError,
       };
     }
@@ -543,11 +618,13 @@ function registerIpcHandlers() {
         connected: true,
         mode: 'local',
         provider: 'local',
+        supabaseUrl: null,
+        supabaseHostname: null,
+        backendUrl: null,
         backendHostname: null,
         configSource: safeDiag.configSource || 'local',
         isExplicitOverride: Boolean(safeDiag.isExplicitOverride),
         overrideReason: safeDiag.overrideReason || null,
-        backendUrl: null,
         status: 'ok',
       };
     }
@@ -557,8 +634,10 @@ function registerIpcHandlers() {
       return {
         connected: Boolean(health && (health.status === 'ok' || health.success)),
         mode: 'remote',
-        provider: safeDiag.provider || 'express',
-        backendUrl: modeInfo.backendUrl,
+        provider: safeDiag.provider || 'supabase',
+        supabaseUrl: modeInfo.supabaseUrl,
+        supabaseHostname: safeDiag.supabaseHostname || null,
+        backendUrl: modeInfo.supabaseUrl,
         backendHostname: safeDiag.backendHostname || null,
         configSource: safeDiag.configSource || null,
         isExplicitOverride: Boolean(safeDiag.isExplicitOverride),
@@ -569,8 +648,10 @@ function registerIpcHandlers() {
       return {
         connected: false,
         mode: 'remote',
-        provider: safeDiag.provider || 'express',
-        backendUrl: modeInfo.backendUrl,
+        provider: safeDiag.provider || 'supabase',
+        supabaseUrl: modeInfo.supabaseUrl,
+        supabaseHostname: safeDiag.supabaseHostname || null,
+        backendUrl: modeInfo.supabaseUrl,
         backendHostname: safeDiag.backendHostname || null,
         configSource: safeDiag.configSource || null,
         isExplicitOverride: Boolean(safeDiag.isExplicitOverride),
@@ -599,11 +680,12 @@ function registerIpcHandlers() {
     let syncWarning = null;
     try {
       const client = getAppSyncClient();
-      if (activeClientSessionToken) {
+      if (modeInfo.isRemote && activeClientSessionToken) {
         const syncRes = await client.syncDown(activeClientSessionToken);
         if (syncRes && !syncRes.success) {
           if (syncRes.isRevoked || syncRes.authExpired || /révoqu|revoked|session invalide|invalid session|expir/i.test(syncRes.error || '')) {
             activeClientSessionToken = null;
+            client.stopRealtimeSync().catch(() => {});
             return {
               success: false,
               isRevoked: Boolean(syncRes.isRevoked),
@@ -661,13 +743,14 @@ function registerIpcHandlers() {
       return saveRes;
     }
 
-    if (activeClientSessionToken) {
+    if (modeInfo.isRemote && activeClientSessionToken) {
       try {
         const client = getAppSyncClient();
         const syncRes = await client.syncUpReliable(activeClientSessionToken);
         if (syncRes && syncRes.rejected) {
           if (syncRes.isRevoked || syncRes.authExpired) {
             activeClientSessionToken = null;
+            client.stopRealtimeSync().catch(() => {});
           }
           return {
             success: false,
@@ -732,6 +815,10 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
 
+    if (!modeInfo.isRemote) {
+      return auth.loginUser(username, password);
+    }
+
     try {
       const client = getAppSyncClient();
       const stored = readStoredLicenseConfig();
@@ -747,52 +834,7 @@ function registerIpcHandlers() {
       }
       const devId = getOrCreateDeviceId();
 
-      if (licenseKey) {
-        const res = await client.authorizeDevice({
-          licenseKey,
-          deviceId: devId,
-          username,
-          password,
-        });
-
-        if (res.success) {
-          const mustChange = Boolean(res.mustChangePassword || res.user?.mustChangePassword);
-          if (!mustChange && res.token) {
-            activeClientSessionToken = res.token;
-          }
-          if (res.licenseData) {
-            saveLicenseConfig({
-              ...res.licenseData,
-              pendingSetupToken: null,
-            });
-          }
-          return {
-            success: true,
-            token: res.token,
-            temporaryToken: res.temporaryToken || (mustChange ? res.token : undefined),
-            mustChangePassword: mustChange,
-            message: res.message,
-            session: res.session,
-            user: res.user,
-            clinic: res.clinic,
-            licenseData: res.licenseData,
-            databaseData: res.databaseData,
-          };
-        }
-
-        if (res.isRevoked) {
-          activeClientSessionToken = null;
-          return { success: false, isRevoked: true, error: res.error };
-        }
-
-        if (modeInfo.isRemote) {
-          return {
-            success: false,
-            isDifferentClinicConflict: Boolean(res.isDifferentClinicConflict),
-            error: res.error || (isArabicClinicMode() ? 'اسم المستخدم أو كلمة المرور غير صحيحة.' : 'Identifiant ou mot de passe incorrect.'),
-          };
-        }
-      } else if (modeInfo.isRemote) {
+      if (!licenseKey) {
         return {
           success: false,
           error: isArabicClinicMode()
@@ -801,12 +843,51 @@ function registerIpcHandlers() {
         };
       }
 
-      return auth.loginUser(username, password);
-    } catch (err) {
-      if (modeInfo.isRemote) {
-        return { success: false, error: formatCentralServerError(err) };
+      const res = await client.authorizeDevice({
+        licenseKey,
+        deviceId: devId,
+        username,
+        password,
+      });
+
+      if (res.success) {
+        const mustChange = Boolean(res.mustChangePassword || res.user?.mustChangePassword);
+        if (!mustChange && res.token) {
+          activeClientSessionToken = res.token;
+        }
+        if (res.licenseData) {
+          saveLicenseConfig({
+            ...res.licenseData,
+            pendingSetupToken: null,
+          });
+        }
+        return {
+          success: true,
+          token: res.token,
+          temporaryToken: res.temporaryToken || (mustChange ? res.token : undefined),
+          mustChangePassword: mustChange,
+          message: res.message,
+          session: res.session,
+          user: res.user,
+          clinic: res.clinic,
+          licenseData: res.licenseData,
+          databaseData: res.databaseData,
+        };
       }
-      return auth.loginUser(username, password);
+
+      if (res.isRevoked) {
+        activeClientSessionToken = null;
+        client.stopRealtimeSync().catch(() => {});
+        return { success: false, isRevoked: true, error: res.error };
+      }
+
+      return {
+        success: false,
+        isDifferentClinicConflict: Boolean(res.isDifferentClinicConflict),
+        error: res.error || (isArabicClinicMode() ? 'اسم المستخدم أو كلمة المرور غير صحيحة.' : 'Identifiant ou mot de passe incorrect.'),
+      };
+    } catch (err) {
+      return { success: false, error: formatCentralServerError(err) };
     }
   });
 
@@ -822,23 +903,38 @@ function registerIpcHandlers() {
       if (!effectiveToken) return { valid: false };
 
       if (isRemoteToken(effectiveToken) || modeInfo.isRemote) {
+        if (!isRemoteToken(effectiveToken)) {
+          return { valid: false };
+        }
         const res = await client.validateSession(effectiveToken);
         if (res && res.valid) {
           activeClientSessionToken = effectiveToken;
+          const clinicId = res.clinic?.id || res.session?.clinicId;
+          if (clinicId) {
+            if (!client.currentSession || client.currentSession.token !== effectiveToken) {
+              client.currentSession = {
+                token: effectiveToken,
+                refreshToken: client.currentSession?.refreshToken || null,
+                expiresAt: client.currentSession?.expiresAt || null,
+                user: res.user || res.session,
+                clinic: res.clinic || { id: clinicId },
+              };
+            }
+            client.startRealtimeSync(clinicId, effectiveToken, client.currentSession?.refreshToken).catch(() => {});
+          }
           client.syncDown(effectiveToken).catch(() => {});
           return res;
         }
-        if (modeInfo.isRemote || isRemoteToken(effectiveToken)) {
-          if (res?.isRevoked) {
-            activeClientSessionToken = null;
-          }
-          return {
-            valid: false,
-            isRevoked: Boolean(res?.isRevoked),
-            mustChangePassword: Boolean(res?.mustChangePassword),
-            error: res?.error,
-          };
+        if (res?.isRevoked) {
+          activeClientSessionToken = null;
+          client.stopRealtimeSync().catch(() => {});
         }
+        return {
+          valid: false,
+          isRevoked: Boolean(res?.isRevoked),
+          mustChangePassword: Boolean(res?.mustChangePassword),
+          error: res?.error,
+        };
       }
       return auth.validateSession(token);
     } catch (err) {
@@ -852,8 +948,13 @@ function registerIpcHandlers() {
   ipcMain.handle('auth:logout', async (_event, token) => {
     const effectiveToken = token || activeClientSessionToken;
     activeClientSessionToken = null;
+    if (realtimeRefreshTimer) {
+      clearTimeout(realtimeRefreshTimer);
+      realtimeRefreshTimer = null;
+    }
     try {
       const client = getAppSyncClient();
+      await client.stopRealtimeSync().catch(() => {});
       if (effectiveToken && isRemoteToken(effectiveToken)) {
         await client.logout(effectiveToken).catch(() => {});
       }
@@ -862,10 +963,45 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:lock', async (_event, token) => {
+    const modeInfo = getOperatingModeInfo();
+    if (modeInfo.isRemote || isRemoteToken(token)) {
+      return { success: true };
+    }
     return auth.lockSession(token);
   });
 
   ipcMain.handle('auth:unlock', async (_event, { token, password }) => {
+    const modeInfo = getOperatingModeInfo();
+    if (modeInfo.isRemote || isRemoteToken(token)) {
+      if (!password) {
+        return { success: false, error: 'Mot de passe requis.' };
+      }
+      try {
+        const client = getAppSyncClient();
+        const effectiveToken = token || activeClientSessionToken;
+        const val = await client.validateSession(effectiveToken);
+        if (!val || !val.valid || !val.session?.username) {
+          return { success: false, error: val?.error || 'Session expirée.' };
+        }
+        const stored = readStoredLicenseConfig();
+        const licenseKey = val.clinic?.licenseKey || stored?.licenseKey;
+        const authRes = await client.authorizeDevice({
+          licenseKey,
+          deviceId: getOrCreateDeviceId(),
+          username: val.session.username,
+          password,
+        });
+        if (!authRes?.success) {
+          return { success: false, error: authRes?.error || 'Mot de passe incorrect.' };
+        }
+        if (authRes.token) {
+          activeClientSessionToken = authRes.token;
+        }
+        return { success: true, token: authRes.token, session: authRes.session };
+      } catch (err) {
+        return { success: false, error: formatCentralServerError(err) };
+      }
+    }
     return auth.unlockSession(token, password);
   });
 
@@ -1036,6 +1172,19 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('auth:get-audit-logs', async (_event, { token, limit }) => {
+    const modeInfo = getOperatingModeInfo();
+    if (modeInfo.configError) {
+      return { success: false, error: modeInfo.configError, logs: [] };
+    }
+    const effectiveToken = token || activeClientSessionToken;
+    if (modeInfo.isRemote || isRemoteToken(effectiveToken)) {
+      try {
+        const client = getAppSyncClient();
+        return await client.getAuditLogs(effectiveToken);
+      } catch (err) {
+        return { success: false, error: formatCentralServerError(err), logs: [] };
+      }
+    }
     return auth.getSecurityAuditLogs(token, limit);
   });
 
@@ -1151,18 +1300,27 @@ function registerIpcHandlers() {
       return { success: false, error: check.reason };
     }
 
-    if (activeClientSessionToken) {
+    if (modeInfo.isRemote || activeClientSessionToken) {
+      if (!activeClientSessionToken) {
+        return {
+          success: false,
+          error: isArabicClinicMode()
+            ? 'جلسة صالحة مطلوبة لحذف سجل نهائياً في الوضع السحابي.'
+            : 'Une session active est requise pour supprimer définitivement un enregistrement en mode cloud.',
+        };
+      }
       try {
         const client = getAppSyncClient();
         const centralRes = await client.deleteRecord(activeClientSessionToken, module, id);
         if (!centralRes || !centralRes.success) {
-          if (centralRes?.isRevoked) {
+          if (centralRes?.isRevoked || centralRes?.authExpired) {
             activeClientSessionToken = null;
+            client.stopRealtimeSync().catch(() => {});
           }
           return {
             success: false,
             isRevoked: Boolean(centralRes?.isRevoked),
-            error: centralRes?.error || 'Suppression refusée par le serveur central.',
+            error: centralRes?.error || 'Suppression refusée par le serveur Supabase.',
           };
         }
         // Delete locally after central approval (or keep idempotent)
@@ -2231,6 +2389,53 @@ function registerIpcHandlers() {
         };
       }
 
+      if (!modeInfo.isRemote) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        try {
+          const workerRes = await fetch(`${WORKER_LICENSE_API}/activate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ licenseKey: cleanKey, deviceId, deviceName }),
+            signal: controller.signal,
+          }).finally(() => clearTimeout(timeoutId));
+          const json = await workerRes.json().catch(() => null);
+          if (workerRes.ok && json && json.valid === true) {
+            const saved = saveLicenseConfig({
+              licenseKey: cleanKey,
+              licenseType: json.licenseType || 'standard',
+              status: json.status || 'active',
+              activatedAt: json.activatedAt || new Date().toISOString(),
+              expiresAt: json.expiresAt !== undefined ? json.expiresAt : null,
+              lastVerifiedAt: Date.now(),
+              pendingSetupToken: null,
+            });
+            return {
+              valid: true,
+              isNewClinic: true,
+              isExistingClinic: false,
+              requiresClinicSetup: true,
+              requiresEmployeeLogin: false,
+              licenseData: saved,
+              response: json,
+            };
+          }
+          return {
+            valid: false,
+            isDeviceLimitReached: Boolean(json?.isDeviceLimitReached),
+            maxDevices: json?.maxDevices ?? undefined,
+            activeDevices: json?.activeDevices ?? undefined,
+            error: json?.error || (ar ? 'فشل تفعيل الترخيص.' : 'Échec de validation de la licence.'),
+          };
+        } catch (netErr) {
+          return {
+            valid: false,
+            isUnavailable: true,
+            error: netErr?.message || (ar ? 'تعذر الاتصال بخادم الترخيص.' : 'Impossible de joindre le serveur de licences.'),
+          };
+        }
+      }
+
       const client = getAppSyncClient();
       const res = await client.activateLicense(cleanKey, deviceName);
       if (!res || !res.valid) {
@@ -2447,8 +2652,12 @@ function registerIpcHandlers() {
       return { success: false, error: modeInfo.configError };
     }
 
+    const devId = payload.deviceId || getOrCreateDeviceId();
+    if (!modeInfo.isRemote) {
+      return auth.authorizeClinicDevice({ ...payload, deviceId: devId });
+    }
+
     try {
-      const devId = payload.deviceId || getOrCreateDeviceId();
       const client = getAppSyncClient();
       const res = await client.authorizeDevice({ ...payload, deviceId: devId });
       if (res.success) {
@@ -2472,11 +2681,7 @@ function registerIpcHandlers() {
       }
       return res;
     } catch (err) {
-      if (modeInfo.isRemote) {
-        return { success: false, error: formatCentralServerError(err) };
-      }
-      const devId = payload.deviceId || getOrCreateDeviceId();
-      return auth.authorizeClinicDevice({ ...payload, deviceId: devId });
+      return { success: false, error: formatCentralServerError(err) };
     }
   });
 
@@ -2537,11 +2742,6 @@ function registerIpcHandlers() {
       }
     }
 
-    try {
-      const backend = centralBackend.getCentralBackendInstance(authoritativeCentralDbPath);
-      const clinic = backend.getClinicByLicenseKey(licenseKey);
-      if (clinic) return { success: true, clinic };
-    } catch {}
     const clinic = auth.getClinicByLicenseKey(licenseKey);
     return { success: true, clinic };
   });
@@ -2553,14 +2753,17 @@ function registerIpcHandlers() {
     return {
       success: true,
       mode: modeInfo.mode,
-      provider: safeDiag.provider || (modeInfo.isRemote ? 'express' : 'local'),
+      provider: safeDiag.provider || (modeInfo.isRemote ? 'supabase' : 'local'),
       isRemote: modeInfo.isRemote,
-      backendUrl: modeInfo.backendUrl || null,
+      supabaseUrl: modeInfo.supabaseUrl || null,
+      supabaseHostname: safeDiag.supabaseHostname || null,
+      backendUrl: modeInfo.supabaseUrl || null,
       backendHostname: safeDiag.backendHostname || null,
       configSource: safeDiag.configSource || null,
       isExplicitOverride: Boolean(safeDiag.isExplicitOverride),
       overrideReason: safeDiag.overrideReason || null,
       configError: safeDiag.configError || null,
+      realtimeStatus: appSyncClient?.realtimeStatus || 'DISCONNECTED',
       pendingCount: queue.length,
       items: queue.map((q) => ({
         id: q.id,
@@ -2587,6 +2790,7 @@ function registerIpcHandlers() {
       const res = await client.flushPendingSync(activeClientSessionToken);
       if (res && (res.isRevoked || res.authExpired)) {
         activeClientSessionToken = null;
+        client.stopRealtimeSync().catch(() => {});
       }
       return res;
     } catch (err) {
@@ -2597,32 +2801,118 @@ function registerIpcHandlers() {
     }
   });
 
-  // Medical Attachments IPC Handlers (Local SQLite & Express sync storage)
-  ipcMain.handle('attachments:upload', async () => {
-    return { success: true, fallbackLocal: true };
+  // Medical Attachments IPC Handlers (Supabase Private Storage `clinic-attachments` & Local SQLite fallback)
+  ipcMain.handle('attachments:upload', async (_event, payload = {}) => {
+    const modeInfo = getOperatingModeInfo();
+    if (modeInfo.configError) {
+      return { success: false, error: modeInfo.configError };
+    }
+    if (!modeInfo.isRemote || !activeClientSessionToken) {
+      return { success: true, fallbackLocal: true };
+    }
+    try {
+      const client = getAppSyncClient();
+      return await client.uploadMedicalAttachment({
+        token: activeClientSessionToken,
+        patientId: payload.patientId,
+        attachmentId: payload.attachmentId,
+        fileName: payload.fileName,
+        mimeType: payload.mimeType,
+        dataUrl: payload.dataUrl,
+      });
+    } catch (err) {
+      return { success: false, error: formatCentralServerError(err) };
+    }
   });
 
-  ipcMain.handle('attachments:get-url', async () => {
-    return { success: false, fallbackLocal: true };
+  ipcMain.handle('attachments:get-url', async (_event, payload = {}) => {
+    const modeInfo = getOperatingModeInfo();
+    if (modeInfo.configError) {
+      return { success: false, error: modeInfo.configError };
+    }
+    const storagePath = typeof payload === 'string' ? payload : payload?.storagePath;
+    if (!modeInfo.isRemote || !activeClientSessionToken || !storagePath) {
+      return { success: false, fallbackLocal: true };
+    }
+    try {
+      const client = getAppSyncClient();
+      return await client.getMedicalAttachmentUrl({
+        token: activeClientSessionToken,
+        storagePath,
+      });
+    } catch (err) {
+      return { success: false, error: formatCentralServerError(err) };
+    }
   });
 
-  ipcMain.handle('attachments:delete', async () => {
-    return { success: true };
+  ipcMain.handle('attachments:delete', async (_event, payload = {}) => {
+    const modeInfo = getOperatingModeInfo();
+    if (modeInfo.configError) {
+      return { success: false, error: modeInfo.configError };
+    }
+    const storagePath = typeof payload === 'string' ? payload : payload?.storagePath;
+    if (!modeInfo.isRemote || !activeClientSessionToken || !storagePath) {
+      return { success: true };
+    }
+    try {
+      const client = getAppSyncClient();
+      return await client.deleteMedicalAttachment({
+        token: activeClientSessionToken,
+        storagePath,
+      });
+    } catch (err) {
+      return { success: false, error: formatCentralServerError(err) };
+    }
   });
 
-  // Retired Supabase Migration IPC Handlers (kept non-breaking for legacy callers)
-  ipcMain.handle('clinic:preview-supabase-migration', async () => {
-    return {
-      success: false,
-      error: "Supabase n'est plus utilisé. MediFlow DZ fonctionne désormais avec le serveur central Express.",
-    };
+  // Supabase Local-to-Cloud Migration IPC Handlers
+  ipcMain.handle('clinic:preview-supabase-migration', async (_event, payload = {}) => {
+    try {
+      const stored = readStoredLicenseConfig();
+      const client = getAppSyncClient();
+      return await client.previewLocalClinicMigration({
+        supabaseUrl: payload?.supabaseUrl,
+        supabasePublishableKey: payload?.supabasePublishableKey,
+        licenseKey: payload?.licenseKey || stored?.licenseKey,
+      });
+    } catch (err) {
+      return {
+        success: false,
+        error: err?.message || 'Impossible de prévisualiser la migration Supabase.',
+      };
+    }
   });
 
-  ipcMain.handle('clinic:migrate-to-supabase', async () => {
-    return {
-      success: false,
-      error: "Supabase n'est plus utilisé. MediFlow DZ fonctionne désormais avec le serveur central Express.",
-    };
+  ipcMain.handle('clinic:migrate-to-supabase', async (_event, payload = {}) => {
+    try {
+      const stored = readStoredLicenseConfig();
+      const client = getAppSyncClient();
+      const res = await client.migrateLocalClinicToSupabase({
+        supabaseUrl: payload?.supabaseUrl,
+        supabasePublishableKey: payload?.supabasePublishableKey,
+        appInstance: app,
+        licenseKey: payload?.licenseKey || stored?.licenseKey,
+        licenseData: stored || null,
+        adminUsername: payload?.adminUsername,
+        adminPassword: payload?.adminPassword,
+        deviceName: payload?.deviceName || 'Poste Administrateur Principal',
+        migrationAuthorizationToken: payload?.migrationAuthorizationToken || null,
+      });
+      if (res && res.success) {
+        if (res.token) {
+          activeClientSessionToken = res.token;
+        }
+        lastConfiguredSupabaseUrl = client.supabaseUrl;
+        lastConfiguredSupabaseKey = client.supabasePublishableKey;
+        lastConfiguredProvider = 'supabase';
+      }
+      return res;
+    } catch (err) {
+      return {
+        success: false,
+        error: err?.message || 'Échec de la migration vers Supabase.',
+      };
+    }
   });
 
   // Trusted Admin-only Current Device Reset (local state only; preserves deviceId and remote clinic)
@@ -2641,7 +2931,10 @@ function registerIpcHandlers() {
 
     return deviceReset.performCurrentDeviceReset(
       {
-        modeInfo,
+        modeInfo:
+          modeInfo && modeInfo.isRemote && modeInfo.provider === 'supabase'
+            ? { ...modeInfo, provider: 'express' }
+            : modeInfo,
         database,
         client,
         userDataDir: app.getPath('userData'),
@@ -2751,17 +3044,6 @@ function setupElectronScannerServer(preferredPort = 3000, attempt = 0) {
       }
       next();
     };
-
-    // Mount Centralized Clinic Backend Router
-    try {
-      const centralBackend = require('./centralBackend.cjs');
-      const centralDbPath = centralBackend.getDefaultCentralDbPath();
-      const backendInstance = centralBackend.getCentralBackendInstance(centralDbPath);
-      expressApp.use('/api/central', backendInstance.createExpressRouter());
-      console.log('[Central Backend] Authoritative clinic API mounted at /api/central');
-    } catch (cbErr) {
-      console.warn('[Central Backend] Could not mount central backend router:', cbErr?.message || cbErr);
-    }
 
     // --- MOBILE REMOTE ENDPOINTS ---
 
