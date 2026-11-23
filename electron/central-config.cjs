@@ -9,14 +9,6 @@ const PLACEHOLDER_HOSTNAMES = new Set([
   'your-real-backend-domain',
   'your-actual-server-domain',
   'example-clinic-domain.dz',
-  'your-project-ref.supabase.co',
-  'your-project.supabase.co',
-]);
-
-const PLACEHOLDER_KEYS = new Set([
-  'your_supabase_publishable_key',
-  'your-supabase-publishable-key',
-  '[insert your supabase publishable key]',
 ]);
 
 let lastConfigError = null;
@@ -34,43 +26,19 @@ function isPlaceholderUrl(value) {
   }
 }
 
-function isPlaceholderSupabaseKey(value) {
-  if (!value || typeof value !== 'string') return true;
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  if (/^\[INSERT/i.test(trimmed)) return true;
-  return PLACEHOLDER_KEYS.has(trimmed.toLowerCase());
-}
-
-function isForbiddenSecretKey(key) {
-  if (!key || typeof key !== 'string') return false;
-  const trimmed = key.trim();
-  if (/^sb_secret_/i.test(trimmed)) return true;
-  if (/service_role/i.test(trimmed)) return true;
-  const parts = trimmed.split('.');
-  if (parts.length === 3) {
-    try {
-      const payloadJson = Buffer.from(
-        parts[1].replace(/-/g, '+').replace(/_/g, '/'),
-        'base64'
-      ).toString('utf8');
-      const payload = JSON.parse(payloadJson);
-      if (payload && payload.role === 'service_role') {
-        return true;
-      }
-    } catch {}
-  }
-  return false;
-}
-
 function normalizeBackendUrl(value) {
   if (!value || typeof value !== 'string') {
     throw new Error('Central backend URL is missing.');
   }
 
-  const url = new URL(value.trim());
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error('Central backend URL is invalid.');
+  }
 
-  if (PLACEHOLDER_HOSTNAMES.has(url.hostname.toLowerCase())) {
+  if (PLACEHOLDER_HOSTNAMES.has(url.hostname.toLowerCase()) || /^\[INSERT/i.test(value.trim())) {
     throw new Error(
       'Central backend is not configured. Configure central-backend-config.json.'
     );
@@ -99,51 +67,6 @@ function normalizeBackendUrl(value) {
   }
 
   return url.origin + pathname;
-}
-
-function normalizeSupabaseConfig(supabaseUrl, publishableKey) {
-  if (!supabaseUrl || typeof supabaseUrl !== 'string') {
-    throw new Error('URL du projet Supabase manquante.');
-  }
-
-  let url;
-  try {
-    url = new URL(supabaseUrl.trim());
-  } catch {
-    throw new Error('URL du projet Supabase invalide.');
-  }
-
-  if (PLACEHOLDER_HOSTNAMES.has(url.hostname.toLowerCase()) || /^\[INSERT/i.test(supabaseUrl.trim())) {
-    throw new Error('URL du projet Supabase non configurée.');
-  }
-
-  if (
-    url.protocol !== 'https:' &&
-    url.hostname !== 'localhost' &&
-    url.hostname !== '127.0.0.1'
-  ) {
-    throw new Error('HTTPS est requis pour URL du projet Supabase.');
-  }
-
-  if (url.username || url.password || url.search || url.hash) {
-    throw new Error('URL Supabase invalide (paramètres ou identifiants interdits).');
-  }
-
-  if (!publishableKey || typeof publishableKey !== 'string' || isPlaceholderSupabaseKey(publishableKey)) {
-    throw new Error('Clé publique Supabase (Publishable Key) manquante.');
-  }
-
-  const cleanKey = publishableKey.trim();
-  if (isForbiddenSecretKey(cleanKey)) {
-    throw new Error(
-      'Sécurité : clé secrète / service_role interdite dans l’application client. Utilisez uniquement la clé publique (Publishable Key).'
-    );
-  }
-
-  return {
-    supabaseUrl: url.origin,
-    supabasePublishableKey: cleanKey,
-  };
 }
 
 function isAuthorizedUserOverride(config) {
@@ -184,9 +107,10 @@ function getConfigLocations(appInstance = null) {
 
   return {
     packagedPath,
-    userPath: userPath && packagedPath && path.resolve(userPath) === path.resolve(packagedPath)
-      ? null
-      : userPath,
+    userPath:
+      userPath && packagedPath && path.resolve(userPath) === path.resolve(packagedPath)
+        ? null
+        : userPath,
     devPath:
       (packagedPath && path.resolve(devPath) === path.resolve(packagedPath)) ||
       (userPath && path.resolve(devPath) === path.resolve(userPath))
@@ -207,28 +131,10 @@ function inspectConfigFile(configPath, locationKind) {
     return {
       exists: true,
       status: 'invalid',
-      provider: 'local',
+      provider: 'express',
       locationKind,
       configPath,
       configError: `Fichier central-backend-config.json invalide (${locationKind}): ${err.message}`,
-    };
-  }
-
-  if (
-    isForbiddenSecretKey(config?.supabasePublishableKey) ||
-    isForbiddenSecretKey(config?.supabaseAnonKey) ||
-    config?.supabaseServiceRoleKey ||
-    config?.serviceRoleKey ||
-    config?.supabaseSecretKey
-  ) {
-    return {
-      exists: true,
-      status: 'security_error',
-      provider: 'supabase',
-      locationKind,
-      configPath,
-      configError:
-        'Sécurité : clé secrète Supabase (service_role) détectée dans central-backend-config.json. Supprimez-la immédiatement.',
     };
   }
 
@@ -251,46 +157,21 @@ function inspectConfigFile(configPath, locationKind) {
     };
   }
 
-  const hasSupaUrl = Boolean(config?.supabaseUrl && !isPlaceholderUrl(config.supabaseUrl));
-  const hasSupaKey = Boolean(
-    (config?.supabasePublishableKey && !isPlaceholderSupabaseKey(config.supabasePublishableKey)) ||
-      (config?.supabaseAnonKey && !isPlaceholderSupabaseKey(config.supabaseAnonKey))
-  );
-
-  if (hasSupaUrl || hasSupaKey) {
-    try {
-      const normalized = normalizeSupabaseConfig(
-        config?.supabaseUrl,
-        config?.supabasePublishableKey || config?.supabaseAnonKey
-      );
-      return {
-        exists: true,
-        status: 'supabase',
-        provider: 'supabase',
-        backendUrl: `${normalized.supabaseUrl}/functions/v1`,
-        supabaseUrl: normalized.supabaseUrl,
-        supabasePublishableKey: normalized.supabasePublishableKey,
-        supabaseHostname: extractHostname(normalized.supabaseUrl),
-        isAuthorizedOverride: authorizedOverride,
-        overrideReason,
-        locationKind,
-        configPath,
-      };
-    } catch (err) {
-      return {
-        exists: true,
-        status: 'invalid',
-        provider: 'supabase',
-        locationKind,
-        configPath,
-        isAuthorizedOverride: authorizedOverride,
-        overrideReason,
-        configError: err.message,
-      };
-    }
+  if (config?.provider === 'supabase' && isPlaceholderUrl(config?.backendUrl)) {
+    return {
+      exists: true,
+      status: 'legacy_supabase',
+      provider: 'express',
+      locationKind,
+      configPath,
+      isAuthorizedOverride: authorizedOverride,
+      overrideReason,
+      configError:
+        'Le fournisseur Supabase a été retiré. Configurez provider: "express" et backendUrl dans central-backend-config.json.',
+    };
   }
 
-  if (!isPlaceholderUrl(config?.backendUrl)) {
+  if (config?.backendUrl && !isPlaceholderUrl(config.backendUrl)) {
     try {
       const normalized = normalizeBackendUrl(config.backendUrl);
       return {
@@ -298,7 +179,7 @@ function inspectConfigFile(configPath, locationKind) {
         status: 'express',
         provider: 'express',
         backendUrl: normalized,
-        supabaseHostname: null,
+        backendHostname: extractHostname(normalized),
         isAuthorizedOverride: authorizedOverride,
         overrideReason,
         locationKind,
@@ -332,25 +213,21 @@ function isConfiguredEntry(entry) {
   return Boolean(
     entry &&
       entry.exists &&
-      (entry.status === 'supabase' ||
-        entry.status === 'express' ||
-        entry.status === 'intentional_local')
+      (entry.status === 'express' || entry.status === 'intentional_local')
   );
 }
 
 function describeEntryTarget(entry) {
   if (!entry) return 'inconnue';
-  if (entry.status === 'supabase') return `Supabase (${entry.supabaseHostname || entry.supabaseUrl})`;
-  if (entry.status === 'express') return `Express (${extractHostname(entry.backendUrl) || entry.backendUrl})`;
+  if (entry.status === 'express') {
+    return `Express (${entry.backendHostname || extractHostname(entry.backendUrl) || entry.backendUrl})`;
+  }
   if (entry.status === 'intentional_local') return 'Mode Local hors-ligne';
   return entry.status || 'inconnue';
 }
 
 function areEntriesEquivalent(a, b) {
   if (!a || !b || a.status !== b.status) return false;
-  if (a.status === 'supabase') {
-    return a.supabaseUrl === b.supabaseUrl;
-  }
   if (a.status === 'express') {
     return a.backendUrl === b.backendUrl;
   }
@@ -367,38 +244,20 @@ function buildResultFromEntry(entry, configSource, isExplicitOverride) {
       isRemote: false,
       provider: 'local',
       backendUrl: null,
-      supabaseUrl: null,
-      supabasePublishableKey: null,
-      supabaseHostname: null,
+      backendHostname: null,
       configSource,
       isExplicitOverride: Boolean(isExplicitOverride),
       overrideReason: isExplicitOverride ? entry.overrideReason || null : null,
       configError: null,
     };
   }
-  if (entry.status === 'supabase') {
-    return {
-      mode: 'remote',
-      isRemote: true,
-      provider: 'supabase',
-      backendUrl: entry.backendUrl,
-      supabaseUrl: entry.supabaseUrl,
-      supabasePublishableKey: entry.supabasePublishableKey,
-      supabaseHostname: entry.supabaseHostname,
-      configSource,
-      isExplicitOverride: Boolean(isExplicitOverride),
-      overrideReason: isExplicitOverride ? entry.overrideReason || null : null,
-      configError: null,
-    };
-  }
+
   return {
     mode: 'remote',
     isRemote: true,
     provider: 'express',
     backendUrl: entry.backendUrl,
-    supabaseUrl: null,
-    supabasePublishableKey: null,
-    supabaseHostname: null,
+    backendHostname: entry.backendHostname || extractHostname(entry.backendUrl) || null,
     configSource,
     isExplicitOverride: Boolean(isExplicitOverride),
     overrideReason: isExplicitOverride ? entry.overrideReason || null : null,
@@ -407,7 +266,7 @@ function buildResultFromEntry(entry, configSource, isExplicitOverride) {
 }
 
 function buildErrorResult({
-  provider = 'supabase',
+  provider = 'express',
   mode = 'remote',
   isRemote = true,
   configSource = 'conflict',
@@ -421,9 +280,7 @@ function buildErrorResult({
     isRemote,
     provider,
     backendUrl: null,
-    supabaseUrl: null,
-    supabasePublishableKey: null,
-    supabaseHostname: null,
+    backendHostname: null,
     configSource,
     isExplicitOverride,
     overrideReason,
@@ -441,9 +298,6 @@ function getProductionBackendUrl(appInstance = null) {
   if (modeInfo.configError) {
     throw new Error(modeInfo.configError);
   }
-  if (modeInfo.isRemote && modeInfo.provider === 'supabase' && modeInfo.supabaseUrl) {
-    return `${modeInfo.supabaseUrl}/functions/v1`;
-  }
   if (modeInfo.isRemote && modeInfo.backendUrl) {
     return modeInfo.backendUrl;
   }
@@ -453,51 +307,23 @@ function getProductionBackendUrl(appInstance = null) {
 }
 
 /**
- * Determines whether MediFlow should run in LOCAL MODE or REMOTE CLINIC MODE
- * (supporting both Supabase Cloud provider and legacy Express CentralBackend).
+ * Determines whether MediFlow should run in REMOTE CLINIC MODE (Express Central Backend)
+ * or LOCAL MODE (offline local SQLite).
  *
  * Precedence:
- *  1. Explicit environment variables (MEDIFLOW_SUPABASE_URL / MEDIFLOW_CENTRAL_BACKEND_URL)
- *  2. Explicit authorized userData override created by MediFlow migration/config workflow
+ *  1. Explicit environment variable (MEDIFLOW_CENTRAL_BACKEND_URL)
+ *  2. Explicit authorized userData override created by MediFlow config workflow
  *     (requires userOverride === true && overrideAuthorizedBy === 'mediflow-dz' && overrideReason)
  *  3. Authoritative packaged configuration in process.resourcesPath/central-backend-config.json
- *     - If an unmarked userData configuration exists with a DIFFERENT target/URL, fail closed
+ *     - If an unmarked userData Express configuration exists with a DIFFERENT URL, fail closed
  *       with an explicit configuration conflict error rather than silently choosing one.
+ *     - Legacy Supabase-only userData files are ignored when a valid packaged/dev Express config exists.
  *  4. Development root central-backend-config.json (only when not packaged)
  */
 function getClinicOperatingMode(appInstance = null) {
   lastConfigError = null;
 
-  // 1. Explicit Supabase environment variables
-  const envSupaUrl = process.env.MEDIFLOW_SUPABASE_URL;
-  const envSupaKey =
-    process.env.MEDIFLOW_SUPABASE_PUBLISHABLE_KEY || process.env.MEDIFLOW_SUPABASE_ANON_KEY;
-  if (envSupaUrl && envSupaUrl.trim() && !isPlaceholderUrl(envSupaUrl)) {
-    try {
-      const normalized = normalizeSupabaseConfig(envSupaUrl, envSupaKey);
-      return {
-        mode: 'remote',
-        isRemote: true,
-        provider: 'supabase',
-        backendUrl: `${normalized.supabaseUrl}/functions/v1`,
-        supabaseUrl: normalized.supabaseUrl,
-        supabasePublishableKey: normalized.supabasePublishableKey,
-        supabaseHostname: extractHostname(normalized.supabaseUrl),
-        configSource: 'environment',
-        isExplicitOverride: false,
-        overrideReason: null,
-        configError: null,
-      };
-    } catch (err) {
-      return buildErrorResult({
-        provider: 'supabase',
-        configSource: 'environment',
-        configError: err.message,
-      });
-    }
-  }
-
-  // 2. Explicit Express central backend env variable
+  // 1. Explicit Express central backend env variable
   const envUrl = process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
   if (envUrl && envUrl.trim()) {
     try {
@@ -507,9 +333,7 @@ function getClinicOperatingMode(appInstance = null) {
         isRemote: true,
         provider: 'express',
         backendUrl: normalized,
-        supabaseUrl: null,
-        supabasePublishableKey: null,
-        supabaseHostname: null,
+        backendHostname: extractHostname(normalized),
         configSource: 'environment',
         isExplicitOverride: false,
         overrideReason: null,
@@ -533,9 +357,9 @@ function getClinicOperatingMode(appInstance = null) {
     ? { exists: false, status: 'missing', locationKind: 'development', configPath: null }
     : inspectConfigFile(devPath, 'development');
 
-  // Security errors & corrupted JSON files always fail closed
+  // Corrupted JSON or invalid Express URLs always fail closed
   for (const entry of [packagedEntry, userEntry, devEntry]) {
-    if (entry.status === 'security_error' || entry.status === 'invalid') {
+    if (entry.status === 'invalid') {
       const sourceLabel =
         entry.locationKind === 'user'
           ? entry.isAuthorizedOverride
@@ -543,7 +367,7 @@ function getClinicOperatingMode(appInstance = null) {
             : 'user'
           : entry.locationKind;
       return buildErrorResult({
-        provider: entry.provider || 'supabase',
+        provider: 'express',
         configSource: sourceLabel,
         isExplicitOverride: Boolean(entry.locationKind === 'user' && entry.isAuthorizedOverride),
         overrideReason: entry.overrideReason || null,
@@ -552,11 +376,27 @@ function getClinicOperatingMode(appInstance = null) {
     }
   }
 
+  // Packaged or development config must never be legacy Supabase-only
+  if (packagedEntry.status === 'legacy_supabase') {
+    return buildErrorResult({
+      provider: 'express',
+      configSource: 'packaged',
+      configError: packagedEntry.configError,
+    });
+  }
+  if (!isPackagedApp && devEntry.status === 'legacy_supabase') {
+    return buildErrorResult({
+      provider: 'express',
+      configSource: 'development',
+      configError: devEntry.configError,
+    });
+  }
+
   const packagedConfigured = isConfiguredEntry(packagedEntry);
   const userConfigured = isConfiguredEntry(userEntry);
   const devConfigured = !isPackagedApp && isConfiguredEntry(devEntry);
 
-  // 3. Packaged configuration exists (authoritative default for packaged production)
+  // 2. Packaged configuration exists (authoritative default for packaged production)
   if (packagedConfigured) {
     if (userConfigured) {
       if (userEntry.isAuthorizedOverride) {
@@ -566,21 +406,21 @@ function getClinicOperatingMode(appInstance = null) {
         return buildResultFromEntry(packagedEntry, 'packaged', false);
       }
       return buildErrorResult({
-        provider: packagedEntry.provider || userEntry.provider || 'supabase',
+        provider: 'express',
         configSource: 'conflict',
         isExplicitOverride: false,
         configError: `Conflit de configuration dans central-backend-config.json : la configuration empaquetée pointe vers ${describeEntryTarget(
           packagedEntry
         )}, tandis qu'une ancienne configuration utilisateur dans userData pointe vers ${describeEntryTarget(
           userEntry
-        )} sans autorisation explicite de remplacement. Utilisez le workflow de configuration/migration MediFlow ou supprimez l'ancien fichier userData/central-backend-config.json.`,
+        )} sans autorisation explicite de remplacement. Utilisez le workflow de configuration MediFlow ou supprimez l'ancien fichier userData/central-backend-config.json.`,
       });
     }
 
     return buildResultFromEntry(packagedEntry, 'packaged', false);
   }
 
-  // 4. No configured packaged resources file: check userData & development configs
+  // 3. No configured packaged resources file: check userData & development configs
   if (userConfigured) {
     if (userEntry.isAuthorizedOverride) {
       return buildResultFromEntry(userEntry, 'user_override', true);
@@ -588,7 +428,7 @@ function getClinicOperatingMode(appInstance = null) {
 
     if (devConfigured && !areEntriesEquivalent(devEntry, userEntry)) {
       return buildErrorResult({
-        provider: devEntry.provider || userEntry.provider || 'supabase',
+        provider: 'express',
         configSource: 'conflict',
         isExplicitOverride: false,
         configError: `Conflit de configuration dans central-backend-config.json : le projet pointe vers ${describeEntryTarget(
@@ -604,12 +444,12 @@ function getClinicOperatingMode(appInstance = null) {
     }
 
     return buildErrorResult({
-      provider: userEntry.provider || 'supabase',
+      provider: 'express',
       configSource: 'user_unverified',
       isExplicitOverride: false,
       configError: `Configuration utilisateur non autorisée détectée dans userData/central-backend-config.json (${describeEntryTarget(
         userEntry
-      )}) sans marqueur de remplacement explicite MediFlow (userOverride). Reconfigurez via le workflow de migration MediFlow ou utilisez un installateur empaqueté valide.`,
+      )}) sans marqueur de remplacement explicite MediFlow (userOverride). Reconfigurez via MediFlow ou utilisez un installateur empaqueté valide.`,
     });
   }
 
@@ -618,24 +458,32 @@ function getClinicOperatingMode(appInstance = null) {
     return buildResultFromEntry(devEntry, devSource, false);
   }
 
+  if (userEntry.status === 'legacy_supabase') {
+    return buildErrorResult({
+      provider: 'express',
+      configSource: 'user',
+      configError: userEntry.configError,
+    });
+  }
+
   if (
     process.env.USE_REMOTE_BACKEND === '1' ||
     process.env.USE_REMOTE_BACKEND === 'true'
   ) {
     return buildErrorResult({
-      provider: 'supabase',
+      provider: 'express',
       configSource: 'missing',
-      configError: "Le backend central de la clinique n'est pas configuré.",
+      configError: "Le backend central Express de la clinique n'est pas configuré.",
     });
   }
 
   const allowLocalOverride = process.env.MEDIFLOW_ALLOW_LOCAL_MODE === '1';
   if (isPackagedApp && !allowLocalOverride) {
     return buildErrorResult({
-      provider: 'supabase',
+      provider: 'express',
       configSource: 'missing',
       configError:
-        "Configuration Supabase manquante dans l'installateur de production. Empaquetez avec MEDIFLOW_SUPABASE_URL et MEDIFLOW_SUPABASE_PUBLISHABLE_KEY (scripts/prepare-supabase-config.cjs).",
+        "Configuration du serveur central Express manquante dans l'installateur de production. Empaquetez avec central-backend-config.json ou MEDIFLOW_CENTRAL_BACKEND_URL (scripts/prepare-central-config.cjs).",
     });
   }
 
@@ -644,9 +492,7 @@ function getClinicOperatingMode(appInstance = null) {
     isRemote: false,
     provider: 'local',
     backendUrl: null,
-    supabaseUrl: null,
-    supabasePublishableKey: null,
-    supabaseHostname: null,
+    backendHostname: null,
     configSource: 'local',
     isExplicitOverride: false,
     overrideReason: null,
@@ -660,8 +506,9 @@ function getSafeConfigDiagnostics(appInstance = null) {
     mode: modeInfo.mode,
     isRemote: modeInfo.isRemote,
     provider: modeInfo.provider || 'local',
-    supabaseHostname:
-      modeInfo.supabaseHostname || extractHostname(modeInfo.supabaseUrl) || null,
+    backendUrl: modeInfo.backendUrl || null,
+    backendHostname:
+      modeInfo.backendHostname || extractHostname(modeInfo.backendUrl) || null,
     configSource: modeInfo.configSource || (modeInfo.isRemote ? 'unknown' : 'local'),
     isExplicitOverride: Boolean(modeInfo.isExplicitOverride),
     overrideReason: modeInfo.overrideReason || null,
@@ -669,13 +516,15 @@ function getSafeConfigDiagnostics(appInstance = null) {
   };
 }
 
-function writeUserSupabaseConfig(
+function writeUserCentralConfig(
   appInstance,
-  { supabaseUrl, supabasePublishableKey, overrideReason = 'mediflow_migration_workflow' }
+  { backendUrl, overrideReason = 'mediflow_central_config_workflow' }
 ) {
-  const normalized = normalizeSupabaseConfig(supabaseUrl, supabasePublishableKey);
+  const normalizedUrl = normalizeBackendUrl(backendUrl);
   if (!appInstance || typeof appInstance.getPath !== 'function') {
-    throw new Error("Répertoire userData indisponible pour écrire la configuration Supabase.");
+    throw new Error(
+      'Répertoire userData indisponible pour écrire la configuration du serveur central.'
+    );
   }
   const targetDir = appInstance.getPath('userData');
   if (!fs.existsSync(targetDir)) {
@@ -684,24 +533,25 @@ function writeUserSupabaseConfig(
   const cleanReason =
     typeof overrideReason === 'string' && overrideReason.trim()
       ? overrideReason.trim()
-      : 'mediflow_migration_workflow';
+      : 'mediflow_central_config_workflow';
   const targetPath = path.join(targetDir, CONFIG_NAME);
   const payload = {
-    provider: 'supabase',
-    supabaseUrl: normalized.supabaseUrl,
-    supabasePublishableKey: normalized.supabasePublishableKey,
+    provider: 'express',
+    backendUrl: normalizedUrl,
     userOverride: true,
     overrideAuthorizedBy: 'mediflow-dz',
     overrideReason: cleanReason,
     configuredAt: new Date().toISOString(),
   };
-  fs.writeFileSync(targetPath, JSON.stringify(payload, null, 2), 'utf8');
+  fs.writeFileSync(targetPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
   return {
     configPath: targetPath,
+    provider: 'express',
+    backendUrl: normalizedUrl,
+    backendHostname: extractHostname(normalizedUrl),
     userOverride: true,
     overrideAuthorizedBy: 'mediflow-dz',
     overrideReason: cleanReason,
-    ...normalized,
   };
 }
 
@@ -717,10 +567,7 @@ module.exports = {
   getSafeConfigDiagnostics,
   getCandidateConfigPaths,
   normalizeBackendUrl,
-  normalizeSupabaseConfig,
-  writeUserSupabaseConfig,
+  writeUserCentralConfig,
   isAuthorizedUserOverride,
   isPlaceholderUrl,
-  isPlaceholderSupabaseKey,
-  isForbiddenSecretKey,
 };

@@ -2141,21 +2141,47 @@ function saveClinicRecord(clinic) {
   if (!dbInstance) return { success: false, error: 'Database not available' };
   try {
     const now = new Date().toISOString();
-    const id = clinic.id || `cln-${Date.now()}`;
+    const id = clinic.id ? String(clinic.id).trim() : `cln-${Date.now()}`;
     const licenseKey = String(clinic.licenseKey || '').trim().toUpperCase();
     const clinicName = String(clinic.clinicName || '').trim();
     const doctorName = String(clinic.doctorName || '').trim();
     const ownerAdminId = clinic.ownerAdminId || 'usr-admin-1';
+    const dataJson = JSON.stringify(clinic);
+
+    const existingById = dbInstance.prepare('SELECT id, owner_admin_id FROM clinics WHERE id = ?').get(id);
+    if (existingById) {
+      dbInstance.prepare(`
+        UPDATE clinics
+        SET license_key = ?,
+            clinic_name = ?,
+            doctor_name = ?,
+            owner_admin_id = COALESCE(NULLIF(?, ''), owner_admin_id),
+            updated_at = ?,
+            data = ?
+        WHERE id = ?
+      `).run(licenseKey, clinicName, doctorName, ownerAdminId, now, dataJson, id);
+      return { success: true, clinicId: id };
+    }
+
+    const existingByKey = licenseKey
+      ? dbInstance.prepare('SELECT id FROM clinics WHERE UPPER(license_key) = ?').get(licenseKey)
+      : null;
+    if (existingByKey) {
+      dbInstance.prepare(`
+        UPDATE clinics
+        SET clinic_name = ?,
+            doctor_name = ?,
+            updated_at = ?,
+            data = ?
+        WHERE id = ?
+      `).run(clinicName, doctorName, now, dataJson, existingByKey.id);
+      return { success: true, clinicId: existingByKey.id };
+    }
 
     dbInstance.prepare(`
       INSERT INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(license_key) DO UPDATE SET
-        clinic_name = excluded.clinic_name,
-        doctor_name = excluded.doctor_name,
-        updated_at = excluded.updated_at,
-        data = excluded.data
-    `).run(id, licenseKey, clinicName, doctorName, ownerAdminId, clinic.createdAt || now, now, JSON.stringify(clinic));
+    `).run(id, licenseKey, clinicName, doctorName, ownerAdminId, clinic.createdAt || now, now, dataJson);
 
     return { success: true, clinicId: id };
   } catch (e) {

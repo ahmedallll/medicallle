@@ -70,13 +70,13 @@ async function performCurrentDeviceReset(deps, payload = {}) {
       };
     }
 
-    if (!modeInfo.isRemote || modeInfo.provider !== 'supabase') {
+    if (!modeInfo.isRemote || modeInfo.provider !== 'express') {
       return {
         success: false,
         statusCode: 400,
         error: ar
-          ? 'تتطلب إعادة التعيين الكاملة وضع السحابة (Supabase) المتصل لحماية بيانات العيادة.'
-          : 'La réinitialisation complète requiert le mode cloud Supabase connecté afin de préserver les données de la clinique.',
+          ? 'تتطلب إعادة التعيين الكاملة الاتصال بالخادم المركزي (Express) لحماية بيانات العيادة.'
+          : 'La réinitialisation complète requiert le mode serveur central Express connecté afin de préserver les données de la clinique.',
       };
     }
 

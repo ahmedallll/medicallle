@@ -585,8 +585,11 @@ async function run() {
     const defaultCfg = getClinicOperatingMode();
     if (prevEnvUrl) process.env.MEDIFLOW_CENTRAL_BACKEND_URL = prevEnvUrl;
     assert(
-      defaultCfg.mode === 'local' && defaultCfg.isRemote === false,
-      'Default root central-backend-config.json preserves LOCAL MODE safely'
+      defaultCfg.mode === 'remote' &&
+        defaultCfg.isRemote === true &&
+        defaultCfg.provider === 'express' &&
+        defaultCfg.backendUrl === 'https://unopened-blast-tackling.ngrok-free.dev/api/central',
+      'Root central-backend-config.json resolves to configured Express Central Backend'
     );
   } finally {
     try {

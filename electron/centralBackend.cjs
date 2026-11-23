@@ -72,6 +72,157 @@ function isValidTestKeyFormat(licenseKey) {
   return true;
 }
 
+function isWorkerDeviceLimitResponse(json, httpStatus = 0) {
+  if (!json || typeof json !== 'object') return false;
+  if (json.isDeviceLimitReached === true || json.deviceLimitReached === true) {
+    return true;
+  }
+  const code = String(json.code || json.errorCode || '').trim().toUpperCase();
+  if (
+    code === 'DEVICE_LIMIT_REACHED' ||
+    code === 'MAX_DEVICES_REACHED' ||
+    code === 'TOO_MANY_DEVICES' ||
+    code === 'SEAT_LIMIT_REACHED'
+  ) {
+    return true;
+  }
+  if (
+    json.valid === false &&
+    typeof json.maxDevices === 'number' &&
+    typeof json.activeDevices === 'number' &&
+    json.maxDevices > 0 &&
+    json.activeDevices >= json.maxDevices
+  ) {
+    const msgForCheck = String(json.error || json.message || '').toLowerCase();
+    const statusVal = String(json.status || json.licenseStatus || '').trim().toLowerCase();
+    const isTerminalStatus = [
+      'revoked',
+      'expired',
+      'suspended',
+      'disabled',
+      'cancelled',
+      'canceled',
+      'blocked',
+      'inactive',
+    ].includes(statusVal);
+    if (!isTerminalStatus && !/revok|révoqu|expir|suspend|disabl|cancel|désactiv|annul/i.test(msgForCheck)) {
+      return true;
+    }
+  }
+  const message = String(json.error || json.message || '');
+  if (
+    /device\s*limit|max(?:imum)?\s*devices?|too\s*many\s*devices?|seat\s*limit|limite\s+d['’]appareils|nombre\s+maximal\s+d['’]appareils|trop\s+d['’]appareils/i.test(
+      message
+    )
+  ) {
+    return true;
+  }
+  if (httpStatus === 409 && /device|appareil|limit|limite|max|seat|poste/i.test(message)) {
+    return true;
+  }
+  return false;
+}
+
+function isWorkerLicenseTerminallyInvalid(remoteRes) {
+  if (!remoteRes || typeof remoteRes !== 'object') return false;
+
+  const statusVal = String(remoteRes.status || remoteRes.licenseStatus || '').trim().toLowerCase();
+  if (
+    statusVal &&
+    [
+      'revoked',
+      'expired',
+      'suspended',
+      'disabled',
+      'cancelled',
+      'canceled',
+      'blocked',
+      'inactive',
+      'invalid',
+    ].includes(statusVal)
+  ) {
+    return true;
+  }
+
+  const expiresCandidate =
+    remoteRes.expiresAt !== undefined ? remoteRes.expiresAt : remoteRes.expiryDate;
+  if (expiresCandidate) {
+    const expMs = parseExpiryTimestamp(expiresCandidate);
+    if (expMs !== null && Date.now() > expMs) {
+      return true;
+    }
+  }
+
+  const code = String(remoteRes.code || remoteRes.errorCode || '').trim().toUpperCase();
+  if (
+    [
+      'LICENSE_REVOKED',
+      'REVOKED',
+      'DEVICE_REVOKED',
+      'LICENSE_EXPIRED',
+      'EXPIRED',
+      'LICENSE_SUSPENDED',
+      'SUSPENDED',
+      'LICENSE_DISABLED',
+      'DISABLED',
+      'LICENSE_INACTIVE',
+      'INACTIVE',
+      'LICENSE_CANCELLED',
+      'LICENSE_CANCELED',
+      'CANCELLED',
+      'CANCELED',
+      'LICENSE_BLOCKED',
+      'BLOCKED',
+      'LICENSE_NOT_FOUND',
+      'INVALID_LICENSE',
+      'INVALID_LICENSE_KEY',
+      'KEY_NOT_FOUND',
+    ].includes(code)
+  ) {
+    return true;
+  }
+
+  // Explicit unknown/unregistered device codes mean the license itself may still be valid and this device needs /activate
+  if (
+    [
+      'DEVICE_NOT_FOUND',
+      'DEVICE_NOT_REGISTERED',
+      'DEVICE_NOT_ACTIVATED',
+      'UNKNOWN_DEVICE',
+      'UNREGISTERED_DEVICE',
+      'DEVICE_MISMATCH',
+      'DEVICE_NOT_BOUND',
+    ].includes(code)
+  ) {
+    return false;
+  }
+
+  // Evaluate strictly against the Worker's own raw error message (never local fallback copy)
+  const rawError = String(remoteRes.rawError || '').trim();
+  if (!rawError) {
+    return false;
+  }
+
+  if (
+    /\b(device|appareil|poste|machine)\b.*\b(not\s+(?:found|registered|activated|bound|recognized|linked)|unknown|unregistered|non\s+(?:enregistr|activ|reconnu)|inconnu)\b/i.test(
+      rawError
+    ) ||
+    /\b(unknown|unregistered)\s+(device|appareil|poste|machine)\b/i.test(rawError)
+  ) {
+    return false;
+  }
+
+  if (
+    /revok|révoqu|expir|suspend|disabl|désactiv|cancel|annul|blocked|bloqu|inactiv|invalid\s+license|licence\s+invalide|license\s+not\s+found|licence\s+(?:introuvable|non\s+trouvée)|key\s+not\s+found|clé\s+(?:invalide|introuvable)/i.test(
+      rawError
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 async function verifyLicenseWithRemoteWorker(licenseKey, deviceId) {
   if (isTestLicenseEnvironment()) {
     if (process.env.MEDIFLOW_TEST_WORKER_STATE === 'unavailable') {
@@ -85,13 +236,19 @@ async function verifyLicenseWithRemoteWorker(licenseKey, deviceId) {
       return {
         valid: false,
         isUnavailable: false,
+        status: process.env.MEDIFLOW_TEST_WORKER_STATE,
         error: 'Clé de licence invalide, expirée ou révoquée.',
       };
     }
     if (isValidTestKeyFormat(licenseKey)) {
       return { valid: true, licenseType: 'lifetime', status: 'active' };
     }
-    return { valid: false, isUnavailable: false, error: 'Clé de licence invalide, expirée ou révoquée.' };
+    return {
+      valid: false,
+      isUnavailable: false,
+      code: 'INVALID_LICENSE_KEY',
+      error: 'Clé de licence invalide, expirée ou révoquée.',
+    };
   }
 
   const WORKER_LICENSE_API =
@@ -111,14 +268,35 @@ async function verifyLicenseWithRemoteWorker(licenseKey, deviceId) {
       return {
         valid: false,
         isUnavailable: true,
+        httpStatus: res.status,
         error: json?.error || 'Service de licence temporairement inaccessible.',
       };
     }
     if (!res.ok || json.valid !== true) {
+      const rawError =
+        typeof json.error === 'string' && json.error.trim()
+          ? json.error.trim()
+          : typeof json.message === 'string' && json.message.trim()
+          ? json.message.trim()
+          : '';
+      const isDeviceLimitReached = isWorkerDeviceLimitResponse(json, res.status);
       return {
         valid: false,
         isUnavailable: false,
-        error: json?.error || 'Clé de licence invalide, expirée ou révoquée.',
+        isDeviceLimitReached,
+        maxDevices: typeof json.maxDevices === 'number' ? json.maxDevices : undefined,
+        activeDevices: typeof json.activeDevices === 'number' ? json.activeDevices : undefined,
+        code: json.code || json.errorCode || undefined,
+        status: json.status || undefined,
+        licenseStatus: json.licenseStatus || undefined,
+        expiresAt: json.expiresAt !== undefined ? json.expiresAt : json.expiryDate,
+        httpStatus: res.status,
+        rawError,
+        error:
+          rawError ||
+          (isDeviceLimitReached
+            ? 'Limite maximale d\'appareils atteinte pour cette licence.'
+            : 'Clé de licence invalide, expirée ou révoquée.'),
       };
     }
     return json;
@@ -144,13 +322,19 @@ async function verifyExistingLicenseWithRemoteWorker(licenseKey, deviceId) {
       return {
         valid: false,
         isUnavailable: false,
+        status: process.env.MEDIFLOW_TEST_WORKER_STATE,
         error: 'Licence invalide, expirée ou révoquée.',
       };
     }
     if (isValidTestKeyFormat(licenseKey)) {
       return { valid: true, licenseType: 'lifetime', status: 'active' };
     }
-    return { valid: false, isUnavailable: false, error: 'Clé de licence invalide, expirée ou révoquée.' };
+    return {
+      valid: false,
+      isUnavailable: false,
+      code: 'INVALID_LICENSE_KEY',
+      error: 'Clé de licence invalide, expirée ou révoquée.',
+    };
   }
 
   const baseUrl =
@@ -173,15 +357,36 @@ async function verifyExistingLicenseWithRemoteWorker(licenseKey, deviceId) {
       return {
         valid: false,
         isUnavailable: true,
+        httpStatus: response.status,
         error: json?.error || 'Impossible de vérifier la licence auprès du serveur officiel.',
       };
     }
 
     if (!response.ok || json.valid !== true) {
+      const rawError =
+        typeof json.error === 'string' && json.error.trim()
+          ? json.error.trim()
+          : typeof json.message === 'string' && json.message.trim()
+          ? json.message.trim()
+          : '';
+      const isDeviceLimitReached = isWorkerDeviceLimitResponse(json, response.status);
       return {
         valid: false,
         isUnavailable: false,
-        error: json?.error || 'Licence invalide, expirée ou révoquée.',
+        isDeviceLimitReached,
+        maxDevices: typeof json.maxDevices === 'number' ? json.maxDevices : undefined,
+        activeDevices: typeof json.activeDevices === 'number' ? json.activeDevices : undefined,
+        code: json.code || json.errorCode || undefined,
+        status: json.status || undefined,
+        licenseStatus: json.licenseStatus || undefined,
+        expiresAt: json.expiresAt !== undefined ? json.expiresAt : json.expiryDate,
+        httpStatus: response.status,
+        rawError,
+        error:
+          rawError ||
+          (isDeviceLimitReached
+            ? 'Limite maximale d\'appareils atteinte pour cette licence.'
+            : 'Licence invalide, expirée ou révoquée.'),
       };
     }
 
@@ -593,6 +798,9 @@ class CentralBackend {
         return {
           success: false,
           valid: false,
+          isDeviceLimitReached: Boolean(remoteRes.isDeviceLimitReached),
+          maxDevices: remoteRes.maxDevices,
+          activeDevices: remoteRes.activeDevices,
           error: remoteRes.error || 'Licence invalide, expirée ou révoquée.',
         };
       }
@@ -679,6 +887,9 @@ class CentralBackend {
       return {
         success: false,
         valid: false,
+        isDeviceLimitReached: Boolean(remoteRes.isDeviceLimitReached),
+        maxDevices: remoteRes.maxDevices,
+        activeDevices: remoteRes.activeDevices,
         error: remoteRes.error || 'Licence invalide, expirée ou révoquée.',
       };
     }
@@ -804,7 +1015,13 @@ class CentralBackend {
       let remoteRes = null;
       if (existingTokenRow && new Date(existingTokenRow.expires_at).getTime() > Date.now()) {
         remoteRes = await verifyExistingLicenseWithRemoteWorker(cleanKey, cleanDevId);
-        if (remoteRes && remoteRes.valid === false && !remoteRes.isUnavailable) {
+        if (
+          remoteRes &&
+          remoteRes.valid === false &&
+          !remoteRes.isUnavailable &&
+          !remoteRes.isDeviceLimitReached &&
+          !isWorkerLicenseTerminallyInvalid(remoteRes)
+        ) {
           remoteRes = await verifyLicenseWithRemoteWorker(cleanKey, cleanDevId);
         }
       } else {
@@ -816,6 +1033,9 @@ class CentralBackend {
           success: false,
           valid: false,
           isUnavailable: Boolean(remoteRes?.isUnavailable),
+          isDeviceLimitReached: Boolean(remoteRes?.isDeviceLimitReached),
+          maxDevices: remoteRes?.maxDevices,
+          activeDevices: remoteRes?.activeDevices,
           error: remoteRes?.error || 'Licence invalide, non reconnue ou service de licence inaccessible.',
         };
       }
@@ -860,7 +1080,7 @@ class CentralBackend {
       };
     }
 
-    // Existing clinic: check if this device was revoked
+    // Existing clinic: check if this device was revoked first (never call Worker /activate for revoked devices)
     if (this.isDeviceRevoked(clinic.id, cleanDevId)) {
       return {
         success: false,
@@ -877,14 +1097,78 @@ class CentralBackend {
 
     const activeDeviceRow = this.getActiveDeviceRow(clinic.id, cleanDevId);
 
-    // Revalidate existing clinic license with remote worker using /verify
-    const remoteRes = await verifyExistingLicenseWithRemoteWorker(cleanKey, cleanDevId);
-    if (remoteRes && remoteRes.valid === false && !remoteRes.isUnavailable) {
-      return {
-        success: false,
-        valid: false,
-        error: remoteRes.error || 'Cette licence a expiré ou a été révoquée.',
-      };
+    // Step 1: Always check via read-only /verify first
+    let remoteRes = await verifyExistingLicenseWithRemoteWorker(cleanKey, cleanDevId);
+
+    if (remoteRes && remoteRes.isUnavailable) {
+      if (!activeDeviceRow) {
+        return {
+          success: false,
+          valid: false,
+          isUnavailable: true,
+          error:
+            remoteRes?.error ||
+            'Impossible de vérifier la licence auprès du serveur officiel. Connexion Internet requise pour autoriser ce poste.',
+        };
+      }
+    } else if (remoteRes && remoteRes.valid === false) {
+      if (remoteRes.isDeviceLimitReached) {
+        return {
+          success: false,
+          valid: false,
+          isDeviceLimitReached: true,
+          maxDevices: remoteRes.maxDevices,
+          activeDevices: remoteRes.activeDevices,
+          error: remoteRes.error || 'Limite maximale d\'appareils atteinte pour cette licence.',
+        };
+      }
+
+      if (isWorkerLicenseTerminallyInvalid(remoteRes)) {
+        return {
+          success: false,
+          valid: false,
+          error: remoteRes.error || 'Cette licence est invalide, suspendue, expirée ou révoquée.',
+        };
+      }
+
+      if (parsedSettings.licenseExpiresAt) {
+        const localExpMs = parseExpiryTimestamp(parsedSettings.licenseExpiresAt);
+        if (localExpMs !== null && Date.now() > localExpMs) {
+          return {
+            success: false,
+            valid: false,
+            error: 'Cette licence a expiré.',
+          };
+        }
+      }
+
+      // Unknown / unactivated device on a valid license: activate via /activate
+      const activationRes = await verifyLicenseWithRemoteWorker(cleanKey, cleanDevId);
+      if (!activationRes || activationRes.valid !== true) {
+        return {
+          success: false,
+          valid: false,
+          isUnavailable: Boolean(activationRes?.isUnavailable),
+          isDeviceLimitReached: Boolean(activationRes?.isDeviceLimitReached),
+          maxDevices: activationRes?.maxDevices,
+          activeDevices: activationRes?.activeDevices,
+          error:
+            activationRes?.error ||
+            'Impossible d\'activer ce poste pour cette licence.',
+        };
+      }
+      remoteRes = activationRes;
+    } else if (!remoteRes || remoteRes.valid !== true) {
+      if (!activeDeviceRow) {
+        return {
+          success: false,
+          valid: false,
+          isUnavailable: Boolean(remoteRes?.isUnavailable),
+          error:
+            remoteRes?.error ||
+            'Impossible de vérifier la licence auprès du serveur officiel. Connexion Internet requise pour autoriser ce poste.',
+        };
+      }
     }
 
     const storedLicenseType =
@@ -904,7 +1188,8 @@ class CentralBackend {
         : (parsedSettings.licenseExpiresAt || null);
 
     if (!remoteRes || remoteRes.valid !== true) {
-      // Strictly reject newly joining or unauthorized devices when Worker verification is unavailable
+      // Strictly reject newly joining or unauthorized devices when Worker verification is unavailable;
+      // allow already-registered devices only within 24h offline grace.
       const grace = this.evaluateDeviceOfflineGrace(activeDeviceRow, storedExpiresAt);
       if (!grace.allowed) {
         return {
@@ -943,6 +1228,8 @@ class CentralBackend {
       isOfflineGrace: Boolean(remoteRes?.isUnavailable),
       isExistingClinic: true,
       isNewClinic: false,
+      isDeviceRegistered: Boolean(activeDeviceRow),
+      requiresClinicSetup: false,
       requiresEmployeeLogin: true,
       clinic: {
         id: clinic.id,
@@ -1180,7 +1467,7 @@ class CentralBackend {
     };
   }
 
-  authorizeDevice({ licenseKey, deviceId, username, password, deviceName }) {
+  async authorizeDevice({ licenseKey, deviceId, username, password, deviceName }) {
     const cleanKey = String(licenseKey || '').trim().toUpperCase();
     const cleanUser = String(username || '').trim().toLowerCase();
     const cleanDevId = String(deviceId || '').trim();
@@ -1231,11 +1518,72 @@ class CentralBackend {
       return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
     }
 
+    // Verify this device's activation status via read-only /verify (NEVER call /activate here).
+    // This prevents unauthorized or over-limit devices (e.g. PC4) from bypassing /license/activate.
+    const activeDeviceRow = this.getActiveDeviceRow(clinic.id, cleanDevId);
+    const remoteRes = await verifyExistingLicenseWithRemoteWorker(cleanKey, cleanDevId);
+
+    if (remoteRes && remoteRes.valid === false && !remoteRes.isUnavailable) {
+      return {
+        success: false,
+        isDeviceLimitReached: Boolean(remoteRes.isDeviceLimitReached),
+        maxDevices: remoteRes.maxDevices,
+        activeDevices: remoteRes.activeDevices,
+        error:
+          remoteRes.error ||
+          'Cet appareil n\'est pas autorisé pour cette licence. Veuillez d\'abord activer la licence sur cet ordinateur.',
+      };
+    }
+
+    const storedLicenseType =
+      remoteRes?.licenseType ||
+      remoteRes?.type ||
+      parsedSettings.licenseType ||
+      null;
+    const storedStatus =
+      remoteRes?.status ||
+      parsedSettings.licenseStatus ||
+      'active';
+    const storedExpiresAt =
+      remoteRes?.expiresAt !== undefined
+        ? remoteRes.expiresAt
+        : remoteRes?.expiryDate !== undefined
+        ? remoteRes.expiryDate
+        : (parsedSettings.licenseExpiresAt || null);
+
+    let offlineGraceVerifiedAt = null;
+    if (!remoteRes || remoteRes.valid !== true) {
+      const grace = this.evaluateDeviceOfflineGrace(activeDeviceRow, storedExpiresAt);
+      if (!grace.allowed) {
+        return {
+          success: false,
+          isUnavailable: Boolean(remoteRes?.isUnavailable),
+          isOfflineGraceExpired: Boolean(grace.isOfflineGraceExpired),
+          error:
+            grace.error ||
+            remoteRes?.error ||
+            'Impossible de vérifier la licence auprès du serveur officiel.',
+        };
+      }
+      offlineGraceVerifiedAt = grace.lastVerifiedAt;
+    }
+
+    if (storedExpiresAt) {
+      const expMs = parseExpiryTimestamp(storedExpiresAt);
+      if (expMs !== null && Date.now() > expMs) {
+        return {
+          success: false,
+          error: 'Cette licence a expiré.',
+        };
+      }
+    }
+
     const now = new Date().toISOString();
+    const verifiedAtIso = remoteRes?.valid === true ? now : null;
     const sessionToken = `sess_cen_${crypto.randomBytes(32).toString('hex')}`;
 
     const tx = this.db.transaction(() => {
-      // Register or update device
+      // Register or update device in SQLite after valid employee authentication & Worker /verify
       this.db.prepare(`
         INSERT INTO central_devices (id, clinic_id, device_id, user_id, device_name, registered_at, last_activity_at, last_verified_at, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
@@ -1245,7 +1593,7 @@ class CentralBackend {
           last_activity_at = excluded.last_activity_at,
           last_verified_at = COALESCE(excluded.last_verified_at, central_devices.last_verified_at),
           status = 'active'
-      `).run(`dev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`, clinic.id, cleanDevId, userRow.id, cleanDevName, now, now, now, now);
+      `).run(`dev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`, clinic.id, cleanDevId, userRow.id, cleanDevName, now, now, verifiedAtIso, now);
 
       // Session
       this.db.prepare(`
@@ -1293,12 +1641,12 @@ class CentralBackend {
 
     const licenseDataPayload = {
       licenseKey: cleanKey,
-      licenseType: parsedSettings.licenseType || null,
-      status: parsedSettings.licenseStatus || 'active',
+      licenseType: storedLicenseType,
+      status: storedStatus,
       activatedAt: clinic.created_at,
-      expiresAt: parsedSettings.licenseExpiresAt || null,
+      expiresAt: storedExpiresAt,
       deviceId: cleanDevId,
-      lastVerifiedAt: Date.now(),
+      lastVerifiedAt: remoteRes?.valid === true ? Date.now() : (offlineGraceVerifiedAt || Date.now()),
     };
 
     if (mustChangePassword) {
@@ -2199,8 +2547,8 @@ class CentralBackend {
     });
 
     // Employee login and device authorization (Second activation & remote login)
-    router.post('/devices/authorize', (req, res) => {
-      const result = this.authorizeDevice(req.body || {});
+    router.post('/devices/authorize', async (req, res) => {
+      const result = await this.authorizeDevice(req.body || {});
       res.json(result);
     });
 

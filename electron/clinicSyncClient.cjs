@@ -190,15 +190,52 @@ class ClinicSyncClient {
     try {
       const db = this.localDatabase.getDbInstance();
       if (!db) return null;
-      const row = db.prepare('SELECT license_key, clinic_name FROM clinics LIMIT 1').get();
-      if (row && row.license_key) {
+      const row = db.prepare('SELECT id, license_key, clinic_name FROM clinics LIMIT 1').get();
+      if (row && (row.id || row.license_key)) {
         return {
-          licenseKey: String(row.license_key).trim().toUpperCase(),
+          id: row.id ? String(row.id).trim() : null,
+          licenseKey: row.license_key ? String(row.license_key).trim().toUpperCase() : null,
           clinicName: row.clinic_name || null,
         };
       }
     } catch {}
     return null;
+  }
+
+  validateClinicIdentity(boundClinic, remoteClinic) {
+    if (!boundClinic) {
+      return { matched: true };
+    }
+
+    const localClinicId = typeof boundClinic.id === 'string' ? boundClinic.id.trim() : '';
+    const remoteClinicId = typeof remoteClinic?.id === 'string' ? remoteClinic.id.trim() : '';
+    const clinicLabel = boundClinic.clinicName || localClinicId || boundClinic.licenseKey || 'clinique locale';
+
+    if (!remoteClinicId) {
+      return {
+        matched: false,
+        isDifferentClinicConflict: true,
+        error: `Impossible de vérifier l'identité de la clinique auprès du serveur central pour « ${clinicLabel} » (identifiant de clinique manquant). Par sécurité, la base de données locale existante a été protégée.`,
+      };
+    }
+
+    if (!localClinicId) {
+      return {
+        matched: false,
+        isDifferentClinicConflict: true,
+        error: `Identifiant local de clinique manquant ou invalide pour « ${clinicLabel} ». Par sécurité, la base de données locale existante n'a pas été modifiée.`,
+      };
+    }
+
+    if (localClinicId !== remoteClinicId) {
+      return {
+        matched: false,
+        isDifferentClinicConflict: true,
+        error: `La base de données locale de cet ordinateur est déjà associée à une autre clinique (${clinicLabel}). Pour protéger vos dossiers patients contre tout écrasement ou fusion silencieuse, veuillez utiliser un profil ou répertoire de données isolé (USER_DATA_DIR) pour tester une autre clinique.`,
+      };
+    }
+
+    return { matched: true };
   }
 
   persistLocalClinicRecord(clinic, licenseKeyFallback = null) {
@@ -338,6 +375,8 @@ class ClinicSyncClient {
     const postData = body ? JSON.stringify(body) : '';
     const headers = {
       'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'ngrok-skip-browser-warning': 'true',
       'X-Device-Id': this.deviceId,
     };
     if (method !== 'GET' && method !== 'HEAD') {
@@ -404,14 +443,15 @@ class ClinicSyncClient {
     }
 
     // Protect existing clinic data if local SQLite already belongs to a different registered clinic
-    if (res && res.valid && res.isExistingClinic) {
+    if (res && res.valid && (res.isExistingClinic || res.clinic)) {
       const boundClinic = this.getLocalBoundClinic();
-      if (boundClinic && boundClinic.licenseKey && boundClinic.licenseKey !== cleanKey) {
+      const identityCheck = this.validateClinicIdentity(boundClinic, res.clinic);
+      if (!identityCheck.matched) {
         return {
           success: false,
           valid: false,
           isDifferentClinicConflict: true,
-          error: `La base de données locale de cet ordinateur est déjà associée à une autre clinique (${boundClinic.clinicName || boundClinic.licenseKey}). Pour protéger vos dossiers patients contre tout écrasement, veuillez utiliser un profil isolé.`,
+          error: identityCheck.error,
         };
       }
     }
@@ -461,31 +501,43 @@ class ClinicSyncClient {
 
   async authorizeDevice(credentials) {
     const incomingKey = String(credentials?.licenseKey || '').trim().toUpperCase();
+
+    // Authenticate against the central backend first; never reject beforehand solely because license keys differ
+    const res = await this.makeRequest('/devices/authorize', 'POST', {
+      ...credentials,
+      deviceId: credentials?.deviceId || this.deviceId,
+    });
+
+    if (!res || !res.success) {
+      return res;
+    }
+
     if (this.localDatabase && !credentials?.allowClinicReplace) {
       const boundClinic = this.getLocalBoundClinic();
-      if (boundClinic && incomingKey && boundClinic.licenseKey !== incomingKey) {
+      const identityCheck = this.validateClinicIdentity(boundClinic, res.clinic);
+      if (!identityCheck.matched) {
+        if (res.token) {
+          await this.makeRequest('/logout', 'POST', { token: res.token }, res.token).catch(() => {});
+        }
         return {
           success: false,
           isDifferentClinicConflict: true,
-          error: `La base de données locale de cet ordinateur est déjà associée à une autre clinique (${boundClinic.clinicName || boundClinic.licenseKey}). Pour protéger vos dossiers patients contre tout écrasement ou fusion silencieuse, veuillez utiliser un profil ou répertoire de données isolé (USER_DATA_DIR) pour tester une autre clinique.`,
+          error: identityCheck.error,
         };
       }
     }
 
-    const res = await this.makeRequest('/devices/authorize', 'POST', {
-      ...credentials,
-      deviceId: credentials.deviceId || this.deviceId,
-    });
-    if (res.success && res.databaseData) {
+    if (res.databaseData) {
       this.localDatabase.saveDatabase(res.databaseData);
-      this.persistLocalClinicRecord(res.clinic, incomingKey);
-      this.currentSession = { token: res.token, user: res.user, clinic: res.clinic };
-      if (Number.isInteger(res.version)) {
-        this.setCentralSyncVersion(res.version);
-      } else {
-        this.setCentralSyncVersion(1);
-      }
     }
+    this.persistLocalClinicRecord(res.clinic, incomingKey);
+    this.currentSession = { token: res.token, user: res.user, clinic: res.clinic };
+    if (Number.isInteger(res.version)) {
+      this.setCentralSyncVersion(res.version);
+    } else {
+      this.setCentralSyncVersion(1);
+    }
+
     return res;
   }
 
