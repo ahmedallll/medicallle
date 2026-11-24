@@ -238,10 +238,23 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, Record<Permission, boole
   ]),
 };
 
+export type EditionScope = 'SINGLE_USER' | 'MULTI_USER';
+
+export const MULTI_USER_ONLY_PERMISSIONS: ReadonlySet<Permission> = new Set([
+  'users.view',
+  'users.create',
+  'users.change_role',
+  'users.manage_permissions',
+  'users.toggle_active',
+  'users.reset_password',
+  'users.delete',
+]);
+
 export interface ActorPermissionsContext {
   role: UserRole;
   permissions?: PermissionMap | null;
   effectivePermissions?: Record<string, boolean> | null;
+  clinicEdition?: EditionScope | null;
 }
 
 export function isValidRole(role: unknown): role is UserRole {
@@ -300,6 +313,11 @@ export function resolveEffectivePermissions(
     resolved['users.manage_permissions'] = true;
     resolved['settings.view'] = true;
   }
+  if (typeof roleOrActor === 'object' && roleOrActor.clinicEdition === 'SINGLE_USER') {
+    for (const perm of MULTI_USER_ONLY_PERMISSIONS) {
+      resolved[perm] = false;
+    }
+  }
   return resolved;
 }
 
@@ -308,6 +326,13 @@ export function hasPermission(
   permission: Permission
 ): boolean {
   if (!actor) return false;
+  if (
+    typeof actor === 'object' &&
+    actor.clinicEdition === 'SINGLE_USER' &&
+    MULTI_USER_ONLY_PERMISSIONS.has(permission)
+  ) {
+    return false;
+  }
   if (
     typeof actor === 'object' &&
     actor.effectivePermissions &&

@@ -6,6 +6,7 @@ import {
   parsePermissionsJson,
   resolveEffectivePermissions,
 } from './permissions.ts';
+import { type ProductEdition, normalizeProductEdition } from './licenseWorker.ts';
 
 export interface AuthenticatedClinicContext {
   jwt: string;
@@ -13,6 +14,7 @@ export interface AuthenticatedClinicContext {
   authUserId: string;
   memberId: string;
   clinicId: string;
+  clinicEdition: ProductEdition;
   username: string;
   displayName: string;
   role: UserRole;
@@ -357,17 +359,36 @@ export async function resolveAuthenticatedContext(
   }
 
   let isClinicOwner = false;
+  let clinicEdition: ProductEdition = 'MULTI_USER';
+  let ownerAdminUserId: string | null = null;
   try {
-    const { data: clinicOwnerRow } = await supabaseAdmin
+    const { data: clinicRow, error: clinicErr } = await supabaseAdmin
       .from('clinics')
-      .select('owner_admin_user_id')
+      .select('owner_admin_user_id, edition')
       .eq('id', member.clinic_id)
       .maybeSingle();
-    if (clinicOwnerRow?.owner_admin_user_id) {
-      isClinicOwner = clinicOwnerRow.owner_admin_user_id === member.id;
+    if (clinicErr) {
+      return {
+        valid: false,
+        statusCode: 503,
+        error: "Impossible de vérifier l'édition commerciale de la clinique.",
+      };
+    }
+    if (clinicRow) {
+      clinicEdition = normalizeProductEdition((clinicRow as Record<string, unknown>).edition);
+      ownerAdminUserId = clinicRow.owner_admin_user_id
+        ? String(clinicRow.owner_admin_user_id)
+        : null;
+      if (ownerAdminUserId) {
+        isClinicOwner = ownerAdminUserId === member.id;
+      }
     }
   } catch {
-    isClinicOwner = false;
+    return {
+      valid: false,
+      statusCode: 503,
+      error: "Impossible de vérifier l'édition commerciale de la clinique.",
+    };
   }
 
   const rawPerms =
@@ -380,7 +401,26 @@ export async function resolveAuthenticatedContext(
     member.role === 'ADMIN' || member.role === 'DOCTOR' || member.role === 'SECRETARY'
       ? member.role
       : 'SECRETARY';
-  const effectivePermissions = resolveEffectivePermissions(role, permissions);
+
+  if (clinicEdition === 'SINGLE_USER') {
+    const isAllowedSoloOwner = ownerAdminUserId
+      ? member.id === ownerAdminUserId
+      : role === 'ADMIN';
+    if (!isAllowedSoloOwner) {
+      return {
+        valid: false,
+        statusCode: 403,
+        error:
+          'Cette licence MediFlow DZ SOLO (mono-utilisateur) autorise uniquement le compte propriétaire principal.',
+      };
+    }
+  }
+
+  const effectivePermissions = resolveEffectivePermissions({
+    role,
+    permissions,
+    clinicEdition,
+  });
 
   return {
     valid: true,
@@ -390,6 +430,7 @@ export async function resolveAuthenticatedContext(
       authUserId,
       memberId: member.id,
       clinicId: member.clinic_id,
+      clinicEdition,
       username: member.username,
       displayName: member.display_name,
       role,

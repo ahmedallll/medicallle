@@ -23,6 +23,8 @@ import { LanguageFlag } from './FlagIcons';
 import { MediFlowLogo } from './MediFlowLogo';
 import logoImg from '../../assets/logo.webp';
 import { AuthService } from '../../services/authService';
+import type { ProductEdition } from '../../types';
+import { getEditionCommercialName, isSoloEdition as checkIsSoloEdition } from '../../config/brand';
 
 export interface StartupSplashScreenProps {
   // Initialization state
@@ -39,6 +41,8 @@ export interface StartupSplashScreenProps {
   onActivate?: (key: string) => Promise<{
     success: boolean;
     error?: string;
+    edition?: ProductEdition;
+    editionName?: string;
     isExistingClinic?: boolean;
     requiresEmployeeLogin?: boolean;
     isRevoked?: boolean;
@@ -53,7 +57,14 @@ export interface StartupSplashScreenProps {
   showActivationWelcome?: boolean;
 
   // Multi-Device & Existing Clinic Authentication
-  existingClinicActivation?: { clinicName: string; doctorName?: string; licenseKey: string } | null;
+  existingClinicActivation?: {
+    clinicName: string;
+    doctorName?: string;
+    licenseKey: string;
+    edition?: ProductEdition;
+    editionName?: string;
+    maxDevices?: number | null;
+  } | null;
   onAuthorizeClinicDevice?: (credentials: { username: string; password: string }) => Promise<{
     success: boolean;
     isDifferentClinicConflict?: boolean;
@@ -94,6 +105,9 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
     clinicName: string;
     doctorName?: string;
     licenseKey: string;
+    edition?: ProductEdition;
+    editionName?: string;
+    maxDevices?: number | null;
   } | null>(existingClinicActivation || null);
 
   const [staffUsername, setStaffUsername] = useState('');
@@ -279,6 +293,9 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
           clinicName: res.clinic.clinicName,
           doctorName: res.clinic.doctorName,
           licenseKey: cleanKey,
+          edition: res.edition || res.clinic.edition,
+          editionName: res.editionName || res.clinic.editionName,
+          maxDevices: res.maxDevices ?? res.clinic.maxDevices,
         });
         setLocalError(null);
         setIsConflictDetected(false);
@@ -539,6 +556,12 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
                           {activeExistingClinic.doctorName}
                         </p>
                       )}
+                      <span
+                        data-testid="existing-clinic-edition-badge"
+                        className="inline-block mt-1.5 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#1265F4] text-[10px] font-bold"
+                      >
+                        {activeExistingClinic.editionName || getEditionCommercialName(activeExistingClinic.edition)}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -551,9 +574,13 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
                     : 'Cette licence est déjà associée à une clinique.'}
                 </h1>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  {language === 'ar'
-                    ? 'إذا كنت موظفاً تمت إضافتك من طرف مسؤول العيادة، يرجى تسجيل الدخول باستخدام معلومات الحساب التي تم تزويدك بها.'
-                    : "Si vous êtes un membre du personnel autorisé, veuillez vous connecter avec les identifiants fournis par l'administrateur."}
+                  {checkIsSoloEdition(activeExistingClinic.edition)
+                    ? (language === 'ar'
+                      ? 'إصدار MediFlow DZ SOLO مخصص للمالك فقط. يرجى تسجيل الدخول بحساب المالك/المشرف لتصريح هذا الجهاز.'
+                      : 'Cette licence est en édition SOLO (mono-utilisateur). Connectez-vous uniquement avec le compte propriétaire/administrateur pour autoriser ce poste.')
+                    : (language === 'ar'
+                      ? 'إذا كنت موظفاً تمت إضافتك من طرف مسؤول العيادة، يرجى تسجيل الدخول باستخدام معلومات الحساب التي تم تزويدك بها.'
+                      : "Si vous êtes un membre du personnel autorisé, veuillez vous connecter avec les identifiants fournis par l'administrateur.")}
                 </p>
               </div>
             </div>
@@ -562,12 +589,18 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
             <div className="md:col-span-7 bg-white p-6 sm:p-7 lg:p-8 flex flex-col justify-center">
               <div className="mb-5 text-start">
                 <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-                  {language === 'ar' ? 'تسجيل دخول الموظفين' : 'Connexion du personnel'}
+                  {checkIsSoloEdition(activeExistingClinic.edition)
+                    ? (language === 'ar' ? 'تسجيل دخول المالك (SOLO)' : 'Connexion du propriétaire (SOLO)')
+                    : (language === 'ar' ? 'تسجيل دخول الموظفين' : 'Connexion du personnel')}
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  {language === 'ar'
-                    ? 'دخول المسؤول أو الطبيب أو السكرتير إلى مساحة عمل العيادة'
-                    : 'Accès Administrateur, Médecin ou Secrétaire'}
+                  {checkIsSoloEdition(activeExistingClinic.edition)
+                    ? (language === 'ar'
+                      ? 'حساب المالك / المسؤول الوحيد المصرح له على هذه الرخصة'
+                      : 'Accès exclusif au compte propriétaire/administrateur')
+                    : (language === 'ar'
+                      ? 'دخول المسؤول أو الطبيب أو السكرتير إلى مساحة عمل العيادة'
+                      : 'Accès Administrateur, Médecin ou Secrétaire')}
                 </p>
               </div>
 

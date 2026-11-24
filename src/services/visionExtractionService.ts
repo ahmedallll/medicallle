@@ -119,7 +119,7 @@ export const CATEGORY_DEFINITIONS: Record<ListCategory, CategoryDefinition> = {
       { key: 'date', labelFr: 'Date', labelAr: 'التاريخ', type: 'date', required: true },
       { key: 'medicationName', labelFr: 'Médicament', labelAr: 'الدواء', type: 'text', required: true },
       { key: 'dci', labelFr: 'DCI', labelAr: 'الاسم العلمي', type: 'text' },
-      { key: 'dosage', labelFr: 'Dosage', labelAr: 'الجرعة', type: 'text' },
+      { key: 'dosage', labelFr: 'Dosage', labelAr: 'الجرعة', type: 'text', required: true },
       { key: 'form', labelFr: 'Forme', labelAr: 'الشكل الصيدلاني', type: 'text' },
       { key: 'quantity', labelFr: 'Quantité', labelAr: 'الكمية', type: 'text' },
       { key: 'posology', labelFr: 'Posologie', labelAr: 'طريقة الاستعمال', type: 'text' },
@@ -210,10 +210,12 @@ export interface ExtractedRecordRow {
   _rowId: string;
   _selected: boolean;
   _uncertainFields: string[];
+  _deterministicUncertainFields?: string[];
   _aiUncertainFields?: string[];
   _ocrUncertainFields?: string[];
   _editedFields?: string[];
   _uncertainSnapshot?: Record<string, string>;
+  _confirmedByUser?: boolean;
   _sourcePage?: number;
   _sourceRowNumber?: number;
   _isDuplicate?: boolean;
@@ -2185,7 +2187,7 @@ export class VisionExtractionService {
       return { normalized: '', valid: false };
     }
     const clean = normalizeArabicDigits(rawInput).trim().replace(/[hH]/, ':');
-    const match = clean.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    const match = clean.match(/^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
     if (!match) {
       return { normalized: clean, valid: false };
     }
@@ -3090,12 +3092,14 @@ export class VisionExtractionService {
     category: ListCategory,
     rowsInput: any[],
     existingDbInput?: DatabaseSchema,
-    isInitialExtraction = false
+    isInitialExtraction = false,
+    options?: { preserveInputText?: boolean }
   ): ExtractionResult {
     const schema = CATEGORY_DEFINITIONS[category];
     const existingDb = existingDbInput || StorageRepository.getDatabase();
     const existingPatients = (existingDb.patients || []).filter((p) => !p.archived);
     const schemaKeys = new Set(schema.fields.map((f) => f.key));
+    const textFieldKeys = new Set(schema.fields.filter((f) => f.type === 'text').map((f) => f.key));
 
     const seenBatchSignatures = new Set<string>();
     const seenBatchRefs = new Set<string>();
@@ -3115,6 +3119,23 @@ export class VisionExtractionService {
       const editedFields = new Set<string>(Array.isArray(raw._editedFields) ? raw._editedFields : []);
       const prevSnapshot: Record<string, string> =
         raw._uncertainSnapshot && typeof raw._uncertainSnapshot === 'object' ? { ...raw._uncertainSnapshot } : {};
+
+      // When user explicitly fixes either patientName or patientReference and patient resolves cleanly,
+      // clear AI/OCR doubt on the partner field and fill missing patientName when matched by reference.
+      if (patientMatch?.status === 'matched' && patientMatch.patient) {
+        if (editedFields.has('patientName')) {
+          editedFields.add('patientReference');
+          if (!editedFields.has('patientReference') || !rowData.patientReference) {
+            rowData.patientReference = patientMatch.patient.reference;
+          }
+        }
+        if (editedFields.has('patientReference')) {
+          editedFields.add('patientName');
+          if (!rowData.patientName) {
+            rowData.patientName = `${patientMatch.patient.lastName} ${patientMatch.patient.firstName}`.trim();
+          }
+        }
+      }
 
       const initialAiUncertain: string[] = isInitialExtraction
         ? Array.isArray(raw._aiUncertainFields)
@@ -3147,6 +3168,7 @@ export class VisionExtractionService {
           .filter((k) => schemaKeys.has(k))
           .filter((k) => {
             if (isInitialExtraction) return true;
+            if (raw._confirmedByUser === true) return false;
             if (editedFields.has(k)) return false;
             // Also detect direct value edits even if caller did not maintain _editedFields
             const currentVal = String(rowData[k] ?? '');
@@ -3205,6 +3227,16 @@ export class VisionExtractionService {
         if (phoneNorm) seenBatchPhones.add(phoneNorm);
       }
 
+      // Preserve raw typing buffer (e.g., trailing spaces while typing multi-word names/descriptions)
+      const displayRowData: Record<string, any> = { ...rowData };
+      if (!isInitialExtraction && options?.preserveInputText) {
+        for (const k of textFieldKeys) {
+          if (typeof raw[k] === 'string' && editedFields.has(k) && raw[k].trim() === String(rowData[k] ?? '')) {
+            displayRowData[k] = raw[k];
+          }
+        }
+      }
+
       // Incomplete / AI-flagged uncertain rows are ALWAYS unchecked (_selected: false)
       let selected = true;
       if (mergedUncertainFields.length > 0) {
@@ -3227,10 +3259,12 @@ export class VisionExtractionService {
         _rowId: raw._rowId || `row-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
         _selected: selected,
         _uncertainFields: mergedUncertainFields,
+        _deterministicUncertainFields: deterministicUncertain,
         _aiUncertainFields: remainingAiUncertain,
         _ocrUncertainFields: remainingOcrUncertain,
         _editedFields: Array.from(editedFields),
         _uncertainSnapshot: prevSnapshot,
+        _confirmedByUser: Boolean(raw._confirmedByUser),
         _sourcePage: raw._sourcePage,
         _sourceRowNumber: raw._sourceRowNumber,
         _isDuplicate: isDuplicate,
@@ -3238,7 +3272,7 @@ export class VisionExtractionService {
         _patientMatchStatus: patientMatch?.status,
         _patientMatchReason: patientMatch?.reason,
         _matchedPatientId: patientMatch?.patient?.id,
-        ...rowData,
+        ...displayRowData,
       };
     });
 
@@ -3263,6 +3297,92 @@ export class VisionExtractionService {
       summaryMessage,
       tableFound: true,
     };
+  }
+
+  /**
+   * Marks a specific AI/OCR-doubted field on a row as verified by the user without requiring
+   * text modification when the extracted value is already accurate. Deterministic rules still apply.
+   */
+  public static confirmFieldAsVerified(
+    category: ListCategory,
+    rowsInput: ExtractedRecordRow[],
+    rowId: string,
+    fieldKey: string,
+    existingDbInput?: DatabaseSchema
+  ): ExtractionResult {
+    const updatedRows = rowsInput.map((row) => {
+      if (row._rowId !== rowId) return row;
+      const nextEdited = Array.from(new Set([...(row._editedFields || []), fieldKey]));
+      return {
+        ...row,
+        _editedFields: nextEdited,
+      };
+    });
+    return this.recalculateRowValidationAndDuplicates(category, updatedRows, existingDbInput, false);
+  }
+
+  /**
+   * Confirms all AI/OCR-doubted fields on a row as visually verified by the user (for example when
+   * the user inspects an uncertain row and sees the extracted values are already correct).
+   * Rows with remaining deterministic errors (missing required fields, invalid format, unresolved patient)
+   * stay flagged until those fields are corrected.
+   */
+  public static confirmRowAsVerified(
+    category: ListCategory,
+    rowsInput: ExtractedRecordRow[],
+    rowId: string,
+    existingDbInput?: DatabaseSchema
+  ): ExtractionResult {
+    const schemaFields = CATEGORY_DEFINITIONS[category]?.fields.map((f) => f.key) || [];
+    const updatedRows = rowsInput.map((row) => {
+      if (row._rowId !== rowId) return row;
+      const nextEdited = Array.from(
+        new Set([
+          ...(row._editedFields || []),
+          ...(row._aiUncertainFields || []),
+          ...(row._ocrUncertainFields || []),
+          ...(row._uncertainFields || []),
+          ...schemaFields,
+        ])
+      );
+      return {
+        ...row,
+        _confirmedByUser: true,
+        _editedFields: nextEdited,
+      };
+    });
+    return this.recalculateRowValidationAndDuplicates(category, updatedRows, existingDbInput, false);
+  }
+
+  /**
+   * Batch-confirms all doubted rows whose fields already satisfy every deterministic validation rule.
+   */
+  public static confirmAllValidDoubtedRows(
+    category: ListCategory,
+    rowsInput: ExtractedRecordRow[],
+    existingDbInput?: DatabaseSchema
+  ): ExtractionResult {
+    const schemaFields = CATEGORY_DEFINITIONS[category]?.fields.map((f) => f.key) || [];
+    const updatedRows = rowsInput.map((row) => {
+      const hasDoubts = Array.isArray(row._uncertainFields) && row._uncertainFields.length > 0;
+      const detErrors = Array.isArray(row._deterministicUncertainFields) ? row._deterministicUncertainFields : [];
+      if (!hasDoubts || detErrors.length > 0) return row;
+      const nextEdited = Array.from(
+        new Set([
+          ...(row._editedFields || []),
+          ...(row._aiUncertainFields || []),
+          ...(row._ocrUncertainFields || []),
+          ...(row._uncertainFields || []),
+          ...schemaFields,
+        ])
+      );
+      return {
+        ...row,
+        _confirmedByUser: true,
+        _editedFields: nextEdited,
+      };
+    });
+    return this.recalculateRowValidationAndDuplicates(category, updatedRows, existingDbInput, false);
   }
 
   /**

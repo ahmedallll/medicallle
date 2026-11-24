@@ -1,0 +1,14 @@
+name = "techdesk-license-api"
+main = "src/worker.ts"
+compatibility_date = "2024-09-23"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mediflow-licenses-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+# Do NOT store secrets in wrangler.toml. Configure LICENSE_ADMIN_SECRET with:
+#   wrangler secret put LICENSE_ADMIN_SECRET
+ENVIRONMENT = "production"

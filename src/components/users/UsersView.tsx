@@ -34,6 +34,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
 import { AuthService } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
+import { useLicense } from '../../context/LicenseContext';
 import {
   PERMISSION_GROUPS,
   Permission,
@@ -44,7 +45,9 @@ import {
 
 export const UsersView: React.FC = () => {
   const { t, language, dir } = useTranslation();
-  const { session, hasPermission } = useAuth();
+  const { session, hasPermission, isSoloEdition: authSolo } = useAuth();
+  const { isSoloEdition: licenseSolo } = useLicense();
+  const isSoloEdition = authSolo || licenseSolo;
   const canViewUsers = hasPermission('users.view');
   const canCreateUser = hasPermission('users.create');
   const canChangeRole = hasPermission('users.change_role');
@@ -494,6 +497,23 @@ export const UsersView: React.FC = () => {
 
     return matchesQuery && matchesRole && matchesStatus;
   });
+
+  if (isSoloEdition) {
+    return (
+      <div dir={dir} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3 max-w-xl mx-auto">
+        <LockIcon className="w-8 h-8 text-amber-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          {t('edition.soloUsersBlockedTitle', 'Gestion multi-utilisateurs réservée à MediFlow DZ CLINIC')}
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+          {t(
+            'edition.soloUsersBlockedDesc',
+            'Votre licence active est MediFlow DZ SOLO (édition mono-utilisateur). La gestion des appareils autorisés reste disponible dans Paramètres → Sécurité.'
+          )}
+        </p>
+      </div>
+    );
+  }
 
   if (!canViewUsers && !canViewDevices) {
     return (

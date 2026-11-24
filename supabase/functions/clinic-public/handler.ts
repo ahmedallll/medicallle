@@ -4,7 +4,11 @@ import {
   callWorkerActivate,
   callWorkerVerify,
   evaluateDeviceOfflineGrace,
+  getEditionCommercialName,
+  normalizeProductEdition,
   parseExpiryTimestamp,
+  type ProductEdition,
+  type WorkerVerifyResponse,
 } from '../_shared/licenseWorker.ts';
 import { verifyLegacyScryptPassword } from '../_shared/legacyScrypt.ts';
 import { checkRateLimit, clearRateLimit, recordAuthFailure } from '../_shared/rateLimit.ts';
@@ -68,7 +72,12 @@ async function issueOrReuseAuthorizationToken(
   ttlMs: number,
   cleanKey: string,
   cleanDevId: string,
-  meta: { licenseType?: string | null; status?: string | null; expiresAt?: string | null }
+  meta: {
+    edition?: ProductEdition | string | null;
+    licenseType?: string | null;
+    status?: string | null;
+    expiresAt?: string | null;
+  }
 ): Promise<IssueTokenResult> {
   const normalizedKey = String(cleanKey || '').trim().toUpperCase();
   const normalizedDevId = String(cleanDevId || '').trim();
@@ -106,11 +115,13 @@ async function issueOrReuseAuthorizationToken(
   }
 
   const existingExpMs = existingRow ? Date.parse(String(existingRow.expires_at || '')) : NaN;
+  const resolvedEdition = normalizeProductEdition(meta.edition ?? existingRow?.edition);
   if (existingRow && Number.isFinite(existingExpMs) && existingExpMs > nowMs) {
     const { data: updatedRow, error: updateErr } = await supabaseAdmin
       .from('clinic_setup_authorizations')
       .update({
         expires_at: nextExpiresIso,
+        edition: resolvedEdition,
         license_type: meta.licenseType ?? existingRow.license_type,
         license_status: meta.status ?? existingRow.license_status,
         license_expires_at:
@@ -175,6 +186,7 @@ async function issueOrReuseAuthorizationToken(
       token,
       license_key: normalizedKey,
       device_id: normalizedDevId,
+      edition: normalizeProductEdition(meta.edition),
       license_type: meta.licenseType ?? null,
       license_status: meta.status ?? 'active',
       license_expires_at: meta.expiresAt ?? null,
@@ -226,6 +238,7 @@ async function issueOrReusePendingDeviceAuthorization(
     clinicId: string;
     licenseKey: string;
     deviceId: string;
+    edition?: ProductEdition | string | null;
     licenseType?: string | null;
     licenseStatus?: string | null;
     licenseExpiresAt?: string | null;
@@ -254,6 +267,7 @@ async function issueOrReusePendingDeviceAuthorization(
       p_license_status: params.licenseStatus ?? 'active',
       p_license_expires_at: params.licenseExpiresAt ?? null,
       p_ttl_seconds: params.ttlSeconds ?? 1800,
+      p_edition: normalizeProductEdition(params.edition),
     }
   );
 
@@ -379,6 +393,41 @@ async function cleanupFailedAuthSession(
   }
 }
 
+async function syncClinicEditionWithWorker(
+  supabaseAdmin: SupabaseClient,
+  clinic: { id: string; edition?: unknown; settings_json?: unknown },
+  cleanKey: string,
+  workerRes: WorkerVerifyResponse | null | undefined,
+  cleanDevId: string
+): Promise<ProductEdition> {
+  const settingsObj = (clinic.settings_json || {}) as Record<string, unknown>;
+  const currentEdition = normalizeProductEdition(clinic.edition ?? settingsObj.edition);
+  if (!workerRes || workerRes.valid !== true) {
+    return currentEdition;
+  }
+
+  const workerEdition = normalizeProductEdition(workerRes.edition);
+  if (workerEdition !== currentEdition) {
+    try {
+      const { data: syncRes } = await supabaseAdmin.rpc('sync_clinic_edition_from_worker_tx', {
+        p_clinic_id: clinic.id,
+        p_license_key: cleanKey,
+        p_edition: workerEdition,
+        p_license_type: workerRes.licenseType || workerRes.type || null,
+        p_license_status: workerRes.status || null,
+        p_license_expires_at: workerRes.expiresAt ?? workerRes.expiryDate ?? null,
+        p_device_id: cleanDevId,
+      });
+      if (syncRes?.success && syncRes.edition) {
+        return normalizeProductEdition(syncRes.edition);
+      }
+    } catch {
+      // Fall through and return workerEdition so runtime guard still reflects authoritative Worker state
+    }
+  }
+  return workerEdition;
+}
+
 export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
   return async (req: Request): Promise<Response> => {
     if (req.method === 'OPTIONS') {
@@ -405,16 +454,19 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         }
         const { data: clinic } = await supabaseAdmin
           .from('clinics')
-          .select('id, license_key, clinic_name, doctor_name, specialty, created_at')
+          .select('id, license_key, edition, clinic_name, doctor_name, specialty, created_at')
           .eq('license_key', cleanKey)
           .maybeSingle();
 
+        const clinicEdition = clinic ? normalizeProductEdition(clinic.edition) : undefined;
         return jsonResponse({
           success: true,
           clinic: clinic
             ? {
                 id: clinic.id,
                 licenseKey: clinic.license_key,
+                edition: clinicEdition,
+                editionName: getEditionCommercialName(clinicEdition),
                 clinicName: clinic.clinic_name,
                 doctorName: clinic.doctor_name,
                 specialty: clinic.specialty,
@@ -442,7 +494,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         const { data: clinic, error: clinicLookupErr } = await supabaseAdmin
           .from('clinics')
-          .select('id, license_key, clinic_name, doctor_name, specialty, settings_json, created_at')
+          .select('id, license_key, edition, clinic_name, doctor_name, specialty, settings_json, created_at')
           .eq('license_key', cleanKey)
           .maybeSingle();
 
@@ -506,9 +558,13 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             });
           }
 
+          const edition = normalizeProductEdition(workerRes.edition);
+          const editionName = getEditionCommercialName(edition);
           const licenseType = workerRes.licenseType || workerRes.type || null;
           const status = workerRes.status || 'active';
           const expiresAt = workerRes.expiresAt || workerRes.expiryDate || null;
+          const maxDevices =
+            typeof workerRes.maxDevices === 'number' ? workerRes.maxDevices : null;
 
           if (expiresAt) {
             const expMs = parseExpiryTimestamp(expiresAt);
@@ -524,6 +580,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             cleanKey,
             cleanDevId,
             {
+              edition,
               licenseType,
               status,
               expiresAt,
@@ -545,6 +602,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           return jsonResponse({
             success: true,
             valid: true,
+            edition,
+            editionName,
+            maxDevices,
             isNewClinic: true,
             isExistingClinic: false,
             requiresClinicSetup: true,
@@ -553,8 +613,11 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             setupAuthorizationToken: tokenRes.token,
             licenseData: {
               licenseKey: cleanKey,
+              edition,
+              editionName,
               licenseType,
               status,
+              maxDevices,
               activatedAt: new Date().toISOString(),
               expiresAt,
               deviceId: cleanDevId,
@@ -705,9 +768,18 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           }
         }
 
-        if (storedExpiresAt) {
+        const storedStatusLower = String(storedStatus || '').trim().toLowerCase();
+        if (storedStatusLower === 'revoked' || storedStatusLower === 'expired') {
+          return jsonResponse({
+            success: false,
+            valid: false,
+            error: 'Cette licence a expiré ou a été révoquée.',
+          });
+        }
+
+        if (String(storedLicenseType || '').toLowerCase() !== 'lifetime' && storedExpiresAt) {
           const expMs = parseExpiryTimestamp(storedExpiresAt);
-          if (expMs !== null && Date.now() > expMs) {
+          if (expMs !== null && Date.now() >= expMs) {
             return jsonResponse({ success: false, valid: false, error: 'Cette licence a expiré.' });
           }
         }
@@ -721,6 +793,18 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             .eq('device_id', cleanDevId);
         }
 
+        const effectiveEdition =
+          workerRes?.valid === true
+            ? await syncClinicEditionWithWorker(supabaseAdmin, clinic, cleanKey, workerRes, cleanDevId)
+            : normalizeProductEdition(clinic.edition ?? licRow?.edition ?? settingsObj.edition);
+        const effectiveEditionName = getEditionCommercialName(effectiveEdition);
+        const maxDevices =
+          typeof workerRes?.maxDevices === 'number'
+            ? workerRes.maxDevices
+            : typeof settingsObj.maxDevices === 'number'
+            ? (settingsObj.maxDevices as number)
+            : null;
+
         // Unregistered devices (PC2/PC3) receive a persisted short-lived pending authorization
         // instead of being inserted into clinic_devices before employee credentials are verified.
         if (!activeDevice) {
@@ -728,6 +812,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             clinicId: clinic.id,
             licenseKey: cleanKey,
             deviceId: cleanDevId,
+            edition: effectiveEdition,
             licenseType: storedLicenseType,
             licenseStatus: storedStatus,
             licenseExpiresAt: storedExpiresAt,
@@ -750,6 +835,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         return jsonResponse({
           success: true,
           valid: true,
+          edition: effectiveEdition,
+          editionName: effectiveEditionName,
+          maxDevices,
           isOfflineGrace: Boolean(workerRes?.isUnavailable),
           isExistingClinic: true,
           isNewClinic: false,
@@ -758,6 +846,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           isDeviceRegistered: Boolean(activeDevice),
           clinic: {
             id: clinic.id,
+            edition: effectiveEdition,
+            editionName: effectiveEditionName,
             clinicName: clinic.clinic_name,
             doctorName: clinic.doctor_name,
             specialty: clinic.specialty,
@@ -765,8 +855,11 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           },
           licenseData: {
             licenseKey: cleanKey,
+            edition: effectiveEdition,
+            editionName: effectiveEditionName,
             licenseType: storedLicenseType,
             status: storedStatus,
+            maxDevices,
             activatedAt: clinic.created_at,
             expiresAt: storedExpiresAt,
             deviceId: cleanDevId,
@@ -798,7 +891,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         const { data: clinic, error: clinicLookupErr } = await supabaseAdmin
           .from('clinics')
-          .select('id, license_key, clinic_name, doctor_name, specialty, settings_json, created_at')
+          .select('id, license_key, edition, clinic_name, doctor_name, specialty, settings_json, created_at')
           .eq('license_key', cleanKey)
           .maybeSingle();
 
@@ -851,9 +944,13 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           if (!workerRes || workerRes.valid !== true) {
             const pendingExpMs = pendingRow ? Date.parse(String(pendingRow.expires_at || '')) : NaN;
             if (pendingRow && Number.isFinite(pendingExpMs) && pendingExpMs > Date.now()) {
+              const pendingEdition = normalizeProductEdition(pendingRow.edition);
+              const pendingEditionName = getEditionCommercialName(pendingEdition);
               return jsonResponse({
                 success: true,
                 valid: true,
+                edition: pendingEdition,
+                editionName: pendingEditionName,
                 isOfflineGrace: true,
                 isNewClinic: true,
                 isExistingClinic: false,
@@ -861,6 +958,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
                 setupAuthorizationToken: pendingRow.token,
                 licenseData: {
                   licenseKey: cleanKey,
+                  edition: pendingEdition,
+                  editionName: pendingEditionName,
                   licenseType: pendingRow.license_type || null,
                   status: pendingRow.license_status || 'active',
                   activatedAt: pendingRow.created_at,
@@ -888,16 +987,28 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             });
           }
 
+          const edition = normalizeProductEdition(workerRes.edition ?? pendingRow?.edition);
+          const editionName = getEditionCommercialName(edition);
           const licenseType = workerRes.licenseType || workerRes.type || pendingRow?.license_type || null;
           const status = workerRes.status || pendingRow?.license_status || 'active';
           const expiresAt =
             workerRes.expiresAt !== undefined
               ? workerRes.expiresAt
               : workerRes.expiryDate ?? pendingRow?.license_expires_at ?? null;
+          const maxDevices =
+            typeof workerRes.maxDevices === 'number' ? workerRes.maxDevices : null;
 
-          if (expiresAt) {
+          const statusLower = String(status || '').trim().toLowerCase();
+          if (statusLower === 'revoked' || statusLower === 'expired') {
+            return jsonResponse({
+              success: false,
+              valid: false,
+              error: 'Cette licence a expiré ou a été révoquée.',
+            });
+          }
+          if (String(licenseType || '').toLowerCase() !== 'lifetime' && expiresAt) {
             const expMs = parseExpiryTimestamp(expiresAt);
-            if (expMs !== null && Date.now() > expMs) {
+            if (expMs !== null && Date.now() >= expMs) {
               return jsonResponse({ success: false, valid: false, error: 'Cette licence a expiré.' });
             }
           }
@@ -909,6 +1020,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             cleanKey,
             cleanDevId,
             {
+              edition,
               licenseType,
               status,
               expiresAt,
@@ -930,14 +1042,20 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           return jsonResponse({
             success: true,
             valid: true,
+            edition,
+            editionName,
+            maxDevices,
             isNewClinic: true,
             isExistingClinic: false,
             requiresClinicSetup: true,
             setupAuthorizationToken: tokenRes.token,
             licenseData: {
               licenseKey: cleanKey,
+              edition,
+              editionName,
               licenseType,
               status,
+              maxDevices,
               activatedAt: workerRes.activatedAt || pendingRow?.created_at || new Date().toISOString(),
               expiresAt,
               deviceId: cleanDevId,
@@ -1017,6 +1135,18 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             ? workerRes.expiryDate
             : licRow?.expires_at || (settingsObj.licenseExpiresAt as string) || null;
 
+        const effectiveEdition =
+          workerRes?.valid === true
+            ? await syncClinicEditionWithWorker(supabaseAdmin, clinic, cleanKey, workerRes, cleanDevId)
+            : normalizeProductEdition(clinic.edition ?? licRow?.edition ?? settingsObj.edition);
+        const effectiveEditionName = getEditionCommercialName(effectiveEdition);
+        const maxDevices =
+          typeof workerRes?.maxDevices === 'number'
+            ? workerRes.maxDevices
+            : typeof settingsObj.maxDevices === 'number'
+            ? (settingsObj.maxDevices as number)
+            : null;
+
         if (!workerRes || workerRes.valid !== true) {
           const grace = evaluateDeviceOfflineGrace(activeDevice, storedExpiresAt, lastVerifiedAt);
           if (!grace.allowed) {
@@ -1032,6 +1162,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           return jsonResponse({
             success: true,
             valid: true,
+            edition: effectiveEdition,
+            editionName: effectiveEditionName,
+            maxDevices,
             isOfflineGrace: true,
             isExistingClinic: true,
             isNewClinic: false,
@@ -1040,6 +1173,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             requiresClinicSetup: false,
             clinic: {
               id: clinic.id,
+              edition: effectiveEdition,
+              editionName: effectiveEditionName,
               clinicName: clinic.clinic_name,
               doctorName: clinic.doctor_name,
               specialty: clinic.specialty,
@@ -1047,8 +1182,11 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             },
             licenseData: {
               licenseKey: cleanKey,
+              edition: effectiveEdition,
+              editionName: effectiveEditionName,
               licenseType: storedLicenseType,
               status: storedStatus,
+              maxDevices,
               activatedAt: clinic.created_at,
               expiresAt: storedExpiresAt,
               deviceId: cleanDevId,
@@ -1057,9 +1195,18 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           });
         }
 
-        if (storedExpiresAt) {
+        const storedStatusLower = String(storedStatus || '').trim().toLowerCase();
+        if (storedStatusLower === 'revoked' || storedStatusLower === 'expired') {
+          return jsonResponse({
+            success: false,
+            valid: false,
+            error: 'Cette licence a expiré ou a été révoquée.',
+          });
+        }
+
+        if (String(storedLicenseType || '').toLowerCase() !== 'lifetime' && storedExpiresAt) {
           const expMs = parseExpiryTimestamp(storedExpiresAt);
-          if (expMs !== null && Date.now() > expMs) {
+          if (expMs !== null && Date.now() >= expMs) {
             return jsonResponse({ success: false, valid: false, error: 'Cette licence a expiré.' });
           }
         }
@@ -1077,6 +1224,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             clinicId: clinic.id,
             licenseKey: cleanKey,
             deviceId: cleanDevId,
+            edition: effectiveEdition,
             licenseType: storedLicenseType,
             licenseStatus: storedStatus,
             licenseExpiresAt: storedExpiresAt,
@@ -1099,6 +1247,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         return jsonResponse({
           success: true,
           valid: true,
+          edition: effectiveEdition,
+          editionName: effectiveEditionName,
+          maxDevices,
           isExistingClinic: true,
           isNewClinic: false,
           isDeviceRegistered: Boolean(activeDevice),
@@ -1106,6 +1257,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           requiresClinicSetup: false,
           clinic: {
             id: clinic.id,
+            edition: effectiveEdition,
+            editionName: effectiveEditionName,
             clinicName: clinic.clinic_name,
             doctorName: clinic.doctor_name,
             specialty: clinic.specialty,
@@ -1113,8 +1266,11 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           },
           licenseData: {
             licenseKey: cleanKey,
+            edition: effectiveEdition,
+            editionName: effectiveEditionName,
             licenseType: storedLicenseType,
             status: storedStatus,
+            maxDevices,
             activatedAt: clinic.created_at,
             expiresAt: storedExpiresAt,
             deviceId: cleanDevId,
@@ -1311,6 +1467,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         const authUserId = createdAuth.user.id;
 
+        const setupEdition = normalizeProductEdition(authRow.edition);
+        const setupEditionName = getEditionCommercialName(setupEdition);
+
         const initialSettings = {
           clinicName,
           doctorName,
@@ -1329,6 +1488,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
               ? clinic.medicalDocumentPaperSize
               : 'A4',
           ...(clinic.logo ? { logo: clinic.logo } : {}),
+          edition: setupEdition,
           licenseKey: cleanKey,
           licenseType: authRow.license_type || null,
           licenseStatus: authRow.license_status || 'active',
@@ -1341,10 +1501,15 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           ...initialSettings,
           clinicName,
           doctorName,
+          edition: setupEdition,
         };
 
         const adminPermissions = {};
-        const adminEffectivePermissions = resolveEffectivePermissions('ADMIN', adminPermissions);
+        const adminEffectivePermissions = resolveEffectivePermissions({
+          role: 'ADMIN',
+          permissions: adminPermissions,
+          clinicEdition: setupEdition,
+        });
 
         const adminUserObj = {
           id: adminId,
@@ -1408,6 +1573,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           p_device_id: cleanDevId,
           p_device_name: cleanDevName,
           p_initial_db: initialDb,
+          p_edition: setupEdition,
         });
 
         if (txErr || !txRes?.success) {
@@ -1471,9 +1637,13 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         return jsonResponse({
           success: true,
+          edition: setupEdition,
+          editionName: setupEditionName,
           version: txRes.version || 1,
           clinic: {
             id: clinicId,
+            edition: setupEdition,
+            editionName: setupEditionName,
             clinicName,
             doctorName,
             specialty: initialSettings.specialty,
@@ -1481,6 +1651,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           },
           licenseData: {
             licenseKey: cleanKey,
+            edition: setupEdition,
+            editionName: setupEditionName,
             licenseType: authRow.license_type || null,
             status: authRow.license_status || 'active',
             activatedAt: nowIso,
@@ -1496,6 +1668,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             refreshToken,
             expiresAt,
             clinicId,
+            edition: setupEdition,
             userId: adminId,
             username: cleanUsername,
             displayName,
@@ -1542,7 +1715,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         const { data: clinic } = await supabaseAdmin
           .from('clinics')
-          .select('id, license_key, clinic_name, doctor_name, specialty, settings_json, owner_admin_user_id, created_at')
+          .select('id, license_key, edition, clinic_name, doctor_name, specialty, settings_json, owner_admin_user_id, created_at')
           .eq('license_key', cleanKey)
           .maybeSingle();
 
@@ -1703,7 +1876,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         if (effectiveExpiresAt) {
           const expMs = parseExpiryTimestamp(effectiveExpiresAt);
-          if (expMs !== null && Date.now() > expMs) {
+          if (expMs !== null && Date.now() >= expMs) {
             return jsonResponse({ success: false, error: 'Cette licence a expiré.' }, 403);
           }
         }
@@ -1858,6 +2031,30 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         await clearRateLimit(supabaseAdmin, bucketKey);
         const nowIso = new Date().toISOString();
 
+        const effectiveEdition =
+          workerRes?.valid === true
+            ? await syncClinicEditionWithWorker(supabaseAdmin, clinic, cleanKey, workerRes, cleanDevId)
+            : normalizeProductEdition(clinic.edition ?? licRow?.edition ?? settingsObj.edition);
+        const effectiveEditionName = getEditionCommercialName(effectiveEdition);
+
+        if (effectiveEdition === 'SINGLE_USER') {
+          const isAllowedSoloOwner = clinic.owner_admin_user_id
+            ? member.id === clinic.owner_admin_user_id
+            : String(member.role || '').toUpperCase() === 'ADMIN';
+          if (!isAllowedSoloOwner) {
+            await cleanupFailedAuthSession(supabaseAdmin, activeSession.access_token);
+            return jsonResponse(
+              {
+                success: false,
+                code: 'EDITION_SINGLE_USER',
+                error:
+                  'Cette licence MediFlow DZ SOLO (mono-utilisateur) autorise uniquement la connexion du compte propriétaire principal.',
+              },
+              403
+            );
+          }
+        }
+
         // Critical Step 1: Verify Auth user ID & JWT session_id claim before committing device/session changes
         if (!authUserId) {
           await cleanupFailedAuthSession(supabaseAdmin, activeSession.access_token);
@@ -1993,10 +2190,11 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             ((member as Record<string, unknown>).data_json as Record<string, unknown> | undefined)
               ?.permissions
         );
-        const memberEffectivePermissions = resolveEffectivePermissions(
-          memberRole,
-          memberPermissions
-        );
+        const memberEffectivePermissions = resolveEffectivePermissions({
+          role: memberRole,
+          permissions: memberPermissions,
+          clinicEdition: effectiveEdition,
+        });
         const isClinicOwner = Boolean(
           (clinic as Record<string, unknown>).owner_admin_user_id &&
             (clinic as Record<string, unknown>).owner_admin_user_id === member.id
@@ -2021,6 +2219,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           refreshToken: activeSession.refresh_token,
           expiresAt: activeSession.expires_at,
           clinicId: clinic.id,
+          edition: effectiveEdition,
           userId: member.id,
           username: member.username,
           displayName: member.display_name,
@@ -2032,8 +2231,17 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           lastActivityAt: nowIso,
         };
 
+        const maxDevices =
+          typeof workerRes?.maxDevices === 'number'
+            ? workerRes.maxDevices
+            : typeof settingsObj.maxDevices === 'number'
+            ? (settingsObj.maxDevices as number)
+            : null;
+
         const licenseDataPayload = {
           licenseKey: cleanKey,
+          edition: effectiveEdition,
+          editionName: effectiveEditionName,
           licenseType:
             workerRes?.licenseType ||
             workerRes?.type ||
@@ -2042,6 +2250,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             null,
           status:
             workerRes?.status || licRow?.status || (settingsObj.licenseStatus as string) || 'active',
+          maxDevices,
           activatedAt: clinic.created_at,
           expiresAt: effectiveExpiresAt,
           deviceId: cleanDevId,
@@ -2054,11 +2263,19 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
                 role: memberRole,
                 permissions: memberPermissions,
                 effectivePermissions: memberEffectivePermissions,
+                clinicEdition: effectiveEdition,
               })
             : null;
 
+        if (safeLoginDb && safeLoginDb.settings && typeof safeLoginDb.settings === 'object') {
+          (safeLoginDb.settings as Record<string, unknown>).edition = effectiveEdition;
+        }
+
         return jsonResponse({
           success: true,
+          edition: effectiveEdition,
+          editionName: effectiveEditionName,
+          maxDevices,
           mustChangePassword,
           ...(mustChangePassword
             ? {
@@ -2074,6 +2291,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           user: userAccount,
           clinic: {
             id: clinic.id,
+            edition: effectiveEdition,
+            editionName: effectiveEditionName,
             clinicName: clinic.clinic_name,
             doctorName: clinic.doctor_name,
             specialty: clinic.specialty,
@@ -2246,6 +2465,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         return jsonResponse({
           success: true,
+          edition: ctx.clinicEdition,
+          editionName: getEditionCommercialName(ctx.clinicEdition),
           token: finalToken,
           refreshToken,
           expiresAt,
@@ -2254,6 +2475,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             refreshToken,
             expiresAt,
             clinicId: ctx.clinicId,
+            edition: ctx.clinicEdition,
             userId: ctx.memberId,
             username: ctx.username,
             role: ctx.role,
@@ -2354,6 +2576,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           );
         }
 
+        const edition = normalizeProductEdition(workerRes.edition);
+        const editionName = getEditionCommercialName(edition);
         const licenseType = workerRes.licenseType || workerRes.type || null;
         const licenseStatus = workerRes.status || 'active';
         const licenseExpiresAt = workerRes.expiresAt || workerRes.expiryDate || null;
@@ -2398,6 +2622,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           cleanKey,
           cleanDevId,
           {
+            edition,
             licenseType,
             status: licenseStatus,
             expiresAt: licenseExpiresAt,
@@ -2424,9 +2649,13 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           existingClinic: null,
           licenseValid: true,
           licenseWarning: null,
+          edition,
+          editionName,
           migrationAuthorizationToken: migTokenRes.token,
           licenseData: {
             licenseKey: cleanKey,
+            edition,
+            editionName,
             licenseType,
             status: licenseStatus,
             expiresAt: licenseExpiresAt,
@@ -2554,6 +2783,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           );
         }
 
+        const verifiedEdition = normalizeProductEdition(workerRes.edition ?? migAuthRow.edition);
+        const verifiedEditionName = getEditionCommercialName(verifiedEdition);
         const verifiedLicenseType = workerRes.licenseType || workerRes.type || null;
         const verifiedLicenseStatus = workerRes.status || 'active';
         const verifiedLicenseExpiresAt = workerRes.expiresAt || workerRes.expiryDate || null;
@@ -2569,6 +2800,17 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         }
 
         const rawMembers = Array.isArray(body?.members) ? body.members : [];
+        if (verifiedEdition === 'SINGLE_USER' && rawMembers.length > 1) {
+          return jsonResponse(
+            {
+              success: false,
+              code: 'EDITION_SINGLE_USER',
+              error:
+                'Une licence MediFlow DZ SOLO (mono-utilisateur) n’autorise qu’un seul compte administrateur lors de la migration.',
+            },
+            403
+          );
+        }
         const adminSource = rawMembers.find(
           (m: Record<string, unknown>) =>
             String(m?.username || '').trim().toLowerCase() === adminUsername &&
@@ -2713,6 +2955,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             clinicObj.specialty ||
             (incomingDb.settings as Record<string, unknown>)?.specialty ||
             'Médecine Générale',
+          edition: verifiedEdition,
           licenseKey: cleanKey,
           licenseType: verifiedLicenseType,
           licenseStatus: verifiedLicenseStatus,
@@ -2743,6 +2986,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           p_database_data: preparedDb,
           p_deleted_records: deletedCheck.normalized,
           p_migration_token: cleanMigrationToken,
+          p_edition: verifiedEdition,
         });
 
         if (txErr || !txRes?.success) {
@@ -2812,6 +3056,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         return jsonResponse({
           success: true,
           clinicId,
+          edition: verifiedEdition,
+          editionName: verifiedEditionName,
           version: txRes.version || 1,
           token,
           refreshToken,
@@ -2822,6 +3068,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             refreshToken,
             expiresAt,
             clinicId,
+            edition: verifiedEdition,
             userId: adminId,
             username: adminUsername,
             displayName: adminSource.displayName || adminUsername,
@@ -2831,6 +3078,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           },
           clinic: {
             id: clinicId,
+            edition: verifiedEdition,
+            editionName: verifiedEditionName,
             clinicName: mergedSettings.clinicName,
             doctorName: mergedSettings.doctorName,
             specialty: mergedSettings.specialty,
@@ -2838,6 +3087,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           },
           licenseData: {
             licenseKey: cleanKey,
+            edition: verifiedEdition,
+            editionName: verifiedEditionName,
             licenseType: verifiedLicenseType,
             status: verifiedLicenseStatus,
             expiresAt: verifiedLicenseExpiresAt,

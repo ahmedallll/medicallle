@@ -5,9 +5,11 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
-import { UserRole, UserAccount } from '../types';
+import { UserRole, UserAccount, ProductEdition } from '../types';
 import { AuthService, UserSession } from '../services/authService';
 import { StorageRepository } from '../services/storage';
+import { useLicense } from './LicenseContext';
+import { normalizeProductEdition, getEditionCommercialName } from '../config/brand';
 import {
   Permission,
   PermissionActorLike,
@@ -28,6 +30,9 @@ interface AuthContextType {
   role: UserRole | null;
   actor: PermissionActorLike | null;
   effectivePermissions: Record<Permission, boolean>;
+  clinicEdition: ProductEdition;
+  editionName: string;
+  isSoloEdition: boolean;
   isClinicOwner: boolean;
   hasPermission: (permission: Permission) => boolean;
   hasAnyPermission: (permissions: readonly Permission[]) => boolean;
@@ -51,7 +56,7 @@ interface AuthContextType {
   logout: () => Promise<void>;
   lockSession: () => Promise<void>;
   unlockSession: (password: string) => Promise<{ success: boolean; error?: string }>;
-  refreshSetupStatus: () => Promise<void>;
+  refreshSetupStatus: (options?: { silent?: boolean }) => Promise<boolean>;
   completeForcedPasswordChange: (newPassword: string, currentTemporaryPassword?: string) => Promise<{ success: boolean; error?: string; message?: string }>;
   cancelForcedPasswordChange: () => void;
   clearLocalAuthState: () => void;
@@ -62,21 +67,44 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const INACTIVITY_LOCK_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const { edition: licenseEdition } = useLicense();
   const [session, setSession] = useState<UserSession | null>(null);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [forcedPasswordChangeState, setForcedPasswordChangeState] = useState<ForcedPasswordChangeState | null>(null);
   const [isSetupComplete, setIsSetupComplete] = useState<boolean>(true);
   const [isCheckingSetup, setIsCheckingSetup] = useState<boolean>(true);
 
-  const refreshSetupStatus = useCallback(async () => {
-    setIsCheckingSetup(true);
+  const clinicEdition: ProductEdition = useMemo(() => {
+    if (session?.clinicEdition) {
+      return normalizeProductEdition(session.clinicEdition);
+    }
+    if (licenseEdition) {
+      return normalizeProductEdition(licenseEdition);
+    }
+    try {
+      return normalizeProductEdition(StorageRepository.getSettings()?.edition);
+    } catch {
+      return 'MULTI_USER';
+    }
+  }, [session?.clinicEdition, licenseEdition]);
+
+  const refreshSetupStatus = useCallback(async (options?: { silent?: boolean }): Promise<boolean> => {
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setIsCheckingSetup(true);
+    }
     try {
       const res = await AuthService.checkSetupStatus();
-      setIsSetupComplete(res.isSetupComplete);
+      const complete = Boolean(res?.isInitialized && res?.isSetupComplete);
+      setIsSetupComplete(complete);
+      return complete;
     } catch {
       setIsSetupComplete(false);
+      return false;
     } finally {
-      setIsCheckingSetup(false);
+      if (!silent) {
+        setIsCheckingSetup(false);
+      }
     }
   }, []);
 
@@ -128,17 +156,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res.success) {
         const resolvedRole = res.user?.role || res.session?.role || 'SECRETARY';
         const resolvedPerms = res.user?.permissions ?? res.session?.permissions ?? undefined;
-        const resolvedEffective =
-          res.user?.effectivePermissions ??
-          res.session?.effectivePermissions ??
-          resolveEffectivePermissions(resolvedRole, resolvedPerms);
+        const resolvedClinicEdition = normalizeProductEdition(
+          res.session?.clinicEdition ?? (res.user as any)?.clinicEdition ?? clinicEdition
+        );
+        const resolvedEffective = resolveEffectivePermissions(
+          {
+            role: resolvedRole,
+            permissions: resolvedPerms,
+            clinicEdition: resolvedClinicEdition,
+          },
+          resolvedPerms,
+          { clinicEdition: resolvedClinicEdition }
+        );
+        const rawEff = res.user?.effectivePermissions ?? res.session?.effectivePermissions;
+        const finalEffective =
+          rawEff && typeof rawEff === 'object'
+            ? {
+                ...rawEff,
+                ...(resolvedClinicEdition === 'SINGLE_USER'
+                  ? {
+                      'users.view': false,
+                      'users.create': false,
+                      'users.change_role': false,
+                      'users.manage_permissions': false,
+                      'users.toggle_active': false,
+                      'users.reset_password': false,
+                      'users.delete': false,
+                    }
+                  : {}),
+              }
+            : resolvedEffective;
         const resolvedOwner = Boolean(res.user?.isClinicOwner ?? res.session?.isClinicOwner);
 
         const userObj: UserAccount = res.user
           ? {
               ...res.user,
               permissions: resolvedPerms,
-              effectivePermissions: resolvedEffective,
+              effectivePermissions: finalEffective,
               isClinicOwner: resolvedOwner,
             }
           : {
@@ -147,7 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               displayName: res.session?.displayName || fallbackUsername,
               role: resolvedRole,
               permissions: resolvedPerms,
-              effectivePermissions: resolvedEffective,
+              effectivePermissions: finalEffective,
               isClinicOwner: resolvedOwner,
               isActive: true,
               createdAt: new Date().toISOString(),
@@ -169,8 +223,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (res.session) {
           const enrichedSession: UserSession = {
             ...res.session,
+            clinicEdition: resolvedClinicEdition,
+            editionName: getEditionCommercialName(resolvedClinicEdition),
             permissions: res.session.permissions ?? resolvedPerms,
-            effectivePermissions: res.session.effectivePermissions ?? resolvedEffective,
+            effectivePermissions: finalEffective,
             isClinicOwner: res.session.isClinicOwner ?? resolvedOwner,
           };
           setSession(enrichedSession);
@@ -181,7 +237,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return { success: false, error: res.error || 'Identifiants incorrects.' };
     },
-    []
+    [clinicEdition]
   );
 
   // Sync role / permission changes live when clinic data or users refresh (or logout if deactivated)
@@ -190,7 +246,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const syncFromLocalUsers = () => {
       try {
-        const dbUsers = StorageRepository.getDatabase()?.users || [];
+        const db = StorageRepository.getDatabase();
+        const dbUsers = db?.users || [];
+        const dbEdition = normalizeProductEdition(db?.settings?.edition ?? licenseEdition);
         const match = dbUsers.find(
           (u) =>
             (session.userId && u.id === session.userId) ||
@@ -202,13 +260,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setCurrentUser(null);
           return;
         }
+        if (dbEdition === 'SINGLE_USER' && !match.isClinicOwner) {
+          setSession(null);
+          setCurrentUser(null);
+          return;
+        }
         const nextRole = match.role;
         const nextPerms = match.permissions;
-        const nextEffective = match.effectivePermissions || resolveEffectivePermissions(nextRole, nextPerms);
+        const nextEffective = resolveEffectivePermissions(nextRole, nextPerms, {
+          clinicEdition: dbEdition,
+        });
         const nextOwner = Boolean(match.isClinicOwner);
 
         const changed =
           session.role !== nextRole ||
+          normalizeProductEdition(session.clinicEdition ?? licenseEdition) !== dbEdition ||
           Boolean(session.isClinicOwner) !== nextOwner ||
           JSON.stringify(session.permissions || {}) !== JSON.stringify(nextPerms || {}) ||
           JSON.stringify(session.effectivePermissions || {}) !== JSON.stringify(nextEffective || {});
@@ -221,6 +287,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                   role: nextRole,
                   permissions: nextPerms,
                   effectivePermissions: nextEffective,
+                  clinicEdition: dbEdition,
+                  editionName: getEditionCommercialName(dbEdition),
                   isClinicOwner: nextOwner,
                 }
               : null
@@ -252,15 +320,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           if (check.session) {
             const srv = check.session;
+            const srvEdition = normalizeProductEdition(srv.clinicEdition ?? licenseEdition);
             setSession((prev) =>
               prev
                 ? {
                     ...prev,
                     role: srv.role,
+                    clinicEdition: srvEdition,
+                    editionName: getEditionCommercialName(srvEdition),
                     permissions: srv.permissions ?? prev.permissions,
-                    effectivePermissions:
-                      srv.effectivePermissions ??
-                      resolveEffectivePermissions(srv.role, srv.permissions),
+                    effectivePermissions: resolveEffectivePermissions(
+                      srv.role,
+                      srv.permissions ?? prev.permissions,
+                      { clinicEdition: srvEdition }
+                    ),
                     isClinicOwner: srv.isClinicOwner ?? prev.isClinicOwner,
                   }
                 : null
@@ -279,7 +352,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('mediflow_settings_changed', syncFromLocalUsers);
       clearInterval(interval);
     };
-  }, [session]);
+  }, [session, licenseEdition]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
@@ -288,8 +361,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCurrentUser(null);
       setForcedPasswordChangeState(null);
     };
+    const handleLicenseInvalidated = () => {
+      setSession((prev) => {
+        if (prev?.token) {
+          void AuthService.logout(prev.token).catch(() => {});
+        }
+        return null;
+      });
+      setCurrentUser(null);
+      setForcedPasswordChangeState(null);
+    };
     window.addEventListener('mediflow_auth_revoked', handleRevoked);
-    return () => window.removeEventListener('mediflow_auth_revoked', handleRevoked);
+    window.addEventListener('mediflow_license_invalidated', handleLicenseInvalidated);
+    return () => {
+      window.removeEventListener('mediflow_auth_revoked', handleRevoked);
+      window.removeEventListener('mediflow_license_invalidated', handleLicenseInvalidated);
+    };
   }, []);
 
   const login = async (username: string, password: string) => {
@@ -308,17 +395,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     if (res.success && res.session) {
-      setSession(res.session);
+      const resolvedEdition = normalizeProductEdition(res.session.clinicEdition ?? clinicEdition);
+      const resolvedEffective = resolveEffectivePermissions(
+        res.session.role,
+        res.session.permissions ?? forcedPasswordChangeState.user.permissions,
+        { clinicEdition: resolvedEdition }
+      );
+      setSession({
+        ...res.session,
+        clinicEdition: resolvedEdition,
+        editionName: getEditionCommercialName(resolvedEdition),
+        effectivePermissions: resolvedEffective,
+      });
       setCurrentUser({
         ...forcedPasswordChangeState.user,
         role: res.session.role,
         permissions: res.session.permissions ?? forcedPasswordChangeState.user.permissions,
-        effectivePermissions:
-          res.session.effectivePermissions ??
-          resolveEffectivePermissions(
-            res.session.role,
-            res.session.permissions ?? forcedPasswordChangeState.user.permissions
-          ),
+        effectivePermissions: resolvedEffective,
       });
       setForcedPasswordChangeState(null);
       return { success: true, message: res.message || 'Votre mot de passe a été modifié avec succès.' };
@@ -366,23 +459,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const actor: PermissionActorLike | null = useMemo(() => {
     if (!session) return null;
     const perms = session.permissions ?? currentUser?.permissions ?? undefined;
-    const eff =
-      session.effectivePermissions ??
-      currentUser?.effectivePermissions ??
-      resolveEffectivePermissions(session.role, perms);
+    const eff = resolveEffectivePermissions(session.role, perms, { clinicEdition });
     return {
       role: session.role,
       permissions: perms,
       effectivePermissions: eff,
+      clinicEdition,
     };
-  }, [session, currentUser]);
+  }, [session, currentUser, clinicEdition]);
 
   const effectivePermissions = useMemo(
     () =>
       actor
-        ? resolveEffectivePermissions(actor)
+        ? resolveEffectivePermissions(actor, actor.permissions, { clinicEdition })
         : resolveEffectivePermissions(null),
-    [actor]
+    [actor, clinicEdition]
   );
 
   const hasPermissionFn = useCallback(
@@ -406,6 +497,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     role: session?.role || null,
     actor,
     effectivePermissions,
+    clinicEdition,
+    editionName: getEditionCommercialName(clinicEdition),
+    isSoloEdition: clinicEdition === 'SINGLE_USER',
     isClinicOwner: Boolean(session?.isClinicOwner ?? currentUser?.isClinicOwner),
     hasPermission: hasPermissionFn,
     hasAnyPermission: hasAnyPermissionFn,

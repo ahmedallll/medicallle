@@ -501,13 +501,21 @@ function createInMemorySupabaseBackend() {
         );
         if (!authRow) return { data: { success: false, error: 'Setup token invalide.' }, error: null };
         authRow.used_at = nowIso;
+        const setupEdition =
+          String(params.p_edition || authRow.edition || '').trim().toUpperCase() === 'SINGLE_USER'
+            ? 'SINGLE_USER'
+            : 'MULTI_USER';
         tables.clinics.push({
           id: params.p_clinic_id,
           license_key: cleanKey,
           clinic_name: params.p_clinic_name,
           doctor_name: params.p_doctor_name,
           specialty: params.p_specialty,
-          settings_json: structuredClone(params.p_settings_json),
+          edition: setupEdition,
+          settings_json: {
+            ...(params.p_settings_json && typeof params.p_settings_json === 'object' ? structuredClone(params.p_settings_json) : {}),
+            edition: setupEdition,
+          },
           owner_admin_user_id: params.p_admin_id,
           created_at: nowIso,
           updated_at: nowIso,
@@ -516,6 +524,7 @@ function createInMemorySupabaseBackend() {
           id: params.p_license_id,
           clinic_id: params.p_clinic_id,
           license_key: cleanKey,
+          edition: setupEdition,
           license_type: params.p_license_type,
           status: params.p_license_status,
           activated_at: nowIso,
@@ -554,6 +563,7 @@ function createInMemorySupabaseBackend() {
         });
         const cleanDb = structuredClone(params.p_initial_db || {});
         cleanDb.users = buildClinicUsersProjectionMock(params.p_clinic_id);
+        cleanDb.settings = { ...(cleanDb.settings || {}), edition: setupEdition };
         tables.clinic_data.push({
           clinic_id: params.p_clinic_id,
           database_data: cleanDb,
@@ -561,7 +571,69 @@ function createInMemorySupabaseBackend() {
           updated_at: nowIso,
           updated_by: params.p_admin_id,
         });
-        return { data: { success: true, version: 1, databaseData: cleanDb }, error: null };
+        return { data: { success: true, edition: setupEdition, version: 1, databaseData: cleanDb }, error: null };
+      }
+
+      if (fnName === 'sync_clinic_edition_from_worker_tx') {
+        const cleanKey = String(params.p_license_key || '').trim().toUpperCase();
+        const clinic = tables.clinics.find(
+          (c) => c.id === params.p_clinic_id && String(c.license_key || '').toUpperCase() === cleanKey
+        );
+        if (!clinic) {
+          return { data: { success: false, statusCode: 404, error: 'Clinique introuvable.' }, error: null };
+        }
+        const prevEdition =
+          String(clinic.edition || '').trim().toUpperCase() === 'SINGLE_USER' ? 'SINGLE_USER' : 'MULTI_USER';
+        const nextEdition =
+          String(params.p_edition || '').trim().toUpperCase() === 'SINGLE_USER' ? 'SINGLE_USER' : 'MULTI_USER';
+        const changed = prevEdition !== nextEdition;
+        clinic.edition = nextEdition;
+        clinic.settings_json = { ...(clinic.settings_json || {}), edition: nextEdition };
+        clinic.updated_at = nowIso;
+        for (const lic of tables.clinic_licenses) {
+          if (lic.clinic_id === params.p_clinic_id && String(lic.license_key || '').toUpperCase() === cleanKey) {
+            lic.edition = nextEdition;
+            if (params.p_license_type) lic.license_type = params.p_license_type;
+            if (params.p_license_status) lic.status = params.p_license_status;
+            if (params.p_license_expires_at !== undefined || params.p_license_type === 'lifetime') {
+              lic.expires_at = params.p_license_expires_at ?? null;
+            }
+            lic.last_verified_at = nowIso;
+          }
+        }
+        const dataRow = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id);
+        let newVersion = dataRow?.version || 1;
+        if (dataRow) {
+          dataRow.database_data = {
+            ...(dataRow.database_data || {}),
+            settings: {
+              ...((dataRow.database_data && dataRow.database_data.settings) || {}),
+              edition: nextEdition,
+            },
+          };
+          if (changed) {
+            newVersion += 1;
+            dataRow.version = newVersion;
+          }
+          dataRow.updated_at = nowIso;
+        }
+        if (changed && nextEdition === 'SINGLE_USER') {
+          for (const s of tables.clinic_member_sessions) {
+            if (s.clinic_id === params.p_clinic_id && s.revoked_at == null && s.member_id !== clinic.owner_admin_user_id) {
+              s.revoked_at = nowIso;
+            }
+          }
+        }
+        return {
+          data: {
+            success: true,
+            changed,
+            previousEdition: prevEdition,
+            edition: nextEdition,
+            version: newVersion,
+          },
+          error: null,
+        };
       }
 
       if (fnName === 'upsert_pending_device_authorization_tx') {
@@ -650,6 +722,15 @@ function createInMemorySupabaseBackend() {
           if (!member || !member.is_active || member.pending_deletion || member.auth_user_id !== cleanAuthId) {
             return { data: { success: false, statusCode: 403, error: 'Invalid member' }, error: null };
           }
+          const clinicRow = tables.clinics.find((c) => c.id === cleanClinicId);
+          if (clinicRow && String(clinicRow.edition || '').trim().toUpperCase() === 'SINGLE_USER') {
+            const isOwner = clinicRow.owner_admin_user_id
+              ? member.id === clinicRow.owner_admin_user_id
+              : member.role === 'ADMIN';
+            if (!isOwner) {
+              return { data: { success: false, statusCode: 403, error: 'Edition SINGLE_USER owner only' }, error: null };
+            }
+          }
           const dev = tables.clinic_devices.find((d) => d.clinic_id === cleanClinicId && d.device_id === cleanDeviceId);
           if (!dev || dev.status !== 'active' || dev.member_id !== member.id) {
             return { data: { success: false, statusCode: 403, error: 'Device not bound to member' }, error: null };
@@ -717,6 +798,10 @@ function createInMemorySupabaseBackend() {
       }
 
       if (fnName === 'create_clinic_member_tx') {
+        const clinic = tables.clinics.find((c) => c.id === params.p_clinic_id);
+        if (clinic && String(clinic.edition || '').trim().toUpperCase() === 'SINGLE_USER') {
+          return { data: { success: false, statusCode: 403, code: 'EDITION_SINGLE_USER', error: 'Edition SOLO' }, error: null };
+        }
         const cleanUsername = String(params.p_username || '').trim().toLowerCase();
         const cleanRole = String(params.p_role || '').trim().toUpperCase();
         const userObj = {
@@ -850,6 +935,9 @@ function createInMemorySupabaseBackend() {
       }
 
       if (fnName === 'sync_clinic_data_atomic') {
+        const clinic = tables.clinics.find((c) => c.id === params.p_clinic_id);
+        const authEdition =
+          clinic && String(clinic.edition || '').trim().toUpperCase() === 'SINGLE_USER' ? 'SINGLE_USER' : 'MULTI_USER';
         const row = tables.clinic_data.find((d) => d.clinic_id === params.p_clinic_id)!;
         const merged = structuredClone(row.database_data || {});
         for (const key of allowedTables) {
@@ -857,9 +945,10 @@ function createInMemorySupabaseBackend() {
           merged[key] = mergeJsonbArray(params.p_clinic_id, key, row.database_data?.[key], params.p_incoming_db?.[key]);
         }
         merged.users = buildClinicUsersProjectionMock(params.p_clinic_id);
+        merged.settings = { ...(row.database_data?.settings || {}), edition: authEdition };
         row.database_data = merged;
         row.version = (row.version || 1) + 1;
-        return { data: { success: true, version: row.version, data: merged, deletedRecords: [] }, error: null };
+        return { data: { success: true, edition: authEdition, version: row.version, data: merged, deletedRecords: [] }, error: null };
       }
 
       return { data: null, error: { message: `Unknown RPC ${fnName}` } };
@@ -911,7 +1000,15 @@ async function runTests() {
       return new Response(JSON.stringify({ valid: false, error: 'Non activé' }), { status: 403 });
     }
     return new Response(
-      JSON.stringify({ valid: true, licenseType: 'multi-device', status: 'active', expiresAt: '2099-12-31T23:59:59Z', maxDevices: 10 }),
+      JSON.stringify({
+        valid: true,
+        edition: 'MULTI_USER',
+        editionName: 'MediFlow DZ CLINIC',
+        licenseType: 'multi-device',
+        status: 'active',
+        expiresAt: '2099-12-31T23:59:59Z',
+        maxDevices: 10,
+      }),
       { status: 200, headers: { 'Content-Type': 'application/json' } }
     );
   };

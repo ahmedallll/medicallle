@@ -564,25 +564,17 @@ function runMigrations(db) {
       `);
 
       // Add must_change_password and email columns to users/user_credentials if missing
-      try {
-        const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
-        if (!userCols.includes('must_change_password')) {
-          db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;');
-        }
-        if (!userCols.includes('email')) {
-          db.exec('ALTER TABLE users ADD COLUMN email TEXT;');
-        }
-      } catch (colErr) {
-        console.warn('[Migration V9] Users column update warning:', colErr.message);
+      const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+      if (!userCols.includes('must_change_password')) {
+        db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;');
+      }
+      if (!userCols.includes('email')) {
+        db.exec('ALTER TABLE users ADD COLUMN email TEXT;');
       }
 
-      try {
-        const credCols = db.prepare('PRAGMA table_info(user_credentials)').all().map((c) => c.name);
-        if (!credCols.includes('must_change_password')) {
-          db.exec('ALTER TABLE user_credentials ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;');
-        }
-      } catch (colErr) {
-        console.warn('[Migration V9] User credentials column update warning:', colErr.message);
+      const credCols = db.prepare('PRAGMA table_info(user_credentials)').all().map((c) => c.name);
+      if (!credCols.includes('must_change_password')) {
+        db.exec('ALTER TABLE user_credentials ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;');
       }
 
       db.exec(`
@@ -592,6 +584,7 @@ function runMigrations(db) {
       console.log('[Migration V9] Password recovery, emergency codes & audit log migration applied successfully.');
     } catch (err) {
       console.error('Migration V9 failed:', err);
+      throw err;
     }
   }
 
@@ -741,6 +734,332 @@ function runMigrations(db) {
     } catch (err) {
       console.error('Migration V12 failed:', err);
     }
+  }
+
+  // Migration V13: Commercial Product Editions (SINGLE_USER vs MULTI_USER)
+  if (!appliedVersions.has(13)) {
+    try {
+      const clinicCols = new Set(db.prepare('PRAGMA table_info(clinics)').all().map((c) => c.name));
+      if (!clinicCols.has('edition')) {
+        db.exec("ALTER TABLE clinics ADD COLUMN edition TEXT NOT NULL DEFAULT 'MULTI_USER';");
+      }
+
+      db.prepare(`
+        UPDATE clinics
+        SET edition = 'MULTI_USER'
+        WHERE edition IS NULL OR UPPER(TRIM(edition)) NOT IN ('SINGLE_USER', 'MULTI_USER')
+      `).run();
+
+      try {
+        const clinicRow = db.prepare('SELECT edition, data FROM clinics LIMIT 1').get();
+        const authoritativeEdition = permissions.normalizeProductEdition(clinicRow?.edition);
+        const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+        if (settingsRow && settingsRow.value) {
+          const parsedSettings = JSON.parse(settingsRow.value);
+          const nextEdition = permissions.normalizeProductEdition(
+            clinicRow?.edition || parsedSettings.edition
+          );
+          if (parsedSettings.edition !== nextEdition || !parsedSettings.editionName) {
+            parsedSettings.edition = nextEdition;
+            parsedSettings.editionName = permissions.getEditionCommercialName(nextEdition);
+            db.prepare("UPDATE settings SET value = ? WHERE key = 'clinic_settings'").run(
+              JSON.stringify(parsedSettings)
+            );
+          }
+        }
+        if (clinicRow && clinicRow.data) {
+          const parsedClinic = JSON.parse(clinicRow.data);
+          if (parsedClinic.edition !== authoritativeEdition || !parsedClinic.editionName) {
+            parsedClinic.edition = authoritativeEdition;
+            parsedClinic.editionName = permissions.getEditionCommercialName(authoritativeEdition);
+            db.prepare('UPDATE clinics SET data = ?').run(JSON.stringify(parsedClinic));
+          }
+        }
+      } catch {}
+
+      db.exec(`
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (13, datetime('now'));
+      `);
+      console.log('[Migration V13] Commercial editions schema applied successfully.');
+    } catch (err) {
+      console.error('Migration V13 failed:', err);
+    }
+  }
+
+  // Always run physical table & column verification/repair regardless of schema_migrations entries
+  const schemaCheck = verifyAndRepairSetupSchema(db);
+  if (!schemaCheck.success) {
+    throw new Error(schemaCheck.error || 'Échec de vérification du schéma SQLite requis.');
+  }
+}
+
+const SETUP_REQUIRED_TABLE_COLUMNS = {
+  settings: ['key', 'value'],
+  clinics: ['id', 'license_key', 'edition', 'clinic_name', 'doctor_name', 'owner_admin_id', 'created_at', 'updated_at', 'data'],
+  devices: ['id', 'clinic_id', 'device_id', 'user_id', 'device_name', 'registered_at', 'last_activity_at', 'status', 'created_at'],
+  users: ['id', 'username', 'display_name', 'role', 'is_active', 'permissions_json', 'is_owner', 'must_change_password', 'email', 'created_at', 'data'],
+  user_credentials: ['user_id', 'username', 'password_hash', 'salt', 'created_at', 'updated_at', 'must_change_password'],
+  auth_sessions: ['token', 'user_id', 'username', 'role', 'display_name', 'created_at', 'last_activity_at', 'is_locked'],
+  admin_recovery_codes: ['id', 'user_id', 'code_hash', 'salt', 'created_at', 'is_consumed', 'consumed_at'],
+  auth_audit_log: ['id', 'event_type', 'user_id', 'target_user_id', 'details', 'ip_or_source', 'created_at'],
+};
+
+/**
+ * Preflight SQLite schema verification & safe idempotent repair for setup/auth tables.
+ * Never trusts schema_migrations alone — always inspects sqlite_master and PRAGMA table_info.
+ * Never drops or deletes existing data/files.
+ */
+function verifyAndRepairSetupSchema(targetDb = dbInstance) {
+  const db = targetDb || dbInstance;
+  if (!db) {
+    return {
+      success: false,
+      stage: 'LOCAL_DATABASE_PREFLIGHT',
+      error: 'Base de données SQLite non disponible.',
+    };
+  }
+
+  try {
+    const repaired = [];
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS clinics (
+        id TEXT PRIMARY KEY,
+        license_key TEXT UNIQUE NOT NULL,
+        edition TEXT NOT NULL DEFAULT 'MULTI_USER',
+        clinic_name TEXT NOT NULL,
+        doctor_name TEXT NOT NULL,
+        owner_admin_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS devices (
+        id TEXT PRIMARY KEY,
+        clinic_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        user_id TEXT,
+        device_name TEXT NOT NULL,
+        registered_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        UNIQUE(clinic_id, device_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        permissions_json TEXT NOT NULL DEFAULT '{}',
+        is_owner INTEGER NOT NULL DEFAULT 0,
+        must_change_password INTEGER NOT NULL DEFAULT 0,
+        email TEXT,
+        created_at TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_credentials (
+        user_id TEXT PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        must_change_password INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        role TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL,
+        is_locked INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS admin_recovery_codes (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        is_consumed INTEGER NOT NULL DEFAULT 0,
+        consumed_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_audit_log (
+        id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        user_id TEXT,
+        target_user_id TEXT,
+        details TEXT,
+        ip_or_source TEXT,
+        created_at TEXT NOT NULL
+      );
+    `);
+
+    const ensureColumns = (tableName, columnDefs) => {
+      const existing = new Set(db.prepare(`PRAGMA table_info(${tableName})`).all().map((c) => c.name));
+      for (const [colName, ddl] of columnDefs) {
+        if (!existing.has(colName)) {
+          db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${ddl};`);
+          repaired.push(`${tableName}.${colName}`);
+        }
+      }
+    };
+
+    ensureColumns('clinics', [
+      ['id', "id TEXT NOT NULL DEFAULT ''"],
+      ['license_key', "license_key TEXT NOT NULL DEFAULT ''"],
+      ['edition', "edition TEXT NOT NULL DEFAULT 'MULTI_USER'"],
+      ['clinic_name', "clinic_name TEXT NOT NULL DEFAULT ''"],
+      ['doctor_name', "doctor_name TEXT NOT NULL DEFAULT ''"],
+      ['owner_admin_id', "owner_admin_id TEXT NOT NULL DEFAULT ''"],
+      ['created_at', "created_at TEXT NOT NULL DEFAULT ''"],
+      ['updated_at', "updated_at TEXT NOT NULL DEFAULT ''"],
+      ['data', "data TEXT NOT NULL DEFAULT '{}'"],
+    ]);
+
+    ensureColumns('devices', [
+      ['id', "id TEXT NOT NULL DEFAULT ''"],
+      ['clinic_id', "clinic_id TEXT NOT NULL DEFAULT ''"],
+      ['device_id', "device_id TEXT NOT NULL DEFAULT ''"],
+      ['user_id', 'user_id TEXT'],
+      ['device_name', "device_name TEXT NOT NULL DEFAULT 'Poste Médical'"],
+      ['registered_at', "registered_at TEXT NOT NULL DEFAULT ''"],
+      ['last_activity_at', "last_activity_at TEXT NOT NULL DEFAULT ''"],
+      ['status', "status TEXT NOT NULL DEFAULT 'active'"],
+      ['created_at', "created_at TEXT NOT NULL DEFAULT ''"],
+    ]);
+
+    ensureColumns('users', [
+      ['id', "id TEXT NOT NULL DEFAULT ''"],
+      ['username', "username TEXT NOT NULL DEFAULT ''"],
+      ['display_name', "display_name TEXT NOT NULL DEFAULT ''"],
+      ['role', "role TEXT NOT NULL DEFAULT 'ADMIN'"],
+      ['is_active', 'is_active INTEGER NOT NULL DEFAULT 1'],
+      ['permissions_json', "permissions_json TEXT NOT NULL DEFAULT '{}'"],
+      ['is_owner', 'is_owner INTEGER NOT NULL DEFAULT 0'],
+      ['must_change_password', 'must_change_password INTEGER NOT NULL DEFAULT 0'],
+      ['email', 'email TEXT'],
+      ['created_at', "created_at TEXT NOT NULL DEFAULT ''"],
+      ['data', "data TEXT NOT NULL DEFAULT '{}'"],
+    ]);
+
+    ensureColumns('user_credentials', [
+      ['user_id', "user_id TEXT NOT NULL DEFAULT ''"],
+      ['username', "username TEXT NOT NULL DEFAULT ''"],
+      ['password_hash', "password_hash TEXT NOT NULL DEFAULT ''"],
+      ['salt', "salt TEXT NOT NULL DEFAULT ''"],
+      ['created_at', "created_at TEXT NOT NULL DEFAULT ''"],
+      ['updated_at', "updated_at TEXT NOT NULL DEFAULT ''"],
+      ['must_change_password', 'must_change_password INTEGER NOT NULL DEFAULT 0'],
+    ]);
+
+    ensureColumns('auth_sessions', [
+      ['user_id', "user_id TEXT NOT NULL DEFAULT ''"],
+      ['username', "username TEXT NOT NULL DEFAULT ''"],
+      ['role', "role TEXT NOT NULL DEFAULT ''"],
+      ['display_name', "display_name TEXT NOT NULL DEFAULT ''"],
+      ['created_at', "created_at TEXT NOT NULL DEFAULT ''"],
+      ['last_activity_at', "last_activity_at TEXT NOT NULL DEFAULT ''"],
+      ['is_locked', 'is_locked INTEGER NOT NULL DEFAULT 0'],
+    ]);
+
+    ensureColumns('admin_recovery_codes', [
+      ['user_id', "user_id TEXT NOT NULL DEFAULT ''"],
+      ['code_hash', "code_hash TEXT NOT NULL DEFAULT ''"],
+      ['salt', "salt TEXT NOT NULL DEFAULT ''"],
+      ['created_at', "created_at TEXT NOT NULL DEFAULT ''"],
+      ['is_consumed', 'is_consumed INTEGER NOT NULL DEFAULT 0'],
+      ['consumed_at', 'consumed_at TEXT'],
+    ]);
+
+    ensureColumns('auth_audit_log', [
+      ['event_type', "event_type TEXT NOT NULL DEFAULT ''"],
+      ['user_id', 'user_id TEXT'],
+      ['target_user_id', 'target_user_id TEXT'],
+      ['details', 'details TEXT'],
+      ['ip_or_source', 'ip_or_source TEXT'],
+      ['created_at', "created_at TEXT NOT NULL DEFAULT ''"],
+    ]);
+
+    // Create indices only after ensuring all required columns exist
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_key_uidx ON settings(key);
+      CREATE INDEX IF NOT EXISTS idx_clinics_key ON clinics(license_key);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_clinics_license_key_uidx ON clinics(license_key);
+      CREATE INDEX IF NOT EXISTS idx_devices_clinic ON devices(clinic_id);
+      CREATE INDEX IF NOT EXISTS idx_devices_device ON devices(device_id);
+      CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_clinic_device ON devices(clinic_id, device_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_uidx ON users(username);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_user_credentials_user_id_uidx ON user_credentials(user_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_user_credentials_username_uidx ON user_credentials(username);
+      CREATE INDEX IF NOT EXISTS idx_arc_user ON admin_recovery_codes(user_id);
+      CREATE INDEX IF NOT EXISTS idx_arc_status ON admin_recovery_codes(is_consumed);
+      CREATE INDEX IF NOT EXISTS idx_aal_created ON auth_audit_log(created_at);
+      CREATE INDEX IF NOT EXISTS idx_aal_user ON auth_audit_log(user_id);
+    `);
+
+    // Verify all required tables and columns physically exist after repair
+    const existingTables = new Set(
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)
+    );
+    const missing = [];
+    for (const [tableName, requiredCols] of Object.entries(SETUP_REQUIRED_TABLE_COLUMNS)) {
+      if (!existingTables.has(tableName)) {
+        missing.push(`table:${tableName}`);
+        continue;
+      }
+      const actualCols = new Set(db.prepare(`PRAGMA table_info(${tableName})`).all().map((c) => c.name));
+      for (const col of requiredCols) {
+        if (!actualCols.has(col)) {
+          missing.push(`${tableName}.${col}`);
+        }
+      }
+    }
+
+    if (missing.length > 0) {
+      const msg = `Schéma SQLite incomplet après vérification : ${missing.join(', ')}`;
+      console.error(`[Setup][LOCAL_DATABASE_PREFLIGHT] ${msg}`);
+      return {
+        success: false,
+        stage: 'LOCAL_DATABASE_PREFLIGHT',
+        missing,
+        error: msg,
+      };
+    }
+
+    if (repaired.length > 0) {
+      console.log(`[Setup][LOCAL_DATABASE_PREFLIGHT] Repaired missing SQLite columns: ${repaired.join(', ')}`);
+    }
+
+    return {
+      success: true,
+      repaired,
+      verifiedTables: Object.keys(SETUP_REQUIRED_TABLE_COLUMNS),
+    };
+  } catch (err) {
+    console.error('[Setup][LOCAL_DATABASE_PREFLIGHT] Preflight schema verification failed:', err?.code || '', err?.message || err);
+    return {
+      success: false,
+      stage: 'LOCAL_DATABASE_PREFLIGHT',
+      code: err?.code || undefined,
+      error: err?.message || String(err),
+    };
   }
 }
 
@@ -1198,11 +1517,21 @@ function readFullSchemaFromDb(db) {
 
   try {
     const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+    let authoritativeEdition = null;
+    try {
+      const clinicRow = db.prepare('SELECT edition FROM clinics LIMIT 1').get();
+      if (clinicRow && clinicRow.edition) {
+        authoritativeEdition = permissions.normalizeProductEdition(clinicRow.edition);
+      }
+    } catch {}
     if (settingsRow && settingsRow.value) {
       const parsedSettings = JSON.parse(settingsRow.value);
+      const effectiveEdition = authoritativeEdition || permissions.normalizeProductEdition(parsedSettings.edition);
       settings = {
         ...settings,
         ...parsedSettings,
+        edition: effectiveEdition,
+        editionName: permissions.getEditionCommercialName(effectiveEdition),
         prescriptionPaperSize:
           parsedSettings.prescriptionPaperSize === 'A4' || parsedSettings.prescriptionPaperSize === 'A5'
             ? parsedSettings.prescriptionPaperSize
@@ -1212,6 +1541,9 @@ function readFullSchemaFromDb(db) {
             ? parsedSettings.medicalDocumentPaperSize
             : 'A4',
       };
+    } else if (authoritativeEdition) {
+      settings.edition = authoritativeEdition;
+      settings.editionName = permissions.getEditionCommercialName(authoritativeEdition);
     }
   } catch {}
 
@@ -2258,7 +2590,22 @@ function saveDatabaseForActor(dbData, actor) {
   }
 
   const currentDb = readFullSchemaFromDb(dbInstance) || {};
-  const rbacRes = permissions.validateAndPrepareSyncForActor(actor, currentDb, dbData);
+  let clinicEdition = permissions.normalizeProductEdition(
+    actor?.clinicEdition || actor?.edition || currentDb?.settings?.edition
+  );
+  try {
+    const clinicRow = dbInstance.prepare('SELECT edition FROM clinics LIMIT 1').get();
+    if (clinicRow && clinicRow.edition) {
+      clinicEdition = permissions.normalizeProductEdition(clinicRow.edition);
+    }
+  } catch {}
+
+  const actorWithEdition = {
+    ...actor,
+    clinicEdition,
+  };
+
+  const rbacRes = permissions.validateAndPrepareSyncForActor(actorWithEdition, currentDb, dbData);
   if (!rbacRes.allowed) {
     return {
       success: false,
@@ -2266,6 +2613,13 @@ function saveDatabaseForActor(dbData, actor) {
       error: rbacRes.error || 'Accès refusé.',
     };
   }
+
+  // Authoritative commercial edition comes from clinics / verified license only (never client-escalated)
+  rbacRes.preparedDb.settings = {
+    ...(rbacRes.preparedDb.settings || {}),
+    edition: clinicEdition,
+    editionName: permissions.getEditionCommercialName(clinicEdition),
+  };
 
   // User accounts must always be managed via dedicated auth/users IPC handlers
   if (Array.isArray(currentDb.users) && currentDb.users.length > 0) {
@@ -2277,7 +2631,7 @@ function saveDatabaseForActor(dbData, actor) {
 
   return {
     ...saveRes,
-    data: permissions.sanitizeDatabaseForActor(rbacRes.preparedDb, actor),
+    data: permissions.sanitizeDatabaseForActor(rbacRes.preparedDb, actorWithEdition),
   };
 }
 
@@ -2368,15 +2722,20 @@ function getClinicByLicenseKey(licenseKey) {
     if (!row) return null;
     let dataObj = {};
     try { dataObj = JSON.parse(row.data); } catch {}
+    const edition = permissions.normalizeProductEdition(row.edition || dataObj.edition);
     return {
       id: row.id,
       licenseKey: row.license_key,
+      edition,
+      editionName: permissions.getEditionCommercialName(edition),
       clinicName: row.clinic_name,
       doctorName: row.doctor_name,
       ownerAdminId: row.owner_admin_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       ...dataObj,
+      edition,
+      editionName: permissions.getEditionCommercialName(edition),
     };
   } catch (e) {
     console.error('[Database] getClinicByLicenseKey error:', e);
@@ -2396,21 +2755,24 @@ function saveClinicRecord(clinic) {
     const clinicName = String(clinic.clinicName || '').trim();
     const doctorName = String(clinic.doctorName || '').trim();
     const ownerAdminId = clinic.ownerAdminId || 'usr-admin-1';
-    const dataJson = JSON.stringify(clinic);
+    const edition = permissions.normalizeProductEdition(clinic.edition);
+    const editionName = permissions.getEditionCommercialName(edition);
+    const dataJson = JSON.stringify({ ...clinic, edition, editionName });
 
     const existingById = dbInstance.prepare('SELECT id, owner_admin_id FROM clinics WHERE id = ?').get(id);
     if (existingById) {
       dbInstance.prepare(`
         UPDATE clinics
         SET license_key = ?,
+            edition = ?,
             clinic_name = ?,
             doctor_name = ?,
             owner_admin_id = COALESCE(NULLIF(?, ''), owner_admin_id),
             updated_at = ?,
             data = ?
         WHERE id = ?
-      `).run(licenseKey, clinicName, doctorName, ownerAdminId, now, dataJson, id);
-      return { success: true, clinicId: id };
+      `).run(licenseKey, edition, clinicName, doctorName, ownerAdminId, now, dataJson, id);
+      return { success: true, clinicId: id, edition };
     }
 
     const existingByKey = licenseKey
@@ -2419,21 +2781,22 @@ function saveClinicRecord(clinic) {
     if (existingByKey) {
       dbInstance.prepare(`
         UPDATE clinics
-        SET clinic_name = ?,
+        SET edition = ?,
+            clinic_name = ?,
             doctor_name = ?,
             updated_at = ?,
             data = ?
         WHERE id = ?
-      `).run(clinicName, doctorName, now, dataJson, existingByKey.id);
-      return { success: true, clinicId: existingByKey.id };
+      `).run(edition, clinicName, doctorName, now, dataJson, existingByKey.id);
+      return { success: true, clinicId: existingByKey.id, edition };
     }
 
     dbInstance.prepare(`
-      INSERT INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, licenseKey, clinicName, doctorName, ownerAdminId, clinic.createdAt || now, now, dataJson);
+      INSERT INTO clinics (id, license_key, edition, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, licenseKey, edition, clinicName, doctorName, ownerAdminId, clinic.createdAt || now, now, dataJson);
 
-    return { success: true, clinicId: id };
+    return { success: true, clinicId: id, edition };
   } catch (e) {
     console.error('[Database] saveClinicRecord error:', e);
     return { success: false, error: e.message };
@@ -3076,11 +3439,14 @@ function restoreLocalClinicResetBackup(backupFilePath, options = {}) {
       if (Array.isArray(meta.clinics)) {
         dbInstance.prepare('DELETE FROM clinics').run();
         const insClinic = dbInstance.prepare(`
-          INSERT INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
-          VALUES (@id, @license_key, @clinic_name, @doctor_name, @owner_admin_id, @created_at, @updated_at, @data)
+          INSERT INTO clinics (id, license_key, edition, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
+          VALUES (@id, @license_key, @edition, @clinic_name, @doctor_name, @owner_admin_id, @created_at, @updated_at, @data)
         `);
         for (const c of meta.clinics) {
-          insClinic.run(c);
+          insClinic.run({
+            ...c,
+            edition: permissions.normalizeProductEdition(c?.edition),
+          });
         }
       }
       if (Array.isArray(meta.devices)) {
@@ -3187,4 +3553,5 @@ module.exports = {
   resetActiveClinicDatabase,
   createLocalClinicResetBackup,
   restoreLocalClinicResetBackup,
+  verifyAndRepairSetupSchema,
 };

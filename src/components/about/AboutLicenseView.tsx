@@ -21,7 +21,12 @@ import {
   Loader2,
   ShieldAlert,
 } from 'lucide-react';
-import { BRAND } from '../../config/brand';
+import {
+  BRAND,
+  getEditionCommercialName,
+  isSoloEdition as checkIsSoloEdition,
+  normalizeProductEdition,
+} from '../../config/brand';
 import { MediFlowLogo } from '../common/MediFlowLogo';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useLicense } from '../../context/LicenseContext';
@@ -55,6 +60,9 @@ export const AboutLicenseView: React.FC = () => {
   const {
     isValid,
     licenseData,
+    edition,
+    editionName,
+    maxDevices,
     deviceId,
     verifyError,
     checkLicense,
@@ -63,12 +71,13 @@ export const AboutLicenseView: React.FC = () => {
     isVerifying,
   } = useLicense();
   const { session, hasPermission, clearLocalAuthState } = useAuth();
+  const role = session?.role;
+  const isAdmin = role === 'ADMIN';
   const canManageLicense = hasPermission('license.manage');
 
   const [storedLicense, setStoredLicense] = useState<LicenseData | null>(licenseData || null);
   const [isKeyRevealed, setIsKeyRevealed] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
-  const [copiedId, setCopiedId] = useState(false);
   const [checking, setChecking] = useState(false);
   const [isChangeModalOpen, setIsChangeModalOpen] = useState(false);
   const [isSwitchingLicense, setIsSwitchingLicense] = useState(false);
@@ -106,6 +115,12 @@ export const AboutLicenseView: React.FC = () => {
 
   const fullLicenseKey = effectiveLicense?.licenseKey || '';
   const effectiveDeviceId = deviceId || effectiveLicense?.deviceId || '';
+  const effectiveEdition = normalizeProductEdition(effectiveLicense?.edition ?? edition);
+  const effectiveEditionName =
+    effectiveLicense?.editionName || editionName || getEditionCommercialName(effectiveEdition);
+  const effectiveIsSolo = checkIsSoloEdition(effectiveEdition);
+  const effectiveMaxDevices =
+    typeof effectiveLicense?.maxDevices === 'number' ? effectiveLicense.maxDevices : maxDevices;
 
   const handleCopyLicenseKey = async () => {
     if (!fullLicenseKey) return;
@@ -118,16 +133,6 @@ export const AboutLicenseView: React.FC = () => {
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
-  const handleCopyId = async () => {
-    if (!effectiveDeviceId) return;
-    try {
-      await navigator.clipboard.writeText(effectiveDeviceId);
-    } catch {
-      // Fallback copy
-    }
-    setCopiedId(true);
-    setTimeout(() => setCopiedId(false), 2000);
-  };
 
   const handleRefreshLicense = async () => {
     setChecking(true);
@@ -220,8 +225,18 @@ export const AboutLicenseView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center gap-6 relative z-10">
           <MediFlowLogo size={72} />
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-black tracking-tight">{BRAND.name}</h1>
+              <span
+                data-testid="license-edition-hero-badge"
+                className={`px-2.5 py-0.5 rounded-full text-2xs font-bold border ${
+                  effectiveIsSolo
+                    ? 'bg-amber-500/20 border-amber-300 text-amber-100'
+                    : 'bg-emerald-500/20 border-emerald-300 text-emerald-100'
+                }`}
+              >
+                {effectiveEditionName}
+              </span>
               <span className="px-2.5 py-0.5 rounded-full bg-blue-500/30 border border-blue-400 text-blue-200 text-2xs font-mono font-bold">
                 v{BRAND.version}
               </span>
@@ -358,8 +373,26 @@ export const AboutLicenseView: React.FC = () => {
           </div>
         </div>
 
-        {/* Metadata Grid: Licence Type, Licence Status, Activation Date, Expiration Date, Device ID */}
+        {/* Metadata Grid: Commercial Edition, Licence Type, Licence Status, Max Devices, Dates, Device ID */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+          {/* Commercial Edition */}
+          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
+            <span className="text-slate-500 text-2xs font-semibold uppercase block">
+              {t('edition.commercialEditionLabel', 'Édition commerciale')}
+            </span>
+            <p
+              data-testid="license-commercial-edition"
+              className="font-bold text-slate-900 dark:text-white mt-1"
+            >
+              {effectiveEditionName}
+            </p>
+            <span className="text-3xs text-slate-500 dark:text-slate-400 block mt-1">
+              {effectiveIsSolo
+                ? t('edition.soloSummaryShort', 'Mono-utilisateur (propriétaire unique)')
+                : t('edition.clinicSummaryShort', 'Multi-utilisateurs (rôles & équipe)')}
+            </span>
+          </div>
+
           {/* Licence Type */}
           <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
             <span className="text-slate-500 text-2xs font-semibold uppercase block">
@@ -385,6 +418,12 @@ export const AboutLicenseView: React.FC = () => {
             <p className="font-bold text-slate-900 dark:text-white mt-1 uppercase font-mono">
               {effectiveLicense?.status || (isValid ? 'active' : 'inactive')}
             </p>
+            <span className="text-3xs text-slate-500 dark:text-slate-400 block mt-1 font-mono">
+              {t('edition.maxDevicesLabel', 'Appareils max')}:{' '}
+              {typeof effectiveMaxDevices === 'number' && effectiveMaxDevices > 0
+                ? effectiveMaxDevices
+                : t('license.notAvailable', 'Non disponible')}
+            </span>
           </div>
 
           {/* Activation Date */}
@@ -413,31 +452,7 @@ export const AboutLicenseView: React.FC = () => {
             </p>
           </div>
 
-          {/* Current Device ID */}
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 sm:col-span-2">
-            <span className="text-slate-500 text-2xs font-semibold uppercase block">
-              {t('license.hardwareIdLabel', 'Identifiant Machine (Hardware ID)')}
-            </span>
-            <div className="flex items-center justify-between mt-1 gap-2">
-              <span
-                dir="ltr"
-                data-testid="displayed-device-id"
-                className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate"
-              >
-                {effectiveDeviceId || t('common.loading', 'Chargement...')}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyId}
-                className="text-blue-600 hover:text-blue-700 p-1 text-2xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
-              >
-                {copiedId ? t('license.copied', 'Copié !') : <Copy className="w-3.5 h-3.5" />}
-              </button>
-            </div>
-            <span className="text-3xs text-slate-400">
-              {t('license.hardwareIdHelp', "Nécessaire pour l'activation et le support technique")}
-            </span>
-          </div>
+
         </div>
 
         {/* Explanatory Notice on Local Licence Switching vs Server Release */}
@@ -593,58 +608,60 @@ export const AboutLicenseView: React.FC = () => {
       )}
 
       {/* ADMIN-only Dangerous Zone Card */}
-      {canManageLicense && (
-        <div
-          data-testid="danger-zone-card"
-          className="bg-rose-50/60 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/70 p-6 shadow-xs space-y-4"
-        >
-          <div className="flex items-start justify-between gap-3 border-b border-rose-200/80 dark:border-rose-900/60 pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0">
-                <ShieldAlert className="w-5 h-5" />
+      {isAdmin && (
+        canManageLicense ? (
+          <div
+            data-testid="danger-zone-card"
+            className="bg-rose-50/60 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/70 p-6 shadow-xs space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-rose-200/80 dark:border-rose-900/60 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-black text-rose-900 dark:text-rose-200 uppercase tracking-wider">
+                    {t('license.dangerZoneTitle', 'Zone dangereuse')}
+                  </h2>
+                  <p className="text-2xs text-rose-700/90 dark:text-rose-300/80">
+                    {t(
+                      'license.dangerZoneSubtitle',
+                      'Réinitialiser cet ordinateur comme une nouvelle installation MediFlow DZ sans affecter la clinique dans le cloud.'
+                    )}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-sm font-black text-rose-900 dark:text-rose-200 uppercase tracking-wider">
-                  {t('license.dangerZoneTitle', 'Zone dangereuse')}
-                </h2>
-                <p className="text-2xs text-rose-700/90 dark:text-rose-300/80">
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white/80 dark:bg-slate-900/70 p-4 rounded-xl border border-rose-200/70 dark:border-rose-900/50">
+              <div className="space-y-1 max-w-xl">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                  {t('license.dangerZoneActionTitle', 'Réinitialiser cet appareil')}
+                </h3>
+                <p className="text-2xs text-slate-600 dark:text-slate-300 leading-relaxed">
                   {t(
-                    'license.dangerZoneSubtitle',
-                    'Réinitialiser cet ordinateur comme une nouvelle installation MediFlow DZ sans affecter la clinique dans le cloud.'
+                    'license.dangerZoneActionDesc',
+                    'Supprime uniquement la copie locale (base SQLite, cache, logos, session et clé locale) et vous renvoie vers l’écran d’activation de licence. Aucune donnée partagée sur le serveur central ni la licence commerciale ne seront supprimées.'
                   )}
                 </p>
               </div>
+
+              <button
+                type="button"
+                data-testid="device-reset-open-btn"
+                onClick={handleOpenResetModal}
+                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{t('license.dangerZoneBtn', 'Réinitialiser cet appareil')}</span>
+              </button>
             </div>
           </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white/80 dark:bg-slate-900/70 p-4 rounded-xl border border-rose-200/70 dark:border-rose-900/50">
-            <div className="space-y-1 max-w-xl">
-              <h3 className="text-xs font-bold text-slate-900 dark:text-white">
-                {t('license.dangerZoneActionTitle', 'Réinitialiser cet appareil')}
-              </h3>
-              <p className="text-2xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {t(
-                  'license.dangerZoneActionDesc',
-                  'Supprime uniquement la copie locale (base SQLite, cache, logos, session et clé locale) et vous renvoie vers l’écran d’activation de licence. Aucune donnée partagée sur le serveur central ni la licence commerciale ne seront supprimées.'
-                )}
-              </p>
-            </div>
-
-            <button
-              type="button"
-              data-testid="device-reset-open-btn"
-              onClick={handleOpenResetModal}
-              className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>{t('license.dangerZoneBtn', 'Réinitialiser cet appareil')}</span>
-            </button>
-          </div>
-        </div>
+        ) : null
       )}
 
       {/* Dangerous Device Reset Confirmation Modal (ADMIN only) */}
-      {canManageLicense && isResetModalOpen && (
+      {isAdmin && canManageLicense && isResetModalOpen && (
         <div
           dir={dir}
           role="dialog"

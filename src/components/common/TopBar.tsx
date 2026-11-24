@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   Search,
   UserPlus,
@@ -48,7 +48,10 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const { t, language, setLanguage, dir } = useTranslation();
   const { theme, toggleTheme } = useTheme();
-  const { licenseData } = useLicense();
+  const { licenseData, checkLicense } = useLicense();
+  const handleLicenseExpired = useCallback(() => {
+    void checkLicense({ silent: true });
+  }, [checkLicense]);
   const { session, role, currentUser, hasPermission, logout, lockSession } = useAuth();
   const canViewPatients = hasPermission('patients.view');
   const canCreatePatient = hasPermission('patients.create');
@@ -112,7 +115,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       <header className="h-16 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 shadow-xs">
         {/* Left: License countdown timer badge */}
         <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-          {licenseData && <LicenseCountdownBadge licenseData={licenseData} />}
+          {licenseData && (
+            <LicenseCountdownBadge licenseData={licenseData} onExpired={handleLicenseExpired} />
+          )}
         </div>
 
         {/* Center: Live Patient Search & Command Palette */}

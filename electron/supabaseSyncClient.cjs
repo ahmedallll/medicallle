@@ -282,9 +282,13 @@ class SupabaseSyncClient {
       return;
     }
     try {
+      const permissions = require('./permissions.cjs');
+      const edition = permissions.normalizeProductEdition(clinic.edition || clinic.clinicEdition);
       this.localDatabase.saveClinicRecord({
         id: clinic.id,
         licenseKey: clinic.licenseKey || licenseKeyFallback || '',
+        edition,
+        editionName: permissions.getEditionCommercialName(edition),
         clinicName: clinic.clinicName || clinic.clinic_name || '',
         doctorName: clinic.doctorName || clinic.doctor_name || '',
         specialty: clinic.specialty || '',

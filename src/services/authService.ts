@@ -3,9 +3,10 @@
  * Unified authentication interface bridging Electron IPC and Web Browser fallback.
  */
 
-import { UserRole, UserAccount, PaperSize, PermissionMap } from '../types';
+import { UserRole, UserAccount, PaperSize, PermissionMap, ProductEdition } from '../types';
 import { StorageRepository } from './storage';
 import { resolveEffectivePermissions, isValidRole, sanitizePermissionOverrides } from './permissions';
+import { normalizeProductEdition, getEditionCommercialName } from '../config/brand';
 
 export interface UserSession {
   token: string;
@@ -15,6 +16,8 @@ export interface UserSession {
   role: UserRole;
   permissions?: PermissionMap;
   effectivePermissions?: Record<string, boolean>;
+  clinicEdition?: ProductEdition;
+  editionName?: string;
   isClinicOwner?: boolean;
   isLocked: boolean;
   lastActivityAt: string;
@@ -24,6 +27,13 @@ export interface SetupStatusResult {
   isInitialized: boolean;
   isSetupComplete: boolean;
   userCount: number;
+  adminCount?: number;
+  credCount?: number;
+  clinicCount?: number;
+  hasValidSettings?: boolean;
+  hasValidLicenseClinicMatch?: boolean;
+  missingRequirements?: string[];
+  error?: string;
 }
 
 export interface CabinetSetupPayload {
@@ -50,6 +60,7 @@ export interface CabinetSetupPayload {
   deviceId?: string;
   deviceName?: string;
   setupAuthorizationToken?: string;
+  resumePendingRemoteSetup?: boolean;
 }
 
 export interface AuthOperationResult<T = void> {
@@ -57,6 +68,11 @@ export interface AuthOperationResult<T = void> {
   session?: UserSession;
   user?: UserAccount;
   error?: string;
+  stage?: string;
+  code?: string;
+  partialRemoteSuccess?: boolean;
+  remoteClinicCreated?: boolean;
+  resumedFromRemoteCheckpoint?: boolean;
   token?: string;
   temporaryToken?: string;
   mustChangePassword?: boolean;
@@ -141,6 +157,25 @@ function logBrowserAuditEvent(eventType: string, userId?: string, targetUserId?:
   } catch {}
 }
 
+function getActiveWebEdition(): ProductEdition {
+  try {
+    const rawLic = localStorage.getItem('techdesk_web_license_config');
+    if (rawLic) {
+      const parsedLic = JSON.parse(rawLic);
+      if (parsedLic?.edition) {
+        return normalizeProductEdition(parsedLic.edition);
+      }
+    }
+  } catch {}
+  try {
+    const settings = StorageRepository.getSettings();
+    if (settings?.edition) {
+      return normalizeProductEdition(settings.edition);
+    }
+  } catch {}
+  return 'MULTI_USER';
+}
+
 export class AuthService {
   public static get isElectron(): boolean {
     return Boolean(typeof window !== 'undefined' && (window as any).electronAPI?.isElectron);
@@ -154,12 +189,25 @@ export class AuthService {
       try {
         const res = await (window as any).electronAPI.checkSetupStatus();
         return {
-          isInitialized: res?.isInitialized ?? true,
+          isInitialized: res?.isInitialized ?? false,
           isSetupComplete: res?.isSetupComplete ?? false,
           userCount: res?.userCount ?? 0,
+          adminCount: res?.adminCount,
+          credCount: res?.credCount,
+          clinicCount: res?.clinicCount,
+          hasValidSettings: res?.hasValidSettings,
+          hasValidLicenseClinicMatch: res?.hasValidLicenseClinicMatch,
+          missingRequirements: res?.missingRequirements,
+          error: res?.error,
         };
-      } catch {
-        return { isInitialized: false, isSetupComplete: false, userCount: 0 };
+      } catch (err: any) {
+        return {
+          isInitialized: false,
+          isSetupComplete: false,
+          userCount: 0,
+          missingRequirements: ['IPC_ERROR'],
+          error: err?.message || 'Erreur lors de la vérification de configuration.',
+        };
       }
     }
 
@@ -186,6 +234,8 @@ export class AuthService {
       const now = new Date().toISOString();
       const clinicPayload = payload.clinic || ({} as CabinetSetupPayload['clinic']);
       const existingSettings = StorageRepository.getSettings();
+      const activeEdition = getActiveWebEdition();
+      const activeEditionName = getEditionCommercialName(activeEdition);
       const updatedSettings = {
         ...existingSettings,
         clinicName: (clinicPayload.clinicName || existingSettings.clinicName || '').trim(),
@@ -197,6 +247,8 @@ export class AuthService {
         email: (clinicPayload.email ?? existingSettings.email ?? '').trim(),
         address: (clinicPayload.address ?? existingSettings.address ?? '').trim(),
         wilaya: (clinicPayload.wilaya ?? existingSettings.wilaya ?? '').trim(),
+        edition: activeEdition,
+        editionName: activeEditionName,
         prescriptionPaperSize:
           clinicPayload.prescriptionPaperSize === 'A4' || clinicPayload.prescriptionPaperSize === 'A5'
             ? clinicPayload.prescriptionPaperSize
@@ -221,6 +273,8 @@ export class AuthService {
           registry[activeKey] = {
             id: `cln-${Date.now()}`,
             licenseKey: activeKey,
+            edition: activeEdition,
+            editionName: activeEditionName,
             clinicName: updatedSettings.clinicName,
             doctorName: updatedSettings.doctorName,
             specialty: updatedSettings.specialty,
@@ -238,13 +292,14 @@ export class AuthService {
         } catch {}
       }
 
+      const adminEffective = resolveEffectivePermissions('ADMIN', {}, { clinicEdition: activeEdition });
       const adminUser: UserAccount = {
         id: `usr-admin-${Date.now()}`,
         username: payload.admin.username.trim().toLowerCase(),
         displayName: payload.admin.fullName.trim(),
         role: 'ADMIN',
         permissions: {},
-        effectivePermissions: resolveEffectivePermissions('ADMIN'),
+        effectivePermissions: adminEffective,
         isClinicOwner: true,
         isActive: true,
         createdAt: now,
@@ -273,7 +328,9 @@ export class AuthService {
         displayName: adminUser.displayName,
         role: 'ADMIN',
         permissions: {},
-        effectivePermissions: resolveEffectivePermissions('ADMIN'),
+        effectivePermissions: adminEffective,
+        clinicEdition: activeEdition,
+        editionName: activeEditionName,
         isClinicOwner: true,
         isLocked: false,
         lastActivityAt: now,
@@ -326,11 +383,21 @@ export class AuthService {
         return { success: false, error: 'Ce compte utilisateur est désactivé.' };
       }
 
+      const activeEdition = getActiveWebEdition();
+      if (activeEdition === 'SINGLE_USER' && !match.isClinicOwner) {
+        return {
+          success: false,
+          error: 'Édition MediFlow DZ SOLO : seul le compte propriétaire principal peut se connecter.',
+        };
+      }
+
       const mustChange = Boolean(match.mustChangePassword);
       const token = mustChange ? `sess_temp_${Date.now()}` : `sess_web_${Date.now()}`;
       const matchRole: UserRole = isValidRole(match.role) ? match.role : 'SECRETARY';
       const matchPerms = sanitizePermissionOverrides(match.permissions);
-      const effectivePerms = resolveEffectivePermissions(matchRole, matchPerms);
+      const effectivePerms = resolveEffectivePermissions(matchRole, matchPerms, {
+        clinicEdition: activeEdition,
+      });
       const session: UserSession = {
         token,
         userId: match.userId,
@@ -339,6 +406,8 @@ export class AuthService {
         role: matchRole,
         permissions: matchPerms,
         effectivePermissions: effectivePerms,
+        clinicEdition: activeEdition,
+        editionName: getEditionCommercialName(activeEdition),
         isClinicOwner: Boolean(match.isClinicOwner),
         isLocked: false,
         lastActivityAt: new Date().toISOString(),
@@ -462,6 +531,12 @@ export class AuthService {
 
     // Web Browser Mode
     try {
+      if (getActiveWebEdition() === 'SINGLE_USER') {
+        return {
+          success: false,
+          error: 'Fonctionnalité réservée à l’édition MediFlow DZ CLINIC (MULTI_USER).',
+        };
+      }
       if (!user.username?.trim() || !effectiveDisplayName.trim() || !user.role) {
         return { success: false, error: 'Nom d\'utilisateur, nom complet et rôle sont requis.' };
       }
@@ -555,6 +630,12 @@ export class AuthService {
     }
 
     try {
+      if (getActiveWebEdition() === 'SINGLE_USER') {
+        return {
+          success: false,
+          error: 'Fonctionnalité réservée à l’édition MediFlow DZ CLINIC (MULTI_USER).',
+        };
+      }
       const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
       let credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
 
@@ -595,6 +676,12 @@ export class AuthService {
     }
 
     try {
+      if (getActiveWebEdition() === 'SINGLE_USER') {
+        return {
+          success: false,
+          error: 'Fonctionnalité réservée à l’édition MediFlow DZ CLINIC (MULTI_USER).',
+        };
+      }
       const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
       const credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
       const target = credentials.find((c) => c.userId === userId);
@@ -645,6 +732,12 @@ export class AuthService {
 
     // Web Browser Fallback
     try {
+      if (getActiveWebEdition() === 'SINGLE_USER') {
+        return {
+          success: false,
+          error: 'Fonctionnalité réservée à l’édition MediFlow DZ CLINIC (MULTI_USER).',
+        };
+      }
       const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
       const credentials: any[] = credsStr ? JSON.parse(credsStr) : [];
       const idx = credentials.findIndex((c) => c.userId === payload.userId);
@@ -738,6 +831,12 @@ export class AuthService {
     }
 
     try {
+      if (getActiveWebEdition() === 'SINGLE_USER') {
+        return {
+          success: false,
+          error: 'Fonctionnalité réservée à l’édition MediFlow DZ CLINIC (MULTI_USER).',
+        };
+      }
       const credsStr = localStorage.getItem(WEB_USERS_CREDENTIALS_KEY);
       const creds: any[] = credsStr ? JSON.parse(credsStr) : [];
       const adminCred = creds.find((c) => c.role === 'ADMIN');
@@ -801,6 +900,7 @@ export class AuthService {
       creds[userIdx].mustChangePassword = false;
       localStorage.setItem(WEB_USERS_CREDENTIALS_KEY, JSON.stringify(creds));
 
+      const activeEdition = getActiveWebEdition();
       const newToken = `sess_web_${Date.now()}`;
       const empRole: UserRole = isValidRole(creds[userIdx].role) ? creds[userIdx].role : 'SECRETARY';
       const empPerms = sanitizePermissionOverrides(creds[userIdx].permissions);
@@ -811,7 +911,11 @@ export class AuthService {
         displayName: creds[userIdx].displayName || creds[userIdx].username,
         role: empRole,
         permissions: empPerms,
-        effectivePermissions: resolveEffectivePermissions(empRole, empPerms),
+        effectivePermissions: resolveEffectivePermissions(empRole, empPerms, {
+          clinicEdition: activeEdition,
+        }),
+        clinicEdition: activeEdition,
+        editionName: getEditionCommercialName(activeEdition),
         isClinicOwner: Boolean(creds[userIdx].isClinicOwner),
         isLocked: false,
         lastActivityAt: new Date().toISOString(),
@@ -1062,10 +1166,20 @@ export class AuthService {
         return { success: false, error: 'Ce compte utilisateur est désactivé.' };
       }
 
+      const activeEdition = getActiveWebEdition();
+      if (activeEdition === 'SINGLE_USER' && !match.isClinicOwner) {
+        return {
+          success: false,
+          error: 'Édition MediFlow DZ SOLO : seul le propriétaire du cabinet peut autoriser un poste.',
+        };
+      }
+
       const now = new Date().toISOString();
       const authRole: UserRole = isValidRole(match.role) ? match.role : 'SECRETARY';
       const authPerms = sanitizePermissionOverrides(match.permissions);
-      const authEffectivePerms = resolveEffectivePermissions(authRole, authPerms);
+      const authEffectivePerms = resolveEffectivePermissions(authRole, authPerms, {
+        clinicEdition: activeEdition,
+      });
       const userObj: UserAccount = {
         id: match.userId || `usr-${Date.now()}`,
         username: match.username,
@@ -1086,6 +1200,8 @@ export class AuthService {
         role: userObj.role,
         permissions: authPerms,
         effectivePermissions: authEffectivePerms,
+        clinicEdition: activeEdition,
+        editionName: getEditionCommercialName(activeEdition),
         isClinicOwner: Boolean(match.isClinicOwner),
         isLocked: false,
         lastActivityAt: now,
@@ -1112,14 +1228,21 @@ export class AuthService {
       }
       localStorage.setItem('techdesk_web_devices', JSON.stringify(devices));
 
-      // Save active license
+      // Preserve stored license metadata rather than forcing lifetime
+      let prevStoredLic: any = null;
+      try {
+        prevStoredLic = JSON.parse(localStorage.getItem('techdesk_web_license_config') || 'null');
+      } catch {}
       const licenseData = {
         deviceId: devId,
         licenseKey: cleanKey,
-        licenseType: 'lifetime' as const,
-        status: 'active',
-        activatedAt: now,
-        expiresAt: null,
+        licenseType: prevStoredLic?.licenseType || 'trial',
+        edition: activeEdition,
+        editionName: getEditionCommercialName(activeEdition),
+        maxDevices: prevStoredLic?.maxDevices ?? null,
+        status: prevStoredLic?.status || 'active',
+        activatedAt: prevStoredLic?.activatedAt || now,
+        expiresAt: prevStoredLic?.expiresAt ?? null,
         lastVerifiedAt: Date.now(),
       };
       localStorage.setItem('techdesk_web_license_config', JSON.stringify(licenseData));
@@ -1128,10 +1251,13 @@ export class AuthService {
         success: true,
         session,
         user: userObj,
+        licenseData,
         clinic: {
           id: 'cln-web-1',
           clinicName: 'Cabinet Médical',
           doctorName: 'Médecin',
+          edition: activeEdition,
+          editionName: getEditionCommercialName(activeEdition),
         },
       };
     } catch (err: any) {

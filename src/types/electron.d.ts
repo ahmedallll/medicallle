@@ -2,7 +2,7 @@
  * TechDesk DZ — Electron API Type Definitions
  */
 
-import type { DatabaseSchema } from './index';
+import type { DatabaseSchema, ProductEdition } from './index';
 
 export interface ElectronDatabaseHealth {
   status: 'ok' | 'degraded' | 'error';
@@ -30,6 +30,9 @@ export interface LicenseData {
   deviceId: string;
   licenseKey: string;
   licenseType: 'trial' | 'lifetime';
+  edition?: ProductEdition;
+  editionName?: string;
+  maxDevices?: number | null;
   status: string;
   activatedAt: string;
   expiresAt: string | null;
@@ -57,11 +60,16 @@ export interface ClinicInfo {
   clinicName: string;
   doctorName: string;
   ownerAdminId?: string;
+  edition?: ProductEdition;
+  editionName?: string;
+  maxDevices?: number | null;
 }
 
 export interface LicenseVerifyResult {
   valid: boolean;
   licenseType?: 'trial' | 'lifetime';
+  edition?: ProductEdition;
+  editionName?: string;
   status?: string;
   activatedAt?: string;
   expiresAt?: string | null;
@@ -81,7 +89,7 @@ export interface LicenseVerifyResult {
   isNewClinic?: boolean;
   requiresClinicSetup?: boolean;
   requiresEmployeeLogin?: boolean;
-  clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName: string };
+  clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName: string; edition?: ProductEdition; editionName?: string; maxDevices?: number | null };
 }
 
 export interface ElectronAPI {
@@ -290,8 +298,31 @@ export interface ElectronAPI {
   onRemoteSyncUpdate?: (callback: (data: { type: 'clinic_data' | 'device_revoked'; version?: number; deviceId?: string }) => void) => () => void;
 
   // Authentication & Password Recovery methods
-  checkSetupStatus?: () => Promise<{ isInitialized: boolean; isSetupComplete: boolean; userCount: number; credCount?: number }>;
-  setupInitialCabinet?: (payload: any) => Promise<{ success: boolean; sessionToken?: string; user?: any; emergencyRecoveryCode?: string; error?: string }>;
+  checkSetupStatus?: () => Promise<{
+    isInitialized: boolean;
+    isSetupComplete: boolean;
+    userCount: number;
+    adminCount?: number;
+    credCount?: number;
+    clinicCount?: number;
+    hasValidSettings?: boolean;
+    hasValidLicenseClinicMatch?: boolean;
+    missingRequirements?: string[];
+    error?: string;
+  }>;
+  setupInitialCabinet?: (payload: any) => Promise<{
+    success: boolean;
+    sessionToken?: string;
+    user?: any;
+    clinic?: any;
+    emergencyRecoveryCode?: string;
+    stage?: string;
+    code?: string;
+    partialRemoteSuccess?: boolean;
+    remoteClinicCreated?: boolean;
+    resumedFromRemoteCheckpoint?: boolean;
+    error?: string;
+  }>;
   login?: (username: string, password: string) => Promise<{ success: boolean; token?: string; temporaryToken?: string; mustChangePassword?: boolean; session?: any; user?: any; error?: string; message?: string }>;
   validateSession?: (token: string) => Promise<{ valid: boolean; session?: any; expired?: boolean }>;
   logout?: (token: string) => Promise<{ success: boolean }>;

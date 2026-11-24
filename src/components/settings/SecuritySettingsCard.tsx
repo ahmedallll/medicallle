@@ -14,21 +14,32 @@ import {
   EyeOff,
   History,
   FileText,
+  Laptop,
+  Ban,
 } from 'lucide-react';
 import { AuthService } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
+import { useLicense } from '../../context/LicenseContext';
+import { ClinicDevice } from '../../types/electron';
 import { formatDateTime } from '../../utils/formatters';
 import { useTranslation } from '../../i18n/LanguageContext';
 
 export const SecuritySettingsCard: React.FC = () => {
-  const { session, hasPermission } = useAuth();
+  const { session, hasPermission, isSoloEdition, editionName } = useAuth();
+  const { maxDevices } = useLicense();
   const { t, language, dir } = useTranslation();
   const canManageSecurity = hasPermission('security.manage');
   const canViewAudit = hasPermission('audit.view');
+  const canViewDevices = hasPermission('devices.view');
+  const canRevokeDevice = hasPermission('devices.revoke');
   const [codeStatus, setCodeStatus] = useState<{ hasActiveCode: boolean; createdAt: string | null } | null>(null);
   const [isLoadingStatus, setIsLoadingStatus] = useState(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const [devices, setDevices] = useState<ClinicDevice[]>([]);
+  const [isLoadingDevices, setIsLoadingDevices] = useState(false);
+  const [deviceNotice, setDeviceNotice] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
 
   // Generation Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -72,10 +83,55 @@ export const SecuritySettingsCard: React.FC = () => {
     }
   };
 
+  const fetchDevices = async () => {
+    if (!session?.token || !canViewDevices) return;
+    setIsLoadingDevices(true);
+    setDeviceError(null);
+    try {
+      const res = await AuthService.getClinicDevices(session.token);
+      if (res.success && res.devices) {
+        setDevices(res.devices);
+      } else if (!res.success && res.error) {
+        setDeviceError(res.error);
+      }
+    } catch {
+      setDevices([]);
+    } finally {
+      setIsLoadingDevices(false);
+    }
+  };
+
+  const handleRevokeDevice = async (device: ClinicDevice) => {
+    if (!session?.token || !canRevokeDevice) return;
+    const confirmMsg = language === 'ar'
+      ? `هل تريد بالتأكيد إلغاء ترخيص الجهاز "${device.deviceName || device.deviceId}"؟ لن يتمكن هذا الجهاز من الوصول إلى بيانات العيادة.`
+      : `Voulez-vous vraiment révoquer l'appareil "${device.deviceName || device.deviceId}" ? Il ne pourra plus accéder aux données du cabinet.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setDeviceNotice(null);
+    setDeviceError(null);
+    try {
+      const res = await AuthService.revokeClinicDevice(session.token, device.deviceId);
+      if (!res.success) {
+        setDeviceError(res.error || (language === 'ar' ? 'فشل إلغاء ترخيص الجهاز.' : "Échec de la révocation de l'appareil."));
+        return;
+      }
+      setDeviceNotice(
+        language === 'ar'
+          ? `تم إلغاء ترخيص الجهاز "${device.deviceName || device.deviceId}".`
+          : `L'appareil "${device.deviceName || device.deviceId}" a été révoqué avec succès.`
+      );
+      await fetchDevices();
+    } catch (err: any) {
+      setDeviceError(err?.message || (language === 'ar' ? 'حدث خطأ أثناء إلغاء ترخيص الجهاز.' : "Erreur lors de la révocation de l'appareil."));
+    }
+  };
+
   useEffect(() => {
     if (canManageSecurity) fetchStatus();
     if (canViewAudit) fetchLogs();
-  }, [session?.token, canManageSecurity, canViewAudit]);
+    if (canViewDevices) fetchDevices();
+  }, [session?.token, canManageSecurity, canViewAudit, canViewDevices]);
 
   const handleOpenModal = () => {
     if (!canManageSecurity) return;
@@ -283,7 +339,7 @@ INSTRUCTIONS IMPORTANTES / تعليمات هامة :
     }
   };
 
-  if (!canManageSecurity && !canViewAudit) {
+  if (!canManageSecurity && !canViewAudit && !canViewDevices) {
     return (
       <div dir={dir} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
         <Lock className="w-7 h-7 text-rose-500 mx-auto" />
@@ -356,6 +412,135 @@ INSTRUCTIONS IMPORTANTES / تعليمات هامة :
             <RefreshCw className={`w-3.5 h-3.5 ${isLoadingStatus ? 'animate-spin' : ''}`} />
           </button>
         </div>
+      </div>
+      )}
+
+      {/* Authorized Devices Section (Available in both SOLO and CLINIC editions) */}
+      {canViewDevices && (
+      <div
+        data-testid="security-devices-card"
+        className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden"
+      >
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+              <Laptop className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                <span>{t('devices.sectionTitle', 'Appareils autorisés')}</span>
+                <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
+                  {devices.filter((d) => d.status !== 'revoked').length}
+                  {typeof maxDevices === 'number' && maxDevices > 0 ? ` / ${maxDevices}` : ''}
+                </span>
+              </h3>
+              <p className="text-2xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {isSoloEdition
+                  ? t(
+                      'devices.soloDescription',
+                      `Édition ${editionName} : gérez les postes autorisés pour votre compte propriétaire.`
+                    )
+                  : t(
+                      'devices.clinicDescription',
+                      `Édition ${editionName} : surveillez et révoquez les postes autorisés du cabinet.`
+                    )}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={fetchDevices}
+            disabled={isLoadingDevices}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-2xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${isLoadingDevices ? 'animate-spin' : ''}`} />
+            <span>{t('common.refresh', 'Actualiser')}</span>
+          </button>
+        </div>
+
+        {deviceError && (
+          <div className="m-4 mb-0 p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs rounded-xl">
+            {deviceError}
+          </div>
+        )}
+        {deviceNotice && (
+          <div className="m-4 mb-0 p-3 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs rounded-xl">
+            {deviceNotice}
+          </div>
+        )}
+
+        {devices.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">
+            {language === 'ar' ? 'لا توجد أجهزة مسجلة حالياً.' : 'Aucun appareil enregistré actuellement.'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-start text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold uppercase tracking-wider">
+                <tr>
+                  <th className="py-2.5 px-4 text-start">{language === 'ar' ? 'اسم الجهاز' : 'Poste / Appareil'}</th>
+                  <th className="py-2.5 px-4 text-start">{language === 'ar' ? 'معرّف الجهاز' : 'Identifiant Matériel'}</th>
+                  <th className="py-2.5 px-4 text-start">{language === 'ar' ? 'آخر نشاط' : 'Dernière activité'}</th>
+                  <th className="py-2.5 px-4 text-start">{language === 'ar' ? 'الحالة' : 'Statut'}</th>
+                  <th className="py-2.5 px-4 text-end">{t('common.actions', 'Actions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {devices.map((device) => {
+                  const isRevoked = device.status === 'revoked';
+                  return (
+                    <tr key={device.id || device.deviceId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-white">
+                        <div className="flex items-center gap-2">
+                          <Laptop className={`w-3.5 h-3.5 ${isRevoked ? 'text-rose-500' : 'text-blue-600'}`} />
+                          <span>{device.deviceName || (language === 'ar' ? 'محطة عمل' : 'Poste de travail')}</span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-2xs text-slate-600 dark:text-slate-300">
+                        <span dir="ltr">{device.deviceId}</span>
+                      </td>
+                      <td className="py-2.5 px-4 text-2xs text-slate-500">
+                        <span dir="ltr">{device.lastActivityAt ? formatDateTime(device.lastActivityAt) : '—'}</span>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-semibold text-2xs border ${
+                            isRevoked
+                              ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                          }`}
+                        >
+                          {isRevoked
+                            ? (language === 'ar' ? 'ملغى / محظور' : 'Révoqué')
+                            : (language === 'ar' ? 'مصرح به' : 'Actif')}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-end">
+                        {!isRevoked ? (
+                          canRevokeDevice ? (
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeDevice(device)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-2xs font-semibold transition-colors cursor-pointer"
+                            >
+                              <Ban className="w-3 h-3" />
+                              <span>{language === 'ar' ? 'إلغاء الترخيص' : 'Révoquer'}</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-400 text-2xs">{language === 'ar' ? 'عرض فقط' : 'Lecture seule'}</span>
+                          )
+                        ) : (
+                          <span className="text-slate-400 text-2xs italic">{language === 'ar' ? 'تم إلغاء الترخيص' : 'Accès révoqué'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
       )}
 

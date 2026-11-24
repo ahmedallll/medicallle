@@ -30,7 +30,20 @@ export const LicenseCountdownBadge: React.FC<LicenseCountdownBadgeProps> = ({ li
   const hasTriggeredVerifyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!licenseData || licenseData.licenseType === 'lifetime' || !licenseData.expiresAt) {
+    if (!licenseData) return;
+
+    const statusLower = String(licenseData.status || '').trim().toLowerCase();
+    if (statusLower === 'expired' || statusLower === 'revoked') {
+      setTimeLeft({ expired: true, days: 0, hours: 0, minutes: 0, seconds: 0, totalMs: 0 });
+      const guardKey = `${statusLower}:${licenseData.expiresAt || licenseData.licenseKey || 'status'}`;
+      if (onExpired && hasTriggeredVerifyRef.current !== guardKey) {
+        hasTriggeredVerifyRef.current = guardKey;
+        onExpired();
+      }
+      return;
+    }
+
+    if (licenseData.licenseType === 'lifetime' || !licenseData.expiresAt) {
       return;
     }
 

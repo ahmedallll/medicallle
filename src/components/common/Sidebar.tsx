@@ -25,6 +25,7 @@ import { ArchiveService } from '../../services/archiveService';
 import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
+import { useLicense } from '../../context/LicenseContext';
 import { MediFlowLogo } from './MediFlowLogo';
 import { useNormalizedLogo } from '../../utils/normalizeLogoImage';
 
@@ -42,7 +43,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
 }) => {
   const { t, dir, language } = useTranslation();
-  const { session, role, currentUser, actor, hasPermission, canAccessModule, logout } = useAuth();
+  const { session, role, currentUser, actor, hasPermission, canAccessModule, logout, isSoloEdition: authSolo } = useAuth();
+  const { isSoloEdition: licenseSolo } = useLicense();
+  const isSoloEdition = authSolo || licenseSolo;
 
   // Read live counters for waiting room and today's appointments
   const [clinicSettings, setClinicSettings] = React.useState(() => StorageRepository.getSettings());
@@ -161,6 +164,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const userRole = role || session?.role || 'SECRETARY';
 
   const isItemAllowed = (itemId: string): boolean => {
+    if (isSoloEdition && itemId === 'users') {
+      return false;
+    }
     return canAccessModule(itemId);
   };
 

@@ -119,7 +119,76 @@ export async function runLicenseServiceTests(): Promise<{ success: boolean; pass
   const graceExpiredVerify = await LicenseService.verifyLicense();
   assert(graceExpiredVerify.valid === false && graceExpiredVerify.isOfflineGraceExpired === true, 'Offline grace expired (>24h) correctly rejected');
 
+  // Test 9: Web clinic in registry MUST NOT bypass explicit Worker rejection ({ valid: false })
+  const expiredWebKey = 'EXPIRED-WEB-TRIAL-KEY';
+  localStorage.setItem('techdesk_web_clinic_registry', JSON.stringify({
+    [expiredWebKey]: { clinicName: 'Cabinet New Land', activatedAt: new Date(mockNow - 8 * 86400000).toISOString() },
+  }));
+  localStorage.setItem('techdesk_web_license_config', JSON.stringify({
+    deviceId,
+    licenseKey: expiredWebKey,
+    licenseType: 'trial',
+    status: 'active',
+    activatedAt: new Date(mockNow - 8 * 86400000).toISOString(),
+    expiresAt: new Date(mockNow + 86400000).toISOString(),
+    lastVerifiedAt: mockNow,
+  }));
+  global.fetch = async () =>
+    new Response(JSON.stringify({ valid: false, status: 'expired', error: 'Essai expiré' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const webRejectedVerify = await LicenseService.verifyLicense();
+  assert(webRejectedVerify.valid === false, 'Registered web clinic does not fall back to offline grace when Worker rejects license');
+
+  // Test 10: Worker returning valid:true with past expiresAt on trial is STILL rejected
+  global.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        valid: true,
+        licenseType: 'trial',
+        status: 'active',
+        expiresAt: new Date(mockNow - 60_000).toISOString(),
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const workerStaleValidTrial = await LicenseService.verifyLicense();
+  assert(workerStaleValidTrial.valid === false, 'Trial with past expiresAt rejected even if Worker returns valid:true');
+
+  // Test 11: Worker returning valid:true with status:'expired' is STILL rejected
+  global.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        valid: true,
+        licenseType: 'trial',
+        status: 'expired',
+        expiresAt: new Date(mockNow + 60_000).toISOString(),
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const workerExpiredStatus = await LicenseService.verifyLicense();
+  assert(workerExpiredStatus.valid === false, 'License with status:expired rejected even if Worker returns valid:true');
+
+  // Test 12: Activating a new valid key replaces expired trial cleanly
+  global.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        valid: true,
+        licenseType: 'lifetime',
+        edition: 'MULTI_USER',
+        status: 'active',
+        expiresAt: null,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const renewedActivate = await LicenseService.activateLicense('NEW-VALID-LIFETIME-KEY');
+  assert(
+    renewedActivate.valid === true && renewedActivate.licenseData?.licenseType === 'lifetime',
+    'Renewing with a valid key after expired trial succeeds'
+  );
+
   // Clean up
+  localStorage.removeItem('techdesk_web_clinic_registry');
   global.fetch = originalFetch;
   await LicenseService.clearLicense();
 

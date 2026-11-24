@@ -77,6 +77,8 @@ function AppBootGate() {
     isVerifying,
     isValid,
     licenseData,
+    edition,
+    maxDevices,
     deviceId,
     activateKey,
     checkLicense,
@@ -149,20 +151,25 @@ function AppBootGate() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
-    const handleRevoked = () => {
+    const handleRevoked = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ isRevoked?: boolean }> | undefined)?.detail;
+      // Avoid resetting FirstRunSetupWizard via isVerifying while initial setup is in progress
+      if (!isSetupComplete && !detail?.isRevoked) {
+        return;
+      }
       checkLicense();
     };
     window.addEventListener('mediflow_auth_revoked', handleRevoked);
     const unsubRemote = window.electronAPI?.onRemoteSyncUpdate?.((evt) => {
       if (evt?.type === 'device_revoked') {
-        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked'));
+        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: true } }));
       }
     });
     return () => {
       window.removeEventListener('mediflow_auth_revoked', handleRevoked);
       if (typeof unsubRemote === 'function') unsubRemote();
     };
-  }, [checkLicense]);
+  }, [checkLicense, isSetupComplete]);
 
   const isBootstrapping = (!isStorageReady && !initError) || isVerifying || isCheckingSetup;
 
@@ -249,7 +256,11 @@ function AppBootGate() {
             await new Promise((r) => setTimeout(r, 800));
             return { success: true };
           }
-          return activateKey(key);
+          const res = await activateKey(key);
+          if (res.success && !res.requiresEmployeeLogin) {
+            await refreshSetupStatus({ silent: true });
+          }
+          return res;
         }}
       />
     );
@@ -258,10 +269,12 @@ function AppBootGate() {
   if (!isSetupComplete && !isExistingClinicLicense) {
     return (
       <FirstRunSetupWizard
-        onSetupCompleted={() => refreshSetupStatus()}
+        onSetupCompleted={() => refreshSetupStatus({ silent: true })}
         licenseKey={licenseData?.licenseKey}
         deviceId={deviceId}
         setupAuthorizationToken={pendingSetupToken || undefined}
+        edition={licenseData?.edition ?? edition}
+        maxDevices={licenseData?.maxDevices ?? maxDevices}
       />
     );
   }
@@ -300,7 +313,9 @@ function AccessDeniedView({ role }: { role: string }) {
 }
 
 function MainContent() {
-  const { role, actor, hasPermission, canAccessModule } = useAuth();
+  const { role, actor, hasPermission, canAccessModule, isSoloEdition: authSolo } = useAuth();
+  const { isSoloEdition: licenseSolo } = useLicense();
+  const isSoloEdition = authSolo || licenseSolo;
   const validModules = [
     'dashboard',
     'patients',
@@ -322,7 +337,7 @@ function MainContent() {
   const [activeModule, setActiveModule] = useState<string>(() => {
     try {
       const saved = sessionStorage.getItem('mediflow.activeModule');
-      if (saved && validModules.includes(saved)) {
+      if (saved && validModules.includes(saved) && !(isSoloEdition && saved === 'users')) {
         return saved;
       }
     } catch {
@@ -350,23 +365,27 @@ function MainContent() {
 
   const handleSelectModule = useCallback(
     (targetModule: string) => {
-      if (!canAccessModule(targetModule)) {
+      if ((isSoloEdition && targetModule === 'users') || !canAccessModule(targetModule)) {
         notifyPermissionDenied(
-          "Accès refusé : vous ne disposez pas de la permission requise pour ce module.",
-          'تم رفض الوصول: لا تملك الصلاحية المطلوبة للوصول إلى هذا القسم.'
+          isSoloEdition && targetModule === 'users'
+            ? "La gestion des employés n'est pas disponible dans l'édition MediFlow DZ SOLO."
+            : "Accès refusé : vous ne disposez pas de la permission requise pour ce module.",
+          isSoloEdition && targetModule === 'users'
+            ? 'إدارة الموظفين غير متوفرة في إصدار MediFlow DZ SOLO.'
+            : 'تم رفض الوصول: لا تملك الصلاحية المطلوبة للوصول إلى هذا القسم.'
         );
         return;
       }
       setActiveModule(targetModule);
     },
-    [canAccessModule, notifyPermissionDenied]
+    [canAccessModule, isSoloEdition, notifyPermissionDenied]
   );
 
   useEffect(() => {
-    if (actor && !canAccessModule(activeModule)) {
+    if (actor && ((isSoloEdition && activeModule === 'users') || !canAccessModule(activeModule))) {
       setActiveModule(getDefaultModuleForActor(actor));
     }
-  }, [actor, activeModule, canAccessModule]);
+  }, [actor, activeModule, canAccessModule, isSoloEdition]);
 
   useEffect(() => {
     try {
@@ -1214,7 +1233,7 @@ function MainContent() {
               )}
 
               {activeModule === 'users' && (
-                !canAccessModule('users') ? (
+                isSoloEdition || !canAccessModule('users') ? (
                   <AccessDeniedView role={role || 'USER'} />
                 ) : (
                   <UsersView />

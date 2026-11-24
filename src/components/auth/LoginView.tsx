@@ -32,7 +32,7 @@ import {
 } from 'lucide-react';
 
 export function LoginView() {
-  const { login, forcedPasswordChangeState } = useAuth();
+  const { login, forcedPasswordChangeState, isSoloEdition, editionName } = useAuth();
   const { t, language, setLanguage } = useTranslation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -377,12 +377,18 @@ export function LoginView() {
         <main className="w-full max-w-[400px] mx-auto my-auto py-2">
           <div className="space-y-5 sm:space-y-6">
             {/* Greeting Title */}
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <h1 className="text-2xl sm:text-[28px] font-bold text-slate-800 dark:text-white tracking-tight leading-snug">
                 {language === 'ar'
                   ? 'مرحباً بك في MediFlow DZ !'
                   : 'Bienvenue sur MediFlow DZ !'}
               </h1>
+              <p
+                data-testid="login-edition-label"
+                className="text-xs font-semibold text-slate-500 dark:text-slate-400"
+              >
+                {editionName}
+              </p>
             </div>
 
             {/* Success Notice if coming from password recovery */}
@@ -527,6 +533,7 @@ export function LoginView() {
       {/* Password Recovery Modal */}
       {isRecoveryOpen && (
         <PasswordRecoveryModal
+          isSoloEdition={isSoloEdition}
           onClose={() => setIsRecoveryOpen(false)}
           onSuccess={(msg) => {
             setIsRecoveryOpen(false);
@@ -694,9 +701,11 @@ function ForcedPasswordChangeModal({
 function PasswordRecoveryModal({
   onClose,
   onSuccess,
+  isSoloEdition = false,
 }: {
   onClose: () => void;
   onSuccess: (message: string) => void;
+  isSoloEdition?: boolean;
 }) {
   const { t, language, dir } = useTranslation();
   const [tab, setTab] = useState<'admin_emergency' | 'employee_assistance' | 'email'>('admin_emergency');
@@ -1000,20 +1009,22 @@ function PasswordRecoveryModal({
                 {t('auth.recoveryTabEmergency')}
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setError(null);
-                  setTab('employee_assistance');
-                }}
-                className={`flex-1 py-2 px-2 rounded-lg transition-all text-center cursor-pointer ${
-                  tab === 'employee_assistance'
-                    ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                {t('auth.recoveryTabEmployee')}
-              </button>
+              {!isSoloEdition && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setTab('employee_assistance');
+                  }}
+                  className={`flex-1 py-2 px-2 rounded-lg transition-all text-center cursor-pointer ${
+                    tab === 'employee_assistance'
+                      ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  {t('auth.recoveryTabEmployee')}
+                </button>
+              )}
 
               <button
                 type="button"

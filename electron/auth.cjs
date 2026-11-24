@@ -81,58 +81,217 @@ function logSecurityAuditEvent(eventType, userId, targetUserId, details, ipOrSou
   }
 }
 
-function checkSetupStatus() {
+function getActiveClinicEdition(db = null) {
+  const activeDb = db || database.getDbInstance();
+  if (!activeDb) return 'MULTI_USER';
+  try {
+    const clinicRow = activeDb.prepare('SELECT edition FROM clinics LIMIT 1').get();
+    if (clinicRow && clinicRow.edition) {
+      return permissions.normalizeProductEdition(clinicRow.edition);
+    }
+  } catch {}
+  try {
+    const settingsRow = activeDb.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+    if (settingsRow && settingsRow.value) {
+      const parsed = JSON.parse(settingsRow.value);
+      if (parsed && parsed.edition) {
+        return permissions.normalizeProductEdition(parsed.edition);
+      }
+    }
+  } catch {}
+  try {
+    const licRow = activeDb.prepare("SELECT value FROM settings WHERE key = 'license_config'").get();
+    if (licRow && licRow.value) {
+      const parsed = JSON.parse(licRow.value);
+      if (parsed && parsed.edition) {
+        return permissions.normalizeProductEdition(parsed.edition);
+      }
+    }
+  } catch {}
+  return 'MULTI_USER';
+}
+
+const SETUP_REQUIRED_TABLES = [
+  'settings',
+  'clinics',
+  'devices',
+  'users',
+  'user_credentials',
+  'auth_sessions',
+  'admin_recovery_codes',
+  'auth_audit_log',
+];
+
+function sanitizeSetupErrorMessage(err, stage) {
+  const code = err?.code ? String(err.code) : '';
+  const rawMsg = err?.message ? String(err.message) : String(err || 'Erreur SQLite inconnue');
+  const sanitized = rawMsg
+    .replace(/(password|pass|hash|salt|secret|recovery[_-]?code|token)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
+    .trim();
+  if (stage) {
+    return `[${stage}] ${code ? `(${code}) ` : ''}${sanitized}`;
+  }
+  return `${code ? `(${code}) ` : ''}${sanitized}`;
+}
+
+function checkSetupStatus(options = {}) {
   const db = database.getDbInstance();
   if (!db) {
-    return { isInitialized: false, isSetupComplete: false, userCount: 0 };
+    return {
+      isInitialized: false,
+      isSetupComplete: false,
+      userCount: 0,
+      adminCount: 0,
+      clinicCount: 0,
+      credCount: 0,
+      missingRequirements: ['DATABASE_UNAVAILABLE'],
+    };
   }
 
   try {
-    const userRow = db.prepare('SELECT COUNT(*) as count FROM users WHERE is_active = 1').get();
-    const credRow = db.prepare('SELECT COUNT(*) as count FROM user_credentials').get();
-    const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+    const existingTables = new Set(
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)
+    );
+    const missingTables = SETUP_REQUIRED_TABLES.filter((t) => !existingTables.has(t));
+    if (missingTables.length > 0) {
+      return {
+        isInitialized: false,
+        isSetupComplete: false,
+        userCount: 0,
+        adminCount: 0,
+        clinicCount: 0,
+        credCount: 0,
+        missingRequirements: missingTables.map((t) => `MISSING_TABLE:${t}`),
+        error: `Tables SQLite manquantes : ${missingTables.join(', ')}`,
+      };
+    }
 
-    let hasClinicName = false;
+    const userRow = db.prepare('SELECT COUNT(*) as count FROM users WHERE is_active = 1').get();
+    const adminRow = db
+      .prepare("SELECT COUNT(*) as count FROM users WHERE is_active = 1 AND UPPER(role) = 'ADMIN'")
+      .get();
+    const credRow = db.prepare('SELECT COUNT(*) as count FROM user_credentials').get();
+    const adminCredRow = db
+      .prepare(
+        "SELECT COUNT(*) as count FROM user_credentials uc INNER JOIN users u ON u.id = uc.user_id WHERE u.is_active = 1 AND UPPER(u.role) = 'ADMIN'"
+      )
+      .get();
+    const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+    const licSettingsRow = db.prepare("SELECT value FROM settings WHERE key = 'license_config'").get();
+
+    let hasValidSettings = false;
     if (settingsRow && settingsRow.value) {
       try {
         const parsed = JSON.parse(settingsRow.value);
         if (parsed.clinicName && parsed.clinicName.trim() && parsed.clinicName !== 'Cabinet Médical MediFlow') {
-          hasClinicName = true;
+          hasValidSettings = true;
         } else if (parsed.doctorName && parsed.doctorName.trim() && parsed.doctorName !== 'Dr. A. Benali') {
-          hasClinicName = true;
+          hasValidSettings = true;
         }
       } catch {}
     }
 
     const userCount = userRow ? userRow.count : 0;
+    const adminCount = adminRow ? adminRow.count : 0;
     const credCount = credRow ? credRow.count : 0;
+    const adminCredCount = adminCredRow ? adminCredRow.count : 0;
     const syncVerRow = db.prepare("SELECT value FROM settings WHERE key = 'central_sync_version'").get();
     const clinicCountRow = db.prepare('SELECT COUNT(*) as count FROM clinics').get();
-    const hasRemoteOrClinicContext = Boolean(
-      (syncVerRow && syncVerRow.value !== undefined && syncVerRow.value !== null) ||
-      (clinicCountRow && clinicCountRow.count > 0)
-    );
-    const isSetupComplete =
-      userCount > 0 &&
-      (credCount > 0 || hasRemoteOrClinicContext) &&
-      (hasClinicName || Boolean(clinicCountRow && clinicCountRow.count > 0));
+    const clinicCount = clinicCountRow ? clinicCountRow.count : 0;
 
+    let expectedLicenseKey = options?.expectedLicenseKey
+      ? String(options.expectedLicenseKey).trim().toUpperCase()
+      : '';
+    if (!expectedLicenseKey && licSettingsRow && licSettingsRow.value) {
+      try {
+        const parsedLic = JSON.parse(licSettingsRow.value);
+        if (parsedLic && !parsedLic.licenseCleared && parsedLic.licenseKey) {
+          expectedLicenseKey = String(parsedLic.licenseKey).trim().toUpperCase();
+        }
+      } catch {}
+    }
+
+    let hasValidLicenseClinicMatch = true;
+    if (expectedLicenseKey && expectedLicenseKey !== 'MEDI-CLINIC-KEY') {
+      if (clinicCount === 0) {
+        hasValidLicenseClinicMatch = false;
+      } else {
+        const matchingClinic = db
+          .prepare('SELECT id FROM clinics WHERE UPPER(license_key) = ? LIMIT 1')
+          .get(expectedLicenseKey);
+        const defaultLocalClinic = db
+          .prepare("SELECT id FROM clinics WHERE UPPER(license_key) = 'MEDI-CLINIC-KEY' LIMIT 1")
+          .get();
+        // Allow local unkeyed fallback clinic only when no other distinct license owns it
+        hasValidLicenseClinicMatch = Boolean(matchingClinic || defaultLocalClinic);
+      }
+    }
+
+    const pendingRemoteRow = db.prepare("SELECT value FROM settings WHERE key = 'pending_remote_setup'").get();
+    const hasPendingRemoteSetup = Boolean(pendingRemoteRow && pendingRemoteRow.value);
+
+    const hasRemoteHydratedClinic = Boolean(
+      !hasPendingRemoteSetup &&
+        syncVerRow &&
+        syncVerRow.value !== undefined &&
+        syncVerRow.value !== null &&
+        clinicCount > 0
+    );
+
+    const missingRequirements = [];
+    if (hasPendingRemoteSetup) missingRequirements.push('PENDING_LOCAL_SETUP_FINALIZATION');
+    if (adminCount === 0) missingRequirements.push('MISSING_ADMIN_USER');
+    if (adminCredCount === 0 && !hasRemoteHydratedClinic) missingRequirements.push('MISSING_ADMIN_CREDENTIALS');
+    if (!hasValidSettings) missingRequirements.push('MISSING_CLINIC_SETTINGS');
+    if (clinicCount === 0) missingRequirements.push('MISSING_CLINIC_RECORD');
+    if (!hasValidLicenseClinicMatch) missingRequirements.push('LICENSE_CLINIC_MISMATCH');
+
+    const isSetupComplete =
+      !hasPendingRemoteSetup &&
+      adminCount > 0 &&
+      (adminCredCount > 0 || hasRemoteHydratedClinic) &&
+      hasValidSettings &&
+      clinicCount > 0 &&
+      hasValidLicenseClinicMatch;
+
+    const edition = getActiveClinicEdition(db);
     return {
       isInitialized: true,
       isSetupComplete,
       userCount,
+      adminCount,
       credCount,
+      adminCredCount,
+      clinicCount,
+      hasValidSettings,
+      hasValidLicenseClinicMatch,
+      missingRequirements,
+      edition,
+      editionName: permissions.getEditionCommercialName(edition),
     };
   } catch (err) {
-    console.error('[Auth] Error checking setup status:', err);
-    return { isInitialized: false, isSetupComplete: false, userCount: 0, error: err.message };
+    console.error('[Auth] Error checking setup status:', err?.code || '', err?.message || err);
+    return {
+      isInitialized: false,
+      isSetupComplete: false,
+      userCount: 0,
+      adminCount: 0,
+      clinicCount: 0,
+      credCount: 0,
+      missingRequirements: ['CHECK_SETUP_ERROR'],
+      error: err.message,
+    };
   }
 }
 
 function setupInitialCabinetAndAdmin(payload) {
   const db = database.getDbInstance();
   if (!db) {
-    return { success: false, error: 'Base de données SQLite non disponible.' };
+    return {
+      success: false,
+      stage: 'LOCAL_DATABASE_PREFLIGHT',
+      error: 'Base de données SQLite non disponible.',
+    };
   }
 
   const clinic = payload?.clinic || payload?.clinicSettings || {
@@ -155,14 +314,42 @@ function setupInitialCabinetAndAdmin(payload) {
   };
 
   if (!clinic || !clinic.clinicName?.trim() || !clinic.doctorName?.trim()) {
-    return { success: false, error: 'Informations du cabinet médical incomplètes.' };
+    return {
+      success: false,
+      stage: 'INPUT_VALIDATION',
+      error: 'Informations du cabinet médical incomplètes.',
+    };
   }
   if (!admin || !admin.username?.trim() || !admin.password) {
-    return { success: false, error: 'Identifiants de l\'administrateur incomplets.' };
+    return {
+      success: false,
+      stage: 'INPUT_VALIDATION',
+      error: 'Identifiants de l\'administrateur incomplets.',
+    };
   }
   if (admin.password.length < 10) {
-    return { success: false, error: 'Le mot de passe administrateur doit contenir au moins 10 caractères.' };
+    return {
+      success: false,
+      stage: 'INPUT_VALIDATION',
+      error: 'Le mot de passe administrateur doit contenir au moins 10 caractères.',
+    };
   }
+
+  // Preflight SQLite schema verification & safe column/table repair
+  console.log('[Setup][LOCAL_DATABASE_PREFLIGHT] Verifying required SQLite tables and columns...');
+  if (typeof database.verifyAndRepairSetupSchema === 'function') {
+    const preflight = database.verifyAndRepairSetupSchema(db);
+    if (!preflight || !preflight.success) {
+      return {
+        success: false,
+        stage: 'LOCAL_DATABASE_PREFLIGHT',
+        code: preflight?.code,
+        error: preflight?.error || 'Échec de vérification du schéma SQLite local.',
+      };
+    }
+  }
+
+  let currentStage = 'SETTINGS_PERSISTENCE';
 
   try {
     const setupTx = db.transaction(() => {
@@ -175,7 +362,17 @@ function setupInitialCabinetAndAdmin(payload) {
         clinic.medicalDocumentPaperSize === 'A4' || clinic.medicalDocumentPaperSize === 'A5'
           ? clinic.medicalDocumentPaperSize
           : 'A4';
+      const activeEdition = permissions.normalizeProductEdition(
+        payload?.edition ||
+          payload?.clinic?.edition ||
+          payload?.licenseData?.edition ||
+          getActiveClinicEdition(db)
+      );
+      const activeEditionName = permissions.getEditionCommercialName(activeEdition);
+
       // 1. Save clinic settings
+      currentStage = 'SETTINGS_PERSISTENCE';
+      console.log('[Setup][SETTINGS_PERSISTENCE] Saving clinic_settings...');
       const settingsObj = {
         clinicName: clinic.clinicName.trim(),
         doctorName: clinic.doctorName.trim(),
@@ -192,6 +389,8 @@ function setupInitialCabinetAndAdmin(payload) {
         soundAlertsEnabled: true,
         prescriptionPaperSize,
         medicalDocumentPaperSize,
+        edition: activeEdition,
+        editionName: activeEditionName,
         workingHours: {
           start: '08:30',
           end: '17:00',
@@ -206,43 +405,93 @@ function setupInitialCabinetAndAdmin(payload) {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
       `).run(JSON.stringify(settingsObj));
 
-      // 1.b. Save Clinic in clinics table & create adminId upfront
-      const clinicId = `cln-${Date.now()}`;
-      const adminId = `usr-admin-${Date.now()}`;
+      // Resolve authoritative clinicId & adminId idempotently (supports partial retries & remote hydration)
       const usernameClean = admin.username.trim().toLowerCase();
       const displayNameClean = admin.fullName?.trim() || admin.username.trim();
-      let activeLicenseKey = payload?.licenseKey || payload?.clinic?.licenseKey || payload?.licenseData?.licenseKey || 'MEDI-CLINIC-KEY';
+      let activeLicenseKey = String(
+        payload?.licenseKey || payload?.clinic?.licenseKey || payload?.licenseData?.licenseKey || 'MEDI-CLINIC-KEY'
+      )
+        .trim()
+        .toUpperCase() || 'MEDI-CLINIC-KEY';
       if (!payload?.licenseKey && !payload?.clinic?.licenseKey) {
         try {
           const licRow = db.prepare("SELECT value FROM settings WHERE key = 'license_config'").get();
-          if (licRow) activeLicenseKey = JSON.parse(licRow.value).licenseKey || activeLicenseKey;
+          if (licRow) activeLicenseKey = String(JSON.parse(licRow.value).licenseKey || activeLicenseKey).trim().toUpperCase();
         } catch {}
       }
 
+      const existingClinicByKey = db
+        .prepare('SELECT id, owner_admin_id FROM clinics WHERE UPPER(license_key) = ? LIMIT 1')
+        .get(activeLicenseKey);
+      const existingUserByUsername = db
+        .prepare('SELECT id, is_owner FROM users WHERE LOWER(username) = ? LIMIT 1')
+        .get(usernameClean);
+      const existingCredByUsername = db
+        .prepare('SELECT user_id FROM user_credentials WHERE LOWER(username) = ? LIMIT 1')
+        .get(usernameClean);
+
+      const requestedClinicId = String(payload?.clinicId || payload?.clinic?.id || '').trim();
+      const clinicId = requestedClinicId || existingClinicByKey?.id || `cln-${Date.now()}`;
+
+      const requestedAdminId = String(
+        payload?.adminId || payload?.admin?.id || payload?.user?.id || ''
+      ).trim();
+      const adminId =
+        existingUserByUsername?.id ||
+        requestedAdminId ||
+        existingCredByUsername?.user_id ||
+        (existingClinicByKey?.owner_admin_id && existingClinicByKey.owner_admin_id !== 'usr-admin-1'
+          ? existingClinicByKey.owner_admin_id
+          : '') ||
+        `usr-admin-${Date.now()}`;
+
+      // 1.b. Save Clinic in clinics table
+      currentStage = 'LOCAL_CLINIC_INSERT';
+      console.log(`[Setup][LOCAL_CLINIC_INSERT] Upserting local clinic record (clinicId=${clinicId})...`);
       db.prepare(`
-        INSERT INTO clinics (id, license_key, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO clinics (id, license_key, edition, clinic_name, doctor_name, owner_admin_id, created_at, updated_at, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(license_key) DO UPDATE SET
+          edition = excluded.edition,
           clinic_name = excluded.clinic_name,
           doctor_name = excluded.doctor_name,
+          owner_admin_id = CASE
+            WHEN clinics.owner_admin_id IS NULL OR clinics.owner_admin_id = '' OR clinics.owner_admin_id = 'usr-admin-1'
+            THEN excluded.owner_admin_id
+            ELSE clinics.owner_admin_id
+          END,
           updated_at = excluded.updated_at,
           data = excluded.data
-      `).run(clinicId, activeLicenseKey, clinic.clinicName.trim(), clinic.doctorName.trim(), adminId, now, now, JSON.stringify(settingsObj));
+      `).run(clinicId, activeLicenseKey, activeEdition, clinic.clinicName.trim(), clinic.doctorName.trim(), adminId, now, now, JSON.stringify(settingsObj));
+
+      const persistedClinicRow = db
+        .prepare('SELECT id FROM clinics WHERE UPPER(license_key) = ? LIMIT 1')
+        .get(activeLicenseKey);
+      const effectiveClinicId = persistedClinicRow?.id || clinicId;
 
       // 1.c. Register initial device
-      const initialDeviceId = payload?.deviceId || 'DEV-ADMIN-1';
-      const initialDeviceName = payload?.deviceName || 'Poste Administrateur Principal';
+      currentStage = 'DEVICE_INSERT';
+      const initialDeviceId = String(payload?.deviceId || 'DEV-ADMIN-1').trim();
+      const initialDeviceName = String(payload?.deviceName || 'Poste Administrateur Principal').trim();
+      console.log(`[Setup][DEVICE_INSERT] Registering device ${initialDeviceId} for clinic ${effectiveClinicId}...`);
       db.prepare(`
         INSERT INTO devices (id, clinic_id, device_id, user_id, device_name, registered_at, last_activity_at, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)
         ON CONFLICT(clinic_id, device_id) DO UPDATE SET
           user_id = excluded.user_id,
+          device_name = excluded.device_name,
           last_activity_at = excluded.last_activity_at,
           status = 'active'
-      `).run(`dev-${Date.now()}`, clinicId, initialDeviceId, adminId, initialDeviceName, now, now, now);
+      `).run(`dev-${Date.now()}`, effectiveClinicId, initialDeviceId, adminId, initialDeviceName, now, now, now);
 
       // 2. Create Admin user (Clinic Owner)
-      const effectiveAdminPerms = permissions.resolveEffectivePermissions({ role: 'ADMIN', permissions: {} });
+      currentStage = 'ADMIN_USER_INSERT';
+      console.log(`[Setup][ADMIN_USER_INSERT] Creating/updating admin user (id=${adminId}, username=${usernameClean})...`);
+      const effectiveAdminPerms = permissions.resolveEffectivePermissions(
+        { role: 'ADMIN', permissions: {} },
+        undefined,
+        { clinicEdition: activeEdition }
+      );
       const userAccount = {
         id: adminId,
         username: usernameClean,
@@ -252,35 +501,55 @@ function setupInitialCabinetAndAdmin(payload) {
         effectivePermissions: effectiveAdminPerms,
         isClinicOwner: true,
         isActive: true,
+        mustChangePassword: false,
         createdAt: now,
       };
 
       db.prepare(`
-        INSERT INTO users (id, username, display_name, role, is_active, permissions_json, is_owner, created_at, data)
-        VALUES (?, ?, ?, 'ADMIN', 1, '{}', 1, ?, ?)
+        INSERT INTO users (id, username, display_name, role, is_active, permissions_json, is_owner, must_change_password, created_at, data)
+        VALUES (?, ?, ?, 'ADMIN', 1, '{}', 1, 0, ?, ?)
         ON CONFLICT(username) DO UPDATE SET
           display_name = excluded.display_name,
           role = 'ADMIN',
           is_active = 1,
           permissions_json = '{}',
           is_owner = 1,
+          must_change_password = 0,
           data = excluded.data
       `).run(adminId, usernameClean, displayNameClean, now, JSON.stringify(permissions.stripSensitiveUserFields(userAccount)));
 
+      const persistedAdminRow = db
+        .prepare('SELECT id FROM users WHERE LOWER(username) = ? LIMIT 1')
+        .get(usernameClean);
+      const effectiveAdminId = persistedAdminRow?.id || adminId;
+      userAccount.id = effectiveAdminId;
+
       // 3. Store hashed credentials
+      currentStage = 'CREDENTIAL_INSERT';
+      console.log(`[Setup][CREDENTIAL_INSERT] Storing scrypt credentials for user ${effectiveAdminId}...`);
       const salt = generateSalt();
       const hash = hashPassword(admin.password, salt);
 
+      // Prevent UNIQUE(username) collision if a stale credential row exists under another user_id
+      db.prepare('DELETE FROM user_credentials WHERE LOWER(username) = ? AND user_id != ?').run(
+        usernameClean,
+        effectiveAdminId
+      );
+
       db.prepare(`
-        INSERT INTO user_credentials (user_id, username, password_hash, salt, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO user_credentials (user_id, username, password_hash, salt, created_at, updated_at, must_change_password)
+        VALUES (?, ?, ?, ?, ?, ?, 0)
         ON CONFLICT(user_id) DO UPDATE SET
+          username = excluded.username,
           password_hash = excluded.password_hash,
           salt = excluded.salt,
+          must_change_password = 0,
           updated_at = excluded.updated_at
-      `).run(adminId, usernameClean, hash, salt, now, now);
+      `).run(effectiveAdminId, usernameClean, hash, salt, now, now);
 
       // 4. Generate Single-Use Emergency Recovery Code
+      currentStage = 'RECOVERY_CODE_INSERT';
+      console.log(`[Setup][RECOVERY_CODE_INSERT] Generating emergency recovery code for user ${effectiveAdminId}...`);
       const recoveryCode = generateEmergencyRecoveryCode();
       const recoverySalt = generateSalt();
       const recoveryHash = hashPassword(recoveryCode, recoverySalt);
@@ -289,39 +558,80 @@ function setupInitialCabinetAndAdmin(payload) {
       db.prepare(`
         INSERT INTO admin_recovery_codes (id, user_id, code_hash, salt, created_at, is_consumed)
         VALUES (?, ?, ?, ?, ?, 0)
-      `).run(recId, adminId, recoveryHash, recoverySalt, now);
+      `).run(recId, effectiveAdminId, recoveryHash, recoverySalt, now);
 
       logSecurityAuditEvent(
         'RECOVERY_CODE_GENERATED',
-        adminId,
-        adminId,
+        effectiveAdminId,
+        effectiveAdminId,
         'Code d\'urgence administrateur initial généré lors de la configuration du cabinet'
       );
 
       // 5. Create Session
+      currentStage = 'SESSION_INSERT';
+      console.log(`[Setup][SESSION_INSERT] Creating local admin session for user ${effectiveAdminId}...`);
       const sessionToken = `sess_${crypto.randomBytes(32).toString('hex')}`;
       db.prepare(`
         INSERT INTO auth_sessions (token, user_id, username, role, display_name, created_at, last_activity_at, is_locked)
         VALUES (?, ?, ?, 'ADMIN', ?, ?, ?, 0)
-      `).run(sessionToken, adminId, usernameClean, displayNameClean, now, now);
+      `).run(sessionToken, effectiveAdminId, usernameClean, displayNameClean, now, now);
+
+      // 6. Clear pending_remote_setup marker and run Final Setup Verification inside transaction before commit
+      db.prepare("DELETE FROM settings WHERE key = 'pending_remote_setup'").run();
+      currentStage = 'FINAL_SETUP_VERIFICATION';
+      const verifyCheck = checkSetupStatus({
+        expectedLicenseKey: activeLicenseKey !== 'MEDI-CLINIC-KEY' ? activeLicenseKey : null,
+      });
+      if (!verifyCheck.isSetupComplete) {
+        throw new Error(
+          `Vérification finale incomplète : ${(verifyCheck.missingRequirements || []).join(', ') || 'SETUP_INCOMPLETE'}`
+        );
+      }
+      console.log('[Setup][FINAL_SETUP_VERIFICATION] Local SQLite cabinet setup verified cleanly.');
 
       return {
+        clinicId: effectiveClinicId,
         sessionToken,
+        session: {
+          token: sessionToken,
+          userId: effectiveAdminId,
+          username: usernameClean,
+          displayName: displayNameClean,
+          role: 'ADMIN',
+          permissions: {},
+          effectivePermissions: effectiveAdminPerms,
+          isClinicOwner: true,
+          edition: activeEdition,
+          editionName: activeEditionName,
+          isLocked: false,
+          lastActivityAt: now,
+        },
         user: userAccount,
         emergencyRecoveryCode: recoveryCode,
+        edition: activeEdition,
+        editionName: activeEditionName,
       };
     });
 
     const res = setupTx();
     return {
       success: true,
+      clinicId: res.clinicId,
       sessionToken: res.sessionToken,
+      session: res.session,
       user: res.user,
       emergencyRecoveryCode: res.emergencyRecoveryCode,
+      edition: res.edition,
+      editionName: res.editionName,
     };
   } catch (err) {
-    console.error('[Auth] Error setting up cabinet and admin:', err);
-    return { success: false, error: err?.message || String(err) };
+    console.error(`[Setup][${currentStage}] SQLite transaction failed:`, err?.code || '', err?.message || err);
+    return {
+      success: false,
+      stage: currentStage,
+      code: err?.code || undefined,
+      error: sanitizeSetupErrorMessage(err, currentStage),
+    };
   }
 }
 
@@ -349,13 +659,18 @@ function buildUserAndActorFromRow(db, userRow) {
     if (userRow.data) parsedData = JSON.parse(userRow.data);
   } catch {}
 
+  const clinicEdition = getActiveClinicEdition(db);
   const rawPerms = permissions.parsePermissionsJson(
     userRow.permissions_json !== undefined && userRow.permissions_json !== null
       ? userRow.permissions_json
       : parsedData.permissions
   );
   const role = permissions.isValidRole(userRow.role) ? userRow.role : (permissions.isValidRole(parsedData.role) ? parsedData.role : 'SECRETARY');
-  const effectivePermissions = permissions.resolveEffectivePermissions({ role, permissions: rawPerms });
+  const effectivePermissions = permissions.resolveEffectivePermissions(
+    { role, permissions: rawPerms },
+    undefined,
+    { clinicEdition }
+  );
   const isClinicOwner = isUserClinicOwner(db, userRow);
   const isActive = userRow.is_active !== 0;
 
@@ -384,6 +699,8 @@ function buildUserAndActorFromRow(db, userRow) {
     isClinicOwner,
     isActive,
     mustChangePassword: user.mustChangePassword,
+    clinicEdition,
+    edition: clinicEdition,
   };
 
   return { user, actor };
@@ -418,6 +735,17 @@ function loginUser(username, password) {
     }
 
     const { user: userData, actor } = buildUserAndActorFromRow(db, userRow);
+    const clinicEdition = getActiveClinicEdition(db);
+    if (clinicEdition === 'SINGLE_USER' && !actor.isClinicOwner) {
+      logSecurityAuditEvent('SINGLE_USER_LOGIN_BLOCKED', userRow.id, null, `Connexion refusée pour @${userData.username} en édition MediFlow DZ SOLO`);
+      return {
+        success: false,
+        forbidden: true,
+        code: 'EDITION_SINGLE_USER',
+        error: 'Cette licence MediFlow DZ SOLO (mono-utilisateur) autorise uniquement le propriétaire principal du cabinet.',
+      };
+    }
+
     const now = new Date().toISOString();
     userData.lastLoginAt = now;
 
@@ -454,6 +782,8 @@ function loginUser(username, password) {
       permissions: actor.permissions,
       effectivePermissions: actor.effectivePermissions,
       isClinicOwner: actor.isClinicOwner,
+      edition: clinicEdition,
+      editionName: permissions.getEditionCommercialName(clinicEdition),
       isLocked: false,
       lastActivityAt: now,
     };
@@ -466,6 +796,8 @@ function loginUser(username, password) {
         token,
         session: sessionPayload,
         user: userData,
+        edition: clinicEdition,
+        editionName: permissions.getEditionCommercialName(clinicEdition),
         message: 'Mot de passe temporaire : changement obligatoire.',
       };
     }
@@ -475,6 +807,8 @@ function loginUser(username, password) {
       token,
       session: sessionPayload,
       user: userData,
+      edition: clinicEdition,
+      editionName: permissions.getEditionCommercialName(clinicEdition),
     };
   } catch (err) {
     console.error('[Auth] Error during login:', err);
@@ -507,12 +841,23 @@ function validateSession(token) {
     }
 
     const { actor } = buildUserAndActorFromRow(db, userRow);
+    const clinicEdition = getActiveClinicEdition(db);
+    if (clinicEdition === 'SINGLE_USER' && !actor.isClinicOwner) {
+      db.prepare('DELETE FROM auth_sessions WHERE token = ?').run(token);
+      return {
+        valid: false,
+        code: 'EDITION_SINGLE_USER',
+        error: 'Licence mono-utilisateur : seul le propriétaire principal peut accéder à cette session.',
+      };
+    }
     const now = new Date().toISOString();
     db.prepare('UPDATE auth_sessions SET last_activity_at = ?, role = ?, display_name = ? WHERE token = ?')
       .run(now, actor.role, actor.displayName, token);
 
     return {
       valid: true,
+      edition: clinicEdition,
+      editionName: permissions.getEditionCommercialName(clinicEdition),
       session: {
         token: sess.token,
         userId: sess.user_id,
@@ -522,6 +867,8 @@ function validateSession(token) {
         permissions: actor.permissions,
         effectivePermissions: actor.effectivePermissions,
         isClinicOwner: actor.isClinicOwner,
+        edition: clinicEdition,
+        editionName: permissions.getEditionCommercialName(clinicEdition),
         isLocked: Boolean(sess.is_locked),
         lastActivityAt: now,
       },
@@ -622,6 +969,15 @@ function createUserAccount(requestingToken, userPayload, password) {
   if (!val.valid) {
     return { success: false, error: 'Session invalide ou expirée.' };
   }
+  if (getActiveClinicEdition(db) === 'SINGLE_USER') {
+    logSecurityAuditEvent('EDITION_RESTRICTION', val.actor.userId, null, 'Création de compte bloquée en édition MediFlow DZ SOLO');
+    return {
+      success: false,
+      forbidden: true,
+      code: 'EDITION_SINGLE_USER',
+      error: 'La création d’employés est réservée à l’édition MediFlow DZ CLINIC (multi-utilisateurs).',
+    };
+  }
   if (!permissions.hasPermission(val.actor, 'users.create')) {
     logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', val.actor.userId, null, 'Tentative non autorisée de création de compte utilisateur');
     return { success: false, forbidden: true, error: 'Accès non autorisé. Permission "users.create" requise.' };
@@ -708,6 +1064,15 @@ function changeUserPassword(requestingToken, { userId, oldPassword, newPassword 
 
   const targetUserId = userId || val.actor.userId;
   const isSelf = val.actor.userId === targetUserId;
+  if (!isSelf && getActiveClinicEdition(db) === 'SINGLE_USER') {
+    logSecurityAuditEvent('EDITION_RESTRICTION', val.actor.userId, targetUserId, 'Modification du mot de passe d’un autre compte bloquée en édition SOLO');
+    return {
+      success: false,
+      forbidden: true,
+      code: 'EDITION_SINGLE_USER',
+      error: 'La gestion de plusieurs comptes est réservée à l’édition MediFlow DZ CLINIC.',
+    };
+  }
   const canResetOthers = permissions.hasPermission(val.actor, 'users.reset_password');
 
   if (!canResetOthers && !isSelf) {
@@ -760,6 +1125,14 @@ function deleteUserAccount(requestingToken, targetUserId) {
   if (!val.valid) {
     return { success: false, error: 'Session invalide ou expirée.' };
   }
+  if (getActiveClinicEdition(db) === 'SINGLE_USER') {
+    return {
+      success: false,
+      forbidden: true,
+      code: 'EDITION_SINGLE_USER',
+      error: 'La suppression de comptes employés est réservée à l’édition MediFlow DZ CLINIC.',
+    };
+  }
   if (!permissions.hasPermission(val.actor, 'users.delete')) {
     logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', val.actor.userId, targetUserId, 'Tentative non autorisée de suppression utilisateur');
     return { success: false, forbidden: true, error: 'Accès non autorisé.' };
@@ -807,6 +1180,14 @@ function toggleUserActiveStatus(requestingToken, targetUserId, isActive) {
   const val = resolveActorFromSession(requestingToken);
   if (!val.valid) {
     return { success: false, error: 'Session invalide ou expirée.' };
+  }
+  if (getActiveClinicEdition(db) === 'SINGLE_USER') {
+    return {
+      success: false,
+      forbidden: true,
+      code: 'EDITION_SINGLE_USER',
+      error: 'La gestion du statut des employés est réservée à l’édition MediFlow DZ CLINIC.',
+    };
   }
   if (!permissions.hasPermission(val.actor, 'users.toggle_active')) {
     logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', val.actor.userId, targetUserId, 'Tentative non autorisée de changement de statut utilisateur');
@@ -866,6 +1247,14 @@ function updateUserAccess(requestingToken, { userId, role, permissions: nextPerm
   const val = resolveActorFromSession(requestingToken);
   if (!val.valid) {
     return { success: false, error: 'Session invalide ou expirée.' };
+  }
+  if (getActiveClinicEdition(db) === 'SINGLE_USER') {
+    return {
+      success: false,
+      forbidden: true,
+      code: 'EDITION_SINGLE_USER',
+      error: 'La gestion des rôles et permissions est réservée à l’édition MediFlow DZ CLINIC.',
+    };
   }
 
   const targetUserId = String(userId || '').trim();
@@ -994,6 +1383,14 @@ function adminResetEmployeePassword(requestingToken, arg2, arg3) {
   const val = resolveActorFromSession(requestingToken);
   if (!val.valid) {
     return { success: false, error: 'Accès non autorisé.' };
+  }
+  if (getActiveClinicEdition(db) === 'SINGLE_USER') {
+    return {
+      success: false,
+      forbidden: true,
+      code: 'EDITION_SINGLE_USER',
+      error: 'La réinitialisation de mot de passe employé est réservée à l’édition MediFlow DZ CLINIC.',
+    };
   }
   if (!permissions.hasPermission(val.actor, 'users.reset_password')) {
     logSecurityAuditEvent('UNAUTHORIZED_ACCESS_ATTEMPT', val.actor.userId, employeeUserId, 'Tentative non autorisée de réinitialisation de mot de passe employé');
@@ -1713,6 +2110,18 @@ function authorizeClinicDevice({ licenseKey, deviceId, username, password, devic
     return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
   }
 
+  const { user: userObj, actor } = buildUserAndActorFromRow(db, userRow);
+  const clinicEdition = permissions.normalizeProductEdition(clinic.edition || getActiveClinicEdition(db));
+  if (clinicEdition === 'SINGLE_USER' && !actor.isClinicOwner) {
+    logSecurityAuditEvent('SINGLE_USER_LOGIN_BLOCKED', userRow.id, null, `Connexion poste refusée pour @${userRow.username} en édition MediFlow DZ SOLO`);
+    return {
+      success: false,
+      forbidden: true,
+      code: 'EDITION_SINGLE_USER',
+      error: 'Cette licence MediFlow DZ SOLO autorise uniquement le propriétaire principal à connecter des appareils.',
+    };
+  }
+
   // 4. Authorize / Register Device
   database.upsertClinicDevice({
     clinicId: clinic.id,
@@ -1721,8 +2130,6 @@ function authorizeClinicDevice({ licenseKey, deviceId, username, password, devic
     deviceName: devName,
     status: 'active',
   });
-
-  const { user: userObj, actor } = buildUserAndActorFromRow(db, userRow);
 
   // 5. Create Session
   const now = new Date().toISOString();
@@ -1739,6 +2146,7 @@ function authorizeClinicDevice({ licenseKey, deviceId, username, password, devic
     `Appareil autorisé "${devName}" (${cleanDevId}) pour la clinique ${clinic.clinicName}`
   );
 
+  const editionName = permissions.getEditionCommercialName(clinicEdition);
   const sessionObj = {
     token: sessionToken,
     userId: userRow.id,
@@ -1748,6 +2156,8 @@ function authorizeClinicDevice({ licenseKey, deviceId, username, password, devic
     permissions: actor.permissions,
     effectivePermissions: actor.effectivePermissions,
     isClinicOwner: actor.isClinicOwner,
+    edition: clinicEdition,
+    editionName,
     isLocked: false,
     lastActivityAt: now,
   };
@@ -1757,10 +2167,14 @@ function authorizeClinicDevice({ licenseKey, deviceId, username, password, devic
     token: sessionToken,
     session: sessionObj,
     user: userObj,
+    edition: clinicEdition,
+    editionName,
     clinic: {
       id: clinic.id,
       clinicName: clinic.clinicName,
       doctorName: clinic.doctorName,
+      edition: clinicEdition,
+      editionName,
     },
     databaseData: permissions.sanitizeDatabaseForActor(database.getDatabase().data, actor),
   };
@@ -1840,6 +2254,7 @@ module.exports = {
   generateSalt,
   safeCompareHashes,
   // Multi-Device & Clinic Licensing
+  getActiveClinicEdition,
   getClinicByLicenseKey,
   authorizeClinicDevice,
   getClinicDevices,

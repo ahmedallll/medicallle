@@ -415,4 +415,86 @@ BEGIN
   END IF;
 END $$;
 
+-- =========================================================================
+-- 7. COMMERCIAL EDITIONS: SINGLE_USER (SOLO) vs MULTI_USER (CLINIC) RLS & Trigger
+-- =========================================================================
+RESET ROLE;
+
+DO $$
+DECLARE
+  v_edition TEXT;
+  v_trigger_blocked BOOLEAN := FALSE;
+BEGIN
+  -- 7a. Default edition on legacy/new clinics is MULTI_USER
+  SELECT edition INTO v_edition FROM public.clinics WHERE id = 'cln-test-a';
+  IF v_edition <> 'MULTI_USER' THEN
+    RAISE EXCEPTION 'EDITION FAILURE: Default clinic edition should be MULTI_USER, got %', v_edition;
+  END IF;
+
+  -- 7b. Downgrade Clinic A to SINGLE_USER via controlled sync RPC
+  UPDATE public.clinics SET edition = 'SINGLE_USER' WHERE id = 'cln-test-a';
+
+  -- Existing secondary member row MUST remain preserved (non-destructive downgrade)
+  IF NOT EXISTS (SELECT 1 FROM public.clinic_members WHERE id = 'usr-sec-a' AND clinic_id = 'cln-test-a') THEN
+    RAISE EXCEPTION 'EDITION FAILURE: Downgrade to SINGLE_USER must preserve existing secondary member rows';
+  END IF;
+
+  -- 7c. Trigger trg_enforce_single_user_clinic_members must reject inserting a new employee in SINGLE_USER
+  BEGIN
+    INSERT INTO public.clinic_members (id, clinic_id, username, display_name, role, is_active)
+    VALUES ('usr-blocked-solo', 'cln-test-a', 'blocked_sec', 'Blocked Sec', 'SECRETARY', true);
+  EXCEPTION WHEN OTHERS THEN
+    v_trigger_blocked := TRUE;
+  END;
+
+  IF NOT v_trigger_blocked THEN
+    RAISE EXCEPTION 'EDITION FAILURE: trg_enforce_single_user_clinic_members did not reject extra member in SINGLE_USER';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+
+-- 7d. Owner admin retains full RLS access under SINGLE_USER
+SELECT set_config(
+  'request.jwt.claims',
+  json_build_object(
+    'sub', '11111111-1111-1111-1111-111111111111',
+    'session_id', 'bbbbbbb2-1111-1111-1111-111111111111',
+    'role', 'authenticated',
+    'iat', floor(extract(epoch from clock_timestamp()))::bigint
+  )::text,
+  true
+);
+DO $$
+BEGIN
+  IF NOT public.is_active_clinic_member()
+     OR NOT public.is_clinic_admin()
+     OR public.current_clinic_edition() <> 'SINGLE_USER' THEN
+    RAISE EXCEPTION 'EDITION FAILURE: Owner admin lost RLS access under SINGLE_USER';
+  END IF;
+END $$;
+
+-- 7e. Secondary member (usr-sec-a) must fail is_active_clinic_member() & RLS under SINGLE_USER
+SELECT set_config(
+  'request.jwt.claims',
+  json_build_object(
+    'sub', '11111111-1111-1111-1111-111111111112',
+    'session_id', 'aaaaaaa2-1111-1111-1111-111111111111',
+    'role', 'authenticated',
+    'iat', floor(extract(epoch from clock_timestamp()))::bigint
+  )::text,
+  true
+);
+DO $$
+DECLARE v_clinics INTEGER;
+BEGIN
+  IF public.is_active_clinic_member() THEN
+    RAISE EXCEPTION 'EDITION FAILURE: Secondary employee retained is_active_clinic_member() access under SINGLE_USER';
+  END IF;
+  SELECT COUNT(*) INTO v_clinics FROM public.clinics;
+  IF v_clinics <> 0 THEN
+    RAISE EXCEPTION 'EDITION FAILURE: Secondary employee read % clinic rows under SINGLE_USER', v_clinics;
+  END IF;
+END $$;
+
 ROLLBACK;

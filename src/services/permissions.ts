@@ -4,9 +4,22 @@
  * module access checks, patient PHI field redaction, and AI scope filtering.
  */
 
-import type { DatabaseSchema, Patient, UserAccount, UserRole } from '../types';
+import type { DatabaseSchema, Patient, ProductEdition, UserAccount, UserRole } from '../types';
+import { normalizeProductEdition } from '../config/brand';
 
 export const VALID_ROLES: readonly UserRole[] = ['ADMIN', 'DOCTOR', 'SECRETARY'] as const;
+
+export const SINGLE_USER_BLOCKED_PERMISSIONS = [
+  'users.view',
+  'users.create',
+  'users.change_role',
+  'users.manage_permissions',
+  'users.toggle_active',
+  'users.reset_password',
+  'users.delete',
+] as const;
+
+const SINGLE_USER_BLOCKED_SET = new Set<string>(SINGLE_USER_BLOCKED_PERMISSIONS);
 
 export const ALL_PERMISSIONS = [
   // Dashboard
@@ -305,6 +318,8 @@ export interface PermissionActorLike {
   role?: UserRole | string | null;
   permissions?: PermissionMap | Record<string, boolean> | null;
   effectivePermissions?: Record<string, boolean> | null;
+  clinicEdition?: ProductEdition | string | null;
+  edition?: ProductEdition | string | null;
 }
 
 export function isValidRole(role: unknown): role is UserRole {
@@ -325,7 +340,8 @@ export function sanitizePermissionOverrides(raw: unknown): PermissionMap {
 
 export function resolveEffectivePermissions(
   actorOrRole: PermissionActorLike | UserRole | null | undefined,
-  explicitOverrides?: PermissionMap | Record<string, boolean> | null
+  explicitOverrides?: PermissionMap | Record<string, boolean> | null,
+  options?: { clinicEdition?: ProductEdition | string | null }
 ): Record<Permission, boolean> {
   if (!actorOrRole) {
     return buildPermissionMap([]);
@@ -363,6 +379,16 @@ export function resolveEffectivePermissions(
     resolved['settings.view'] = true;
   }
 
+  const edition = normalizeProductEdition(
+    options?.clinicEdition ??
+      (typeof actorOrRole === 'object' ? actorOrRole.clinicEdition ?? actorOrRole.edition : undefined)
+  );
+  if (edition === 'SINGLE_USER') {
+    for (const blocked of SINGLE_USER_BLOCKED_PERMISSIONS) {
+      resolved[blocked] = false;
+    }
+  }
+
   return resolved;
 }
 
@@ -371,6 +397,13 @@ export function hasPermission(
   permission: Permission
 ): boolean {
   if (!actor) return false;
+  if (
+    typeof actor === 'object' &&
+    normalizeProductEdition(actor.clinicEdition ?? actor.edition) === 'SINGLE_USER' &&
+    SINGLE_USER_BLOCKED_SET.has(permission)
+  ) {
+    return false;
+  }
   if (typeof actor === 'object' && actor.effectivePermissions && typeof actor.effectivePermissions[permission] === 'boolean') {
     return Boolean(actor.effectivePermissions[permission]);
   }
@@ -416,6 +449,13 @@ export function canAccessModule(
   moduleId: string
 ): boolean {
   if (!actor) return false;
+  if (
+    moduleId === 'users' &&
+    typeof actor === 'object' &&
+    normalizeProductEdition(actor.clinicEdition ?? actor.edition) === 'SINGLE_USER'
+  ) {
+    return false;
+  }
   const required = MODULE_ACCESS_PERMISSIONS[moduleId];
   if (!required || required.length === 0) return false;
   return hasAnyPermission(actor, required);

@@ -7,6 +7,8 @@ export type Gender = 'M' | 'F';
 
 export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-' | 'UNKNOWN';
 
+export type ProductEdition = 'SINGLE_USER' | 'MULTI_USER';
+
 export interface Patient {
   id: string;
   reference: string; // e.g. "PAT-2026-0042"
@@ -442,6 +444,8 @@ export interface ClinicSettings {
   licenseNumber?: string;
   prescriptionPaperSize?: PaperSize;
   medicalDocumentPaperSize?: PaperSize;
+  edition?: ProductEdition;
+  editionName?: string;
 }
 
 /** Structured Patient Medical History */

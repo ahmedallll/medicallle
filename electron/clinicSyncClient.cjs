@@ -243,9 +243,13 @@ class ClinicSyncClient {
       return;
     }
     try {
+      const permissions = require('./permissions.cjs');
+      const edition = permissions.normalizeProductEdition(clinic.edition || clinic.clinicEdition);
       this.localDatabase.saveClinicRecord({
         id: clinic.id,
         licenseKey: clinic.licenseKey || licenseKeyFallback || '',
+        edition,
+        editionName: permissions.getEditionCommercialName(edition),
         clinicName: clinic.clinicName || clinic.clinic_name || '',
         doctorName: clinic.doctorName || clinic.doctor_name || '',
         specialty: clinic.specialty || '',
@@ -501,6 +505,14 @@ class ClinicSyncClient {
       this.pendingSetupAuthorizationToken = null;
       this.localDatabase.saveDatabase(res.databaseData);
       this.persistLocalClinicRecord(res.clinic, payload.licenseKey || payload?.clinic?.licenseKey);
+      const dbInst = this.localDatabase?.getDbInstance?.();
+      if (dbInst) {
+        try {
+          dbInst
+            .prepare("INSERT INTO settings (key, value) VALUES ('pending_remote_setup', '1') ON CONFLICT(key) DO UPDATE SET value = '1'")
+            .run();
+        } catch {}
+      }
       this.currentSession = { token: res.sessionToken, user: res.user, clinic: res.clinic };
       if (Number.isInteger(res.version)) {
         this.setCentralSyncVersion(res.version);

@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { shortcutRegistry, isShortcutAllowedForActor } from '../../services/shortcutRegistry';
 import { useAuth } from '../../context/AuthContext';
+import { useLicense } from '../../context/LicenseContext';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { StorageRepository } from '../../services/storage';
 
@@ -78,7 +79,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onSelectPatient,
 }) => {
   const { t, language, dir } = useTranslation();
-  const { actor } = useAuth();
+  const { actor, isSoloEdition: authSolo } = useAuth();
+  const { isSoloEdition: licenseSolo } = useLicense();
+  const isSoloEdition = authSolo || licenseSolo;
   const isAr = language === 'ar';
 
   const [query, setQuery] = useState('');
@@ -441,11 +444,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
     ];
 
-    // Filter according to user effective permissions
-    return list.filter((cmd) => isShortcutAllowedForActor(cmd.id, actor));
+    // Filter according to user effective permissions and commercial edition
+    return list.filter(
+      (cmd) => !(isSoloEdition && cmd.id === 'nav.users') && isShortcutAllowedForActor(cmd.id, actor)
+    );
   }, [
     isAr,
     actor,
+    isSoloEdition,
     onNavigate,
     onClose,
     onOpenNewPatient,

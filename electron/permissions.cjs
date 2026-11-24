@@ -7,6 +7,39 @@
 
 const VALID_ROLES = ['ADMIN', 'DOCTOR', 'SECRETARY'];
 
+const VALID_EDITIONS = ['SINGLE_USER', 'MULTI_USER'];
+
+const EDITION_NAMES = {
+  SINGLE_USER: 'MediFlow DZ SOLO',
+  MULTI_USER: 'MediFlow DZ CLINIC',
+};
+
+const MULTI_USER_ONLY_PERMISSIONS = [
+  'users.view',
+  'users.create',
+  'users.change_role',
+  'users.manage_permissions',
+  'users.toggle_active',
+  'users.reset_password',
+  'users.delete',
+];
+
+const MULTI_USER_ONLY_PERMISSION_SET = new Set(MULTI_USER_ONLY_PERMISSIONS);
+
+function normalizeProductEdition(rawEdition) {
+  const clean = String(rawEdition || '').trim().toUpperCase();
+  if (clean === 'SINGLE_USER' || clean === 'SOLO') {
+    return 'SINGLE_USER';
+  }
+  return 'MULTI_USER';
+}
+
+function getEditionCommercialName(edition) {
+  return normalizeProductEdition(edition) === 'SINGLE_USER'
+    ? EDITION_NAMES.SINGLE_USER
+    : EDITION_NAMES.MULTI_USER;
+}
+
 const ALL_PERMISSIONS = [
   'dashboard.view',
 
@@ -291,7 +324,7 @@ function parsePermissionsJson(raw) {
   return out;
 }
 
-function resolveEffectivePermissions(actorOrRole, explicitOverrides) {
+function resolveEffectivePermissions(actorOrRole, explicitOverrides, options = {}) {
   if (!actorOrRole) return buildPermissionMap([]);
   const rawRole = typeof actorOrRole === 'string' ? actorOrRole : actorOrRole.role;
   const role = isValidRole(rawRole) ? rawRole : 'SECRETARY';
@@ -305,19 +338,44 @@ function resolveEffectivePermissions(actorOrRole, explicitOverrides) {
   for (const [k, v] of Object.entries(overrides)) {
     resolved[k] = v;
   }
+
+  const rawEdition =
+    (options && (options.clinicEdition || options.edition)) ||
+    (typeof actorOrRole === 'object' ? (actorOrRole.clinicEdition || actorOrRole.edition) : null);
+  const isSingleUser = rawEdition ? normalizeProductEdition(rawEdition) === 'SINGLE_USER' : false;
+
   if (role === 'ADMIN') {
-    resolved['users.view'] = true;
-    resolved['users.change_role'] = true;
-    resolved['users.manage_permissions'] = true;
     resolved['settings.view'] = true;
+    if (!isSingleUser) {
+      resolved['users.view'] = true;
+      resolved['users.change_role'] = true;
+      resolved['users.manage_permissions'] = true;
+    }
   }
+
+  if (isSingleUser) {
+    for (const perm of MULTI_USER_ONLY_PERMISSIONS) {
+      resolved[perm] = false;
+    }
+  }
+
   return resolved;
 }
 
 function hasPermission(actor, permission) {
   if (!actor) return false;
-  if (typeof actor === 'object' && actor.effectivePermissions && typeof actor.effectivePermissions[permission] === 'boolean') {
-    return Boolean(actor.effectivePermissions[permission]);
+  if (typeof actor === 'object') {
+    const rawEdition = actor.clinicEdition || actor.edition;
+    if (
+      rawEdition &&
+      normalizeProductEdition(rawEdition) === 'SINGLE_USER' &&
+      MULTI_USER_ONLY_PERMISSION_SET.has(permission)
+    ) {
+      return false;
+    }
+    if (actor.effectivePermissions && typeof actor.effectivePermissions[permission] === 'boolean') {
+      return Boolean(actor.effectivePermissions[permission]);
+    }
   }
   const map = resolveEffectivePermissions(actor);
   return Boolean(map[permission]);
@@ -821,10 +879,15 @@ function validateAndPrepareSyncForActor(actor, currentDb, candidateDb) {
 
 module.exports = {
   VALID_ROLES,
+  VALID_EDITIONS,
+  EDITION_NAMES,
+  MULTI_USER_ONLY_PERMISSIONS,
   ALL_PERMISSIONS,
   PATIENT_MEDICAL_FIELDS,
   ROLE_DEFAULT_PERMISSIONS,
   isValidRole,
+  normalizeProductEdition,
+  getEditionCommercialName,
   parsePermissionsJson,
   resolveEffectivePermissions,
   hasPermission,

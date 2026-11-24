@@ -21,6 +21,7 @@ import {
   validateDeletedRecordsForActor,
   validateStorageAttachmentPath,
 } from '../_shared/sanitize.ts';
+import { getEditionCommercialName } from '../_shared/licenseWorker.ts';
 import { generateTemporaryPassword } from '../_shared/legacyScrypt.ts';
 
 async function logUnauthorizedAttempt(
@@ -124,6 +125,24 @@ async function executeCanonicalUserDeletion(
   ctx: AuthenticatedClinicContext,
   targetUserId: string
 ): Promise<Response> {
+  if (ctx.clinicEdition === 'SINGLE_USER') {
+    await logUnauthorizedAttempt(
+      supabaseAdmin,
+      ctx,
+      '/users/delete',
+      'EDITION_SINGLE_USER'
+    );
+    return jsonResponse(
+      {
+        success: false,
+        code: 'EDITION_SINGLE_USER',
+        error:
+          "Cette licence MediFlow DZ SOLO (mono-utilisateur) n'autorise pas la gestion de comptes employés.",
+      },
+      403
+    );
+  }
+
   if (!hasPermission(ctx, 'users.delete')) {
     await logUnauthorizedAttempt(supabaseAdmin, ctx, '/users/delete', `target=${targetUserId}`);
     return jsonResponse({ success: false, error: 'Accès non autorisé.' }, 403);
@@ -290,11 +309,16 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 1. Validate Session
       if (subPath === '/validate-session') {
+        const editionName = getEditionCommercialName(ctx.clinicEdition);
         return jsonResponse({
           valid: true,
+          edition: ctx.clinicEdition,
+          editionName,
           session: {
             token: ctx.jwt,
             clinicId: ctx.clinicId,
+            edition: ctx.clinicEdition,
+            editionName,
             userId: ctx.memberId,
             username: ctx.username,
             role: ctx.role,
@@ -388,8 +412,18 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             ? sanitizeDatabaseForActor(dataRow.database_data as Record<string, unknown>, ctx)
             : dataRow.database_data;
 
+        if (safeDb && typeof safeDb === 'object') {
+          const safeRec = safeDb as Record<string, unknown>;
+          if (!safeRec.settings || typeof safeRec.settings !== 'object') {
+            safeRec.settings = {};
+          }
+          (safeRec.settings as Record<string, unknown>).edition = ctx.clinicEdition;
+        }
+
         return jsonResponse({
           success: true,
+          edition: ctx.clinicEdition,
+          editionName: getEditionCommercialName(ctx.clinicEdition),
           data: safeDb,
           version: dataRow.version,
           updatedAt: dataRow.updated_at,
@@ -479,6 +513,10 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           return jsonResponse({ success: false, error: rbac.error }, 403);
         }
 
+        if (rbac.preparedDb.settings && typeof rbac.preparedDb.settings === 'object') {
+          (rbac.preparedDb.settings as Record<string, unknown>).edition = ctx.clinicEdition;
+        }
+
         const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc('sync_clinic_data_atomic', {
           p_clinic_id: ctx.clinicId,
           p_member_id: ctx.memberId,
@@ -497,7 +535,11 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         if (rpcRes?.conflict) {
           const safeConflict =
             rpcRes.data && typeof rpcRes.data === 'object'
-              ? { ...rpcRes, data: sanitizeDatabaseForActor(rpcRes.data, ctx) }
+              ? {
+                  ...rpcRes,
+                  edition: ctx.clinicEdition,
+                  data: sanitizeDatabaseForActor(rpcRes.data, ctx),
+                }
               : rpcRes;
           return jsonResponse(safeConflict, 409);
         }
@@ -508,7 +550,12 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
         const safeOut =
           rpcRes.data && typeof rpcRes.data === 'object'
-            ? { ...rpcRes, data: sanitizeDatabaseForActor(rpcRes.data, ctx) }
+            ? {
+                ...rpcRes,
+                edition: ctx.clinicEdition,
+                editionName: getEditionCommercialName(ctx.clinicEdition),
+                data: sanitizeDatabaseForActor(rpcRes.data, ctx),
+              }
             : rpcRes;
 
         return jsonResponse(safeOut, 200);
@@ -693,6 +740,18 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 8. Create Employee/User Account (Atomic DB TX + Optional Permission Overrides)
       if (subPath === '/users/create' && req.method === 'POST') {
+        if (ctx.clinicEdition === 'SINGLE_USER') {
+          await logUnauthorizedAttempt(supabaseAdmin, ctx, '/users/create', 'EDITION_SINGLE_USER');
+          return jsonResponse(
+            {
+              success: false,
+              code: 'EDITION_SINGLE_USER',
+              error:
+                "Cette licence MediFlow DZ SOLO (mono-utilisateur) n'autorise pas la création de comptes employés.",
+            },
+            403
+          );
+        }
         if (!hasPermission(ctx, 'users.create')) {
           await logUnauthorizedAttempt(supabaseAdmin, ctx, '/users/create', 'users.create required');
           return jsonResponse(
@@ -820,6 +879,23 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 8b. Update Employee Role & Granular Permissions (Atomic DB TX + Session Invalidation)
       if (subPath === '/users/update-access' && req.method === 'POST') {
+        if (ctx.clinicEdition === 'SINGLE_USER') {
+          await logUnauthorizedAttempt(
+            supabaseAdmin,
+            ctx,
+            '/users/update-access',
+            'EDITION_SINGLE_USER'
+          );
+          return jsonResponse(
+            {
+              success: false,
+              code: 'EDITION_SINGLE_USER',
+              error:
+                "Cette licence MediFlow DZ SOLO (mono-utilisateur) n'autorise pas la gestion des rôles ou permissions employés.",
+            },
+            403
+          );
+        }
         const targetUserId = String(body?.userId || '').trim();
         const hasRoleUpdate = body?.role !== undefined && body?.role !== null;
         const hasPermsUpdate = body?.permissions !== undefined && body?.permissions !== null;
@@ -919,6 +995,23 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 9. Toggle User Active Status
       if (subPath === '/users/toggle-active' && req.method === 'POST') {
+        if (ctx.clinicEdition === 'SINGLE_USER') {
+          await logUnauthorizedAttempt(
+            supabaseAdmin,
+            ctx,
+            '/users/toggle-active',
+            'EDITION_SINGLE_USER'
+          );
+          return jsonResponse(
+            {
+              success: false,
+              code: 'EDITION_SINGLE_USER',
+              error:
+                "Cette licence MediFlow DZ SOLO (mono-utilisateur) n'autorise pas la gestion des comptes employés.",
+            },
+            403
+          );
+        }
         if (!hasPermission(ctx, 'users.toggle_active')) {
           await logUnauthorizedAttempt(
             supabaseAdmin,
@@ -1007,6 +1100,17 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           return jsonResponse(
             { success: false, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' },
             400
+          );
+        }
+        if (ctx.clinicEdition === 'SINGLE_USER' && targetUserId !== ctx.memberId) {
+          return jsonResponse(
+            {
+              success: false,
+              code: 'EDITION_SINGLE_USER',
+              error:
+                "Cette licence MediFlow DZ SOLO (mono-utilisateur) n'autorise que la modification du compte propriétaire.",
+            },
+            403
           );
         }
         if (targetUserId !== ctx.memberId && ctx.role !== 'ADMIN') {
@@ -1119,6 +1223,23 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 12. Admin Reset Employee Password (verifies Admin password & revokes active sessions)
       if (subPath === '/users/admin-reset-password' && req.method === 'POST') {
+        if (ctx.clinicEdition === 'SINGLE_USER') {
+          await logUnauthorizedAttempt(
+            supabaseAdmin,
+            ctx,
+            '/users/admin-reset-password',
+            'EDITION_SINGLE_USER'
+          );
+          return jsonResponse(
+            {
+              success: false,
+              code: 'EDITION_SINGLE_USER',
+              error:
+                "Cette licence MediFlow DZ SOLO (mono-utilisateur) n'autorise pas la gestion des mots de passe employés.",
+            },
+            403
+          );
+        }
         if (!hasPermission(ctx, 'users.reset_password')) {
           await logUnauthorizedAttempt(
             supabaseAdmin,

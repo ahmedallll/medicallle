@@ -482,18 +482,62 @@ function registerIpcHandlers() {
     return String(token).startsWith('sess_cen_');
   }
 
+  function resolveStoredOrClinicEdition(fallbackSource = null) {
+    if (fallbackSource && typeof fallbackSource === 'object') {
+      const candidate = fallbackSource.edition || fallbackSource.clinicEdition;
+      if (candidate) return permissions.normalizeProductEdition(candidate);
+    }
+    const stored = typeof readStoredLicenseConfig === 'function' ? readStoredLicenseConfig() : null;
+    if (stored && !stored.licenseCleared && stored.edition) {
+      return permissions.normalizeProductEdition(stored.edition);
+    }
+    if (typeof auth.getActiveClinicEdition === 'function') {
+      return permissions.normalizeProductEdition(auth.getActiveClinicEdition());
+    }
+    return 'MULTI_USER';
+  }
+
+  function syncLocalClinicEdition(edition) {
+    const normalized = permissions.normalizeProductEdition(edition);
+    const editionName = permissions.getEditionCommercialName(normalized);
+    try {
+      const dbInst = typeof database.getDbInstance === 'function' ? database.getDbInstance() : null;
+      if (!dbInst) return normalized;
+      const nowIso = new Date().toISOString();
+      try {
+        dbInst.prepare('UPDATE clinics SET edition = ?, updated_at = ?').run(normalized, nowIso);
+      } catch {}
+      try {
+        const row = dbInst.prepare("SELECT value FROM settings WHERE key = 'clinic_settings'").get();
+        if (row && row.value) {
+          const parsed = JSON.parse(row.value);
+          if (parsed && (parsed.edition !== normalized || parsed.editionName !== editionName)) {
+            parsed.edition = normalized;
+            parsed.editionName = editionName;
+            dbInst
+              .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('clinic_settings', ?)")
+              .run(JSON.stringify(parsed));
+          }
+        }
+      } catch {}
+    } catch {}
+    return normalized;
+  }
+
   function buildActorFromAuthResult(source) {
     if (!source || typeof source !== 'object') return null;
     const role = permissions.isValidRole(source.role) ? source.role : null;
     if (!role) return null;
     const rawPerms = permissions.parsePermissionsJson(source.permissions);
+    const clinicEdition = resolveStoredOrClinicEdition(source);
     return {
       userId: source.userId || source.id || null,
       username: source.username || null,
       displayName: source.displayName || source.fullName || source.username || null,
       role,
+      clinicEdition,
       permissions: rawPerms,
-      effectivePermissions: permissions.resolveEffectivePermissions(role, rawPerms),
+      effectivePermissions: permissions.resolveEffectivePermissions(role, rawPerms, { clinicEdition }),
       isClinicOwner: Boolean(source.isClinicOwner || source.isOwner),
       isActive: source.isActive !== false,
     };
@@ -521,7 +565,7 @@ function registerIpcHandlers() {
     stopRemotePolling();
   }
 
-  function refreshActorFromDatabaseUsers(usersList) {
+  function refreshActorFromDatabaseUsers(usersList, editionOverride = null) {
     if (!activeAuthActor?.userId || !Array.isArray(usersList)) return activeAuthActor;
     const matched = usersList.find((u) => u && u.id === activeAuthActor.userId);
     if (!matched) return activeAuthActor;
@@ -529,7 +573,10 @@ function registerIpcHandlers() {
       clearActiveAuthState();
       return null;
     }
-    const updated = buildActorFromAuthResult(matched);
+    const updated = buildActorFromAuthResult({
+      ...matched,
+      edition: editionOverride || activeAuthActor.clinicEdition,
+    });
     if (updated) {
       activeAuthActor = updated;
     }
@@ -568,7 +615,7 @@ function registerIpcHandlers() {
     if (!options.forceRemoteVerify && !explicitToken && activeAuthActor) {
       const dbRes = database.getDatabase();
       if (dbRes?.success && Array.isArray(dbRes.data?.users)) {
-        return refreshActorFromDatabaseUsers(dbRes.data.users);
+        return refreshActorFromDatabaseUsers(dbRes.data.users, dbRes.data?.settings?.edition);
       }
       return activeAuthActor;
     }
@@ -578,6 +625,10 @@ function registerIpcHandlers() {
       if (!client) return activeAuthActor;
       const valRes = await client.validateSession(effectiveToken);
       if (valRes && valRes.valid) {
+        const remoteEdition = valRes.edition || valRes.session?.edition || valRes.actor?.clinicEdition;
+        if (remoteEdition) {
+          syncLocalClinicEdition(remoteEdition);
+        }
         const actor =
           buildActorFromAuthResult(valRes.actor) ||
           buildActorFromAuthResult(valRes.session) ||
@@ -913,7 +964,9 @@ function registerIpcHandlers() {
 
   // Auth IPC Handlers
   ipcMain.handle('auth:check-setup', async () => {
-    return auth.checkSetupStatus();
+    const stored = typeof readStoredLicenseConfig === 'function' ? readStoredLicenseConfig() : null;
+    const expectedLicenseKey = stored && !stored.licenseCleared ? stored.licenseKey : null;
+    return auth.checkSetupStatus({ expectedLicenseKey });
   });
 
   ipcMain.handle('auth:setup-cabinet', async (_event, payload) => {
@@ -927,6 +980,16 @@ function registerIpcHandlers() {
       saveLicenseConfig,
       getOrCreateDeviceId,
       formatCentralServerError,
+      onLocalSession: (token, setupRes) => {
+        if (token) {
+          setActiveAuthState({
+            isRemote: false,
+            token,
+            user: setupRes?.user,
+            session: setupRes?.session,
+          });
+        }
+      },
       onSessionToken: (token, setupRes) => {
         if (token) {
           setActiveAuthState({
@@ -1014,6 +1077,10 @@ function registerIpcHandlers() {
             pendingSetupToken: null,
           });
         }
+        const resolvedLoginEdition = res.licenseData?.edition || res.clinic?.edition;
+        if (resolvedLoginEdition) {
+          syncLocalClinicEdition(resolvedLoginEdition);
+        }
         const actorFromLogin = buildActorFromAuthResult(res.session) || buildActorFromAuthResult(res.user);
         const sanitizedDatabaseData = res.databaseData
           ? permissions.sanitizeDatabaseForActor(res.databaseData, actorFromLogin)
@@ -1039,6 +1106,8 @@ function registerIpcHandlers() {
 
       return {
         success: false,
+        forbidden: Boolean(res.forbidden),
+        code: res.code,
         error: res.error || (isArabicClinicMode() ? 'اسم المستخدم أو كلمة المرور غير صحيحة.' : 'Identifiant ou mot de passe incorrect.'),
       };
     } catch (err) {
@@ -1053,6 +1122,19 @@ function registerIpcHandlers() {
     }
 
     if (!modeInfo.isRemote) {
+      const storedLic = typeof readStoredLicenseConfig === 'function' ? readStoredLicenseConfig() : null;
+      if (storedLic && !storedLic.licenseCleared && storedLic.licenseKey) {
+        const licCheck = evaluateLicenseStatusValidity(storedLic, isArabicClinicMode());
+        if (!licCheck.valid) {
+          clearActiveAuthState();
+          return {
+            valid: false,
+            isRevoked: Boolean(licCheck.isRevoked),
+            isLicenseExpired: Boolean(licCheck.isExpired),
+            error: licCheck.error,
+          };
+        }
+      }
       const effectiveToken = token || activeLocalSessionToken;
       const res = auth.validateSession(effectiveToken);
       if (res && res.valid) {
@@ -1078,6 +1160,18 @@ function registerIpcHandlers() {
 
       const res = await client.validateSession(effectiveToken);
       if (res && res.valid) {
+        const remoteEdition = res.edition || res.session?.edition || res.actor?.clinicEdition;
+        if (remoteEdition) {
+          const normalizedEdition = syncLocalClinicEdition(remoteEdition);
+          const storedLic = readStoredLicenseConfig();
+          if (storedLic && !storedLic.licenseCleared && storedLic.licenseKey && storedLic.edition !== normalizedEdition) {
+            saveLicenseConfig({
+              ...storedLic,
+              edition: normalizedEdition,
+              editionName: permissions.getEditionCommercialName(normalizedEdition),
+            });
+          }
+        }
         setActiveAuthState({
           isRemote: true,
           token: effectiveToken,
@@ -2486,6 +2580,95 @@ function registerIpcHandlers() {
     return Number.isNaN(ms) ? null : ms;
   }
 
+  function evaluateLicenseStatusValidity(licenseObj, ar = false) {
+    if (!licenseObj || typeof licenseObj !== 'object') {
+      return { valid: true };
+    }
+    const statusLower = String(licenseObj.status || '').trim().toLowerCase();
+    if (statusLower === 'revoked') {
+      return {
+        valid: false,
+        isRevoked: true,
+        error: ar ? 'تم إلغاء هذا الترخيص.' : 'Cette licence a été révoquée.',
+      };
+    }
+    if (statusLower === 'expired') {
+      return {
+        valid: false,
+        isExpired: true,
+        error: ar
+          ? 'انتهت الفترة التجريبية الخاصة بك. يرجى إدخال مفتاح ترخيص جديد صالح.'
+          : "Votre période d'essai a expiré. Veuillez saisir une nouvelle clé valide.",
+      };
+    }
+    const licTypeLower = String(licenseObj.licenseType || licenseObj.type || '').trim().toLowerCase();
+    const rawExpiresAt =
+      licenseObj.expiresAt !== undefined
+        ? licenseObj.expiresAt
+        : licenseObj.expiryDate !== undefined
+        ? licenseObj.expiryDate
+        : licenseObj.expirationDate;
+    if (licTypeLower !== 'lifetime' && rawExpiresAt) {
+      const expiryMs = parseExpiryTimestamp(rawExpiresAt);
+      if (expiryMs !== null && Date.now() >= expiryMs) {
+        return {
+          valid: false,
+          isExpired: true,
+          error: ar
+            ? 'انتهت الفترة التجريبية الخاصة بك. يرجى إدخال مفتاح ترخيص جديد صالح.'
+            : "Votre période d'essai a expiré. Veuillez saisir une nouvelle clé valide.",
+        };
+      }
+    }
+    return { valid: true };
+  }
+
+  function bindExistingLocalClinicToRenewedLicenseKey(cleanKey, edition) {
+    try {
+      const dbInst = typeof database.getDbInstance === 'function' ? database.getDbInstance() : null;
+      if (!dbInst) return;
+      const clinicRow = dbInst.prepare('SELECT id, license_key, data FROM clinics LIMIT 1').get();
+      if (!clinicRow) return;
+      const currentKey = String(clinicRow.license_key || '').trim().toUpperCase();
+      if (currentKey === cleanKey) return;
+
+      const adminRow = dbInst
+        .prepare("SELECT COUNT(*) as count FROM users WHERE is_active = 1 AND UPPER(role) = 'ADMIN'")
+        .get();
+      if (!adminRow || adminRow.count === 0) return;
+
+      const nowIso = new Date().toISOString();
+      const normEdition = permissions.normalizeProductEdition(edition);
+      const editionName = permissions.getEditionCommercialName(normEdition);
+      let parsedData = {};
+      try {
+        if (clinicRow.data) parsedData = JSON.parse(clinicRow.data);
+      } catch {}
+      parsedData.licenseKey = cleanKey;
+      parsedData.edition = normEdition;
+      parsedData.editionName = editionName;
+
+      dbInst
+        .prepare('UPDATE clinics SET license_key = ?, edition = ?, updated_at = ?, data = ? WHERE id = ?')
+        .run(cleanKey, normEdition, nowIso, JSON.stringify(parsedData), clinicRow.id);
+
+      const licSettingRow = dbInst.prepare("SELECT value FROM settings WHERE key = 'license_config'").get();
+      if (licSettingRow && licSettingRow.value) {
+        try {
+          const parsedLic = JSON.parse(licSettingRow.value);
+          parsedLic.licenseKey = cleanKey;
+          parsedLic.edition = normEdition;
+          parsedLic.editionName = editionName;
+          dbInst
+            .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('license_config', ?)")
+            .run(JSON.stringify(parsedLic));
+        } catch {}
+      }
+    } catch (e) {
+      console.warn('[License] Could not rebind existing local clinic license key:', e?.message || e);
+    }
+  }
+
   function getLicenseFilePath() {
     const userDataDir = app.getPath('userData');
     if (!fs.existsSync(userDataDir)) {
@@ -2537,16 +2720,25 @@ function registerIpcHandlers() {
         };
       }
 
+      let merged = parsed;
       if (parsed.encryptedData && safeStorage && safeStorage.isEncryptionAvailable()) {
         try {
           const decryptedStr = safeStorage.decryptString(Buffer.from(parsed.encryptedData, 'base64'));
           const decryptedObj = JSON.parse(decryptedStr);
-          return { ...parsed, ...decryptedObj };
+          merged = { ...parsed, ...decryptedObj };
         } catch (decErr) {
           console.warn('[License] Error decrypting stored license via safeStorage:', decErr);
         }
       }
-      return parsed;
+      if (merged && merged.licenseKey) {
+        const edition = permissions.normalizeProductEdition(merged.edition);
+        return {
+          ...merged,
+          edition,
+          editionName: permissions.getEditionCommercialName(edition),
+        };
+      }
+      return merged;
     } catch (e) {
       console.warn('[License] Error reading stored license config:', e);
       return null;
@@ -2562,21 +2754,40 @@ function registerIpcHandlers() {
       } catch (e) {}
     }
 
+    const resolvedEdition = permissions.normalizeProductEdition(
+      data.edition !== undefined ? data.edition : existing.edition
+    );
+    const resolvedEditionName = permissions.getEditionCommercialName(resolvedEdition);
+    const candidateMaxDevices =
+      data.maxDevices !== undefined ? Number(data.maxDevices) : Number(existing.maxDevices);
+    const resolvedMaxDevices =
+      Number.isInteger(candidateMaxDevices) && candidateMaxDevices > 0 ? candidateMaxDevices : undefined;
+
     const updated = {
       ...existing,
       deviceId: existing.deviceId || getOrCreateDeviceId(),
       licenseKey: data.licenseKey,
       licenseType: data.licenseType,
+      edition: resolvedEdition,
+      editionName: resolvedEditionName,
       status: data.status,
       activatedAt: data.activatedAt,
       expiresAt: data.expiresAt !== undefined ? data.expiresAt : null,
       lastVerifiedAt: data.lastVerifiedAt || Date.now(),
       licenseCleared: false,
     };
+    if (resolvedMaxDevices !== undefined) {
+      updated.maxDevices = resolvedMaxDevices;
+    }
     if (data.pendingSetupToken === null) {
       delete updated.pendingSetupToken;
     } else if (typeof data.pendingSetupToken === 'string' && data.pendingSetupToken.trim()) {
       updated.pendingSetupToken = data.pendingSetupToken.trim();
+    }
+    if (data.pendingRemoteSetup === null) {
+      delete updated.pendingRemoteSetup;
+    } else if (data.pendingRemoteSetup && typeof data.pendingRemoteSetup === 'object') {
+      updated.pendingRemoteSetup = data.pendingRemoteSetup;
     }
     delete updated.clearedAt;
 
@@ -2585,10 +2796,14 @@ function registerIpcHandlers() {
         const sensitivePayload = JSON.stringify({
           licenseKey: updated.licenseKey,
           licenseType: updated.licenseType,
+          edition: updated.edition,
+          editionName: updated.editionName,
+          maxDevices: updated.maxDevices,
           status: updated.status,
           activatedAt: updated.activatedAt,
           expiresAt: updated.expiresAt,
           lastVerifiedAt: updated.lastVerifiedAt,
+          ...(updated.pendingRemoteSetup ? { pendingRemoteSetup: updated.pendingRemoteSetup } : {}),
         });
         const encryptedBuf = safeStorage.encryptString(sensitivePayload);
         updated.encryptedData = encryptedBuf.toString('base64');
@@ -2615,7 +2830,18 @@ function registerIpcHandlers() {
 
   ipcMain.handle('license:save-stored', async (_event, payload) => {
     try {
-      const saved = saveLicenseConfig(payload);
+      const existing = readStoredLicenseConfig();
+      const incomingKey = String(payload?.licenseKey || '').trim().toUpperCase();
+      const sanitizedPayload = { ...(payload || {}) };
+      // Prevent renderer payload from escalating edition or maxDevices for an existing license
+      if (existing && !existing.licenseCleared && existing.licenseKey && existing.licenseKey === incomingKey) {
+        sanitizedPayload.edition = existing.edition;
+        sanitizedPayload.editionName = existing.editionName;
+        if (existing.maxDevices !== undefined) {
+          sanitizedPayload.maxDevices = existing.maxDevices;
+        }
+      }
+      const saved = saveLicenseConfig(sanitizedPayload);
       return { success: true, licenseData: saved };
     } catch (err) {
       return { success: false, error: err?.message || String(err) };
@@ -2680,10 +2906,22 @@ function registerIpcHandlers() {
         }
 
         if (res.licenseData) {
+          const remoteLicCheck = evaluateLicenseStatusValidity(res.licenseData, ar);
+          if (!remoteLicCheck.valid) {
+            return {
+              valid: false,
+              isRevoked: Boolean(remoteLicCheck.isRevoked),
+              isExpired: Boolean(remoteLicCheck.isExpired),
+              error: remoteLicCheck.error,
+            };
+          }
           saveLicenseConfig({
             ...res.licenseData,
             pendingSetupToken: res.setupAuthorizationToken || null,
           });
+          if (res.licenseData.edition) {
+            syncLocalClinicEdition(res.licenseData.edition);
+          }
         }
 
         return res;
@@ -2701,7 +2939,26 @@ function registerIpcHandlers() {
           };
         }
         if (isValidLocalTestKeyFormat(cleanKey)) {
-          json = { valid: true, licenseType: 'lifetime', status: 'active' };
+          const testEdition = permissions.normalizeProductEdition(process.env.MEDIFLOW_TEST_LICENSE_EDITION);
+          const testType = process.env.MEDIFLOW_TEST_LICENSE_TYPE || 'lifetime';
+          const testStatus = process.env.MEDIFLOW_TEST_LICENSE_STATUS || 'active';
+          const testExpiresAt = process.env.MEDIFLOW_TEST_EXPIRES_AT || null;
+          const testMaxDevices =
+            Number.isInteger(Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)) &&
+            Number(process.env.MEDIFLOW_TEST_MAX_DEVICES) > 0
+              ? Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)
+              : testEdition === 'SINGLE_USER'
+              ? 1
+              : 3;
+          json = {
+            valid: true,
+            licenseType: testType,
+            status: testStatus,
+            expiresAt: testExpiresAt,
+            edition: testEdition,
+            editionName: permissions.getEditionCommercialName(testEdition),
+            maxDevices: testMaxDevices,
+          };
         } else {
           json = { valid: false, error: ar ? 'مفتاح الترخيص غير صالح أو منتهي.' : 'Clé de licence invalide, expirée ou révoquée.' };
           httpStatus = 403;
@@ -2746,20 +3003,57 @@ function registerIpcHandlers() {
         };
       }
 
+      const candidateType = json.licenseType || json.type || null;
+      const candidateStatus = json.status || 'active';
+      const candidateExpiresAt =
+        json.expiresAt !== undefined
+          ? json.expiresAt
+          : json.expiryDate !== undefined
+          ? json.expiryDate
+          : json.expirationDate ?? null;
+
+      const localLicCheck = evaluateLicenseStatusValidity(
+        {
+          licenseType: candidateType,
+          status: candidateStatus,
+          expiresAt: candidateExpiresAt,
+        },
+        ar
+      );
+      if (!localLicCheck.valid) {
+        return {
+          valid: false,
+          isUnavailable: false,
+          isRevoked: Boolean(localLicCheck.isRevoked),
+          isExpired: Boolean(localLicCheck.isExpired),
+          error: localLicCheck.error,
+        };
+      }
+
+      const resolvedEdition = permissions.normalizeProductEdition(json.edition);
+      const resolvedEditionName = permissions.getEditionCommercialName(resolvedEdition);
       const licenseData = saveLicenseConfig({
         licenseKey: cleanKey,
-        licenseType: json.licenseType || json.type || null,
-        status: json.status || 'active',
+        licenseType: candidateType,
+        edition: resolvedEdition,
+        editionName: resolvedEditionName,
+        maxDevices: json.maxDevices,
+        status: candidateStatus,
         activatedAt: json.activatedAt || new Date().toISOString(),
-        expiresAt: json.expiresAt !== undefined ? json.expiresAt : (json.expiryDate ?? null),
+        expiresAt: candidateExpiresAt,
         lastVerifiedAt: Date.now(),
         pendingSetupToken: null,
       });
+      bindExistingLocalClinicToRenewedLicenseKey(cleanKey, resolvedEdition);
+      syncLocalClinicEdition(resolvedEdition);
 
-      const setupStatus = auth.checkSetupStatus();
+      const setupStatus = auth.checkSetupStatus({ expectedLicenseKey: cleanKey });
       return {
         success: true,
         valid: true,
+        edition: resolvedEdition,
+        editionName: resolvedEditionName,
+        maxDevices: licenseData.maxDevices,
         isNewClinic: !setupStatus.isSetupComplete,
         isExistingClinic: Boolean(setupStatus.isSetupComplete),
         requiresClinicSetup: !setupStatus.isSetupComplete,
@@ -2809,6 +3103,7 @@ function registerIpcHandlers() {
         const res = await client.verifyLicense(stored.licenseKey, stored.lastVerifiedAt);
 
         if (!res || !res.valid) {
+          clearActiveAuthState();
           return {
             valid: false,
             isRevoked: Boolean(res?.isRevoked),
@@ -2821,6 +3116,25 @@ function registerIpcHandlers() {
           };
         }
 
+        const candidateData = res.licenseData
+          ? { ...stored, ...res.licenseData }
+          : {
+              ...stored,
+              licenseType: res.licenseType || stored.licenseType,
+              status: res.status || stored.status,
+              expiresAt: res.expiresAt !== undefined ? res.expiresAt : stored.expiresAt,
+            };
+        const remoteLicCheck = evaluateLicenseStatusValidity(candidateData, ar);
+        if (!remoteLicCheck.valid) {
+          clearActiveAuthState();
+          return {
+            valid: false,
+            isRevoked: Boolean(remoteLicCheck.isRevoked),
+            isExpired: Boolean(remoteLicCheck.isExpired),
+            error: remoteLicCheck.error,
+          };
+        }
+
         const updated = res.licenseData
           ? saveLicenseConfig({
               ...stored,
@@ -2830,6 +3144,12 @@ function registerIpcHandlers() {
                 : null,
             })
           : stored;
+        if (updated?.edition) {
+          syncLocalClinicEdition(updated.edition);
+          if (activeAuthActor && activeAuthActor.clinicEdition !== updated.edition) {
+            activeAuthActor = buildActorFromAuthResult({ ...activeAuthActor, edition: updated.edition });
+          }
+        }
 
         const localClinic = typeof database.getClinicByLicenseKey === 'function'
           ? database.getClinicByLicenseKey(stored.licenseKey)
@@ -2841,6 +3161,8 @@ function registerIpcHandlers() {
           return {
             ...res,
             valid: true,
+            edition: updated?.edition || permissions.normalizeProductEdition(res.edition || res.clinic?.edition),
+            editionName: updated?.editionName || permissions.getEditionCommercialName(updated?.edition || res.edition || res.clinic?.edition),
             isExistingClinic: true,
             isNewClinic: false,
             requiresClinicSetup: false,
@@ -2852,6 +3174,8 @@ function registerIpcHandlers() {
         return {
           ...res,
           valid: true,
+          edition: updated?.edition || permissions.normalizeProductEdition(res.edition || res.clinic?.edition),
+          editionName: updated?.editionName || permissions.getEditionCommercialName(updated?.edition || res.edition || res.clinic?.edition),
           licenseData: updated,
         };
       } catch (err) {
@@ -2861,11 +3185,15 @@ function registerIpcHandlers() {
           : null;
         const setupStatus = auth.checkSetupStatus();
         if (localClinic && setupStatus.isSetupComplete) {
-          if (stored.licenseType !== 'lifetime' && stored.expiresAt) {
-            const expiryMs = parseExpiryTimestamp(stored.expiresAt);
-            if (expiryMs !== null && Date.now() > expiryMs) {
-              return { valid: false, error: ar ? 'انتهت صلاحية هذا الترخيص.' : 'Cette licence a expiré.' };
-            }
+          const offlineCheck = evaluateLicenseStatusValidity(stored, ar);
+          if (!offlineCheck.valid) {
+            clearActiveAuthState();
+            return {
+              valid: false,
+              isRevoked: Boolean(offlineCheck.isRevoked),
+              isExpired: Boolean(offlineCheck.isExpired),
+              error: offlineCheck.error,
+            };
           }
           const elapsed = Date.now() - (stored.lastVerifiedAt || 0);
           if (elapsed <= OFFLINE_GRACE_MS) {
@@ -2873,9 +3201,12 @@ function registerIpcHandlers() {
               valid: true,
               isOfflineGrace: true,
               isExistingClinic: true,
+              edition: stored.edition || permissions.normalizeProductEdition(localClinic.edition),
+              editionName: permissions.getEditionCommercialName(stored.edition || localClinic.edition),
               licenseData: stored,
             };
           }
+          clearActiveAuthState();
           return {
             valid: false,
             isOfflineGraceExpired: true,
@@ -2885,6 +3216,7 @@ function registerIpcHandlers() {
           };
         }
 
+        clearActiveAuthState();
         return {
           valid: false,
           isUnavailable: true,
@@ -2900,18 +3232,56 @@ function registerIpcHandlers() {
           throw new Error('Simulated Worker unavailable');
         }
         if (!isValidLocalTestKeyFormat(stored.licenseKey)) {
+          clearActiveAuthState();
           return {
             valid: false,
             error: ar ? 'الترخيص غير صالح أو تم إلغاؤه.' : 'Licence invalide ou révoquée.',
           };
         }
-        const updated = saveLicenseConfig({
+        const testEdition = permissions.normalizeProductEdition(
+          process.env.MEDIFLOW_TEST_LICENSE_EDITION || stored.edition
+        );
+        const testMaxDevices =
+          Number.isInteger(Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)) &&
+          Number(process.env.MEDIFLOW_TEST_MAX_DEVICES) > 0
+            ? Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)
+            : stored.maxDevices;
+        const candidateTestLic = {
           ...stored,
-          licenseType: stored.licenseType || 'lifetime',
-          status: 'active',
+          licenseType: process.env.MEDIFLOW_TEST_LICENSE_TYPE || stored.licenseType || 'lifetime',
+          edition: testEdition,
+          editionName: permissions.getEditionCommercialName(testEdition),
+          maxDevices: testMaxDevices,
+          status: process.env.MEDIFLOW_TEST_LICENSE_STATUS || stored.status || 'active',
+          expiresAt:
+            process.env.MEDIFLOW_TEST_EXPIRES_AT !== undefined
+              ? process.env.MEDIFLOW_TEST_EXPIRES_AT
+              : stored.expiresAt,
+        };
+        const testLicCheck = evaluateLicenseStatusValidity(candidateTestLic, ar);
+        if (!testLicCheck.valid) {
+          clearActiveAuthState();
+          return {
+            valid: false,
+            isRevoked: Boolean(testLicCheck.isRevoked),
+            isExpired: Boolean(testLicCheck.isExpired),
+            error: testLicCheck.error,
+          };
+        }
+        const updated = saveLicenseConfig({
+          ...candidateTestLic,
           lastVerifiedAt: Date.now(),
         });
-        return { valid: true, licenseData: updated };
+        syncLocalClinicEdition(testEdition);
+        if (activeAuthActor && activeAuthActor.clinicEdition !== testEdition) {
+          activeAuthActor = buildActorFromAuthResult({ ...activeAuthActor, edition: testEdition });
+        }
+        return {
+          valid: true,
+          edition: testEdition,
+          editionName: permissions.getEditionCommercialName(testEdition),
+          licenseData: updated,
+        };
       }
 
       const controller = new AbortController();
@@ -2927,19 +3297,67 @@ function registerIpcHandlers() {
       const json = await res.json().catch(() => null);
 
       if (res.ok && json && json.valid === true) {
+        const nextType = json.licenseType || json.type || stored.licenseType;
+        const nextStatus = json.status || stored.status;
+        const nextExpiresAt =
+          json.expiresAt !== undefined
+            ? json.expiresAt
+            : json.expiryDate !== undefined
+            ? json.expiryDate
+            : json.expirationDate !== undefined
+            ? json.expirationDate
+            : nextType === 'lifetime'
+            ? null
+            : (stored.expiresAt || null);
+
+        const localLicCheck = evaluateLicenseStatusValidity(
+          {
+            licenseType: nextType,
+            status: nextStatus,
+            expiresAt: nextExpiresAt,
+          },
+          ar
+        );
+        if (!localLicCheck.valid) {
+          clearActiveAuthState();
+          return {
+            valid: false,
+            isRevoked: Boolean(localLicCheck.isRevoked),
+            isExpired: Boolean(localLicCheck.isExpired),
+            error: localLicCheck.error,
+          };
+        }
+
+        const resolvedEdition = permissions.normalizeProductEdition(json.edition || stored.edition);
+        const resolvedEditionName = permissions.getEditionCommercialName(resolvedEdition);
         const updated = saveLicenseConfig({
           ...stored,
-          licenseType: json.licenseType || stored.licenseType,
-          status: json.status || stored.status,
+          licenseType: nextType,
+          edition: resolvedEdition,
+          editionName: resolvedEditionName,
+          maxDevices: json.maxDevices ?? stored.maxDevices,
+          status: nextStatus,
           activatedAt: json.activatedAt || stored.activatedAt,
-          expiresAt: json.expiresAt !== undefined ? json.expiresAt : (stored.expiresAt || null),
+          expiresAt: nextExpiresAt,
           lastVerifiedAt: Date.now(),
         });
-        return { valid: true, licenseData: updated, response: json };
+        syncLocalClinicEdition(resolvedEdition);
+        if (activeAuthActor && activeAuthActor.clinicEdition !== resolvedEdition) {
+          activeAuthActor = buildActorFromAuthResult({ ...activeAuthActor, edition: resolvedEdition });
+        }
+        return {
+          valid: true,
+          edition: resolvedEdition,
+          editionName: resolvedEditionName,
+          maxDevices: updated.maxDevices,
+          licenseData: updated,
+          response: json,
+        };
       }
 
       // Explicit rejection (HTTP 4xx or json.valid === false) MUST NEVER be bypassed
       if ((res.status >= 400 && res.status < 500) || (json && json.valid === false)) {
+        clearActiveAuthState();
         return {
           valid: false,
           isDeviceLimitReached: Boolean(json?.isDeviceLimitReached),
@@ -2951,17 +3369,22 @@ function registerIpcHandlers() {
 
       throw new Error(`HTTP ${res.status}`);
     } catch (netErr) {
-      if (stored.licenseType !== 'lifetime' && stored.expiresAt) {
-        const expiryMs = parseExpiryTimestamp(stored.expiresAt);
-        if (expiryMs !== null && Date.now() > expiryMs) {
-          return { valid: false, error: ar ? 'انتهت الفترة التجريبية الخاصة بك.' : "Votre période d'essai a expiré." };
-        }
+      const offlineCheck = evaluateLicenseStatusValidity(stored, ar);
+      if (!offlineCheck.valid) {
+        clearActiveAuthState();
+        return {
+          valid: false,
+          isRevoked: Boolean(offlineCheck.isRevoked),
+          isExpired: Boolean(offlineCheck.isExpired),
+          error: offlineCheck.error,
+        };
       }
 
       const elapsed = Date.now() - (stored.lastVerifiedAt || 0);
       if (elapsed <= OFFLINE_GRACE_MS) {
         return { valid: true, isOfflineGrace: true, licenseData: stored };
       } else {
+        clearActiveAuthState();
         return {
           valid: false,
           isOfflineGraceExpired: true,
@@ -3013,9 +3436,15 @@ function registerIpcHandlers() {
         const resolvedKey = payload.licenseKey || res.clinic?.licenseKey;
         if (resolvedKey) {
           const existingStored = readStoredLicenseConfig() || {};
+          const resolvedEdition = permissions.normalizeProductEdition(
+            res.licenseData?.edition || res.clinic?.edition || existingStored.edition
+          );
           saveLicenseConfig({
             licenseKey: resolvedKey,
             licenseType: res.licenseData?.licenseType || existingStored.licenseType || null,
+            edition: resolvedEdition,
+            editionName: permissions.getEditionCommercialName(resolvedEdition),
+            maxDevices: res.licenseData?.maxDevices ?? existingStored.maxDevices,
             status: res.licenseData?.status || existingStored.status || 'active',
             activatedAt: res.licenseData?.activatedAt || existingStored.activatedAt || new Date().toISOString(),
             expiresAt: res.licenseData?.expiresAt !== undefined ? res.licenseData.expiresAt : (existingStored.expiresAt || null),

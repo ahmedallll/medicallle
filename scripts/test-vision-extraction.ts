@@ -314,4 +314,79 @@ assert.ok(enhanced.data[0] < 40, 'Dark ink pixel should be stretched darker');
 assert.ok(enhanced.data[4] > 200, 'Light background pixel should be stretched brighter');
 
 console.log('✓ TEST J PASS: All 8 categories auto-detected accurately and image contrast enhancement verified.');
-console.log('🎉 ALL TESTS A–J PASSED SUCCESSFULLY!');
+
+// ============================================================================
+// TEST K — Confirming Already-Correct Doubted Rows, Single Cells & Space-Preserving Edits
+// ============================================================================
+const doubtedValidRow = VisionExtractionService.formatAndValidateRows('patients', [
+  {
+    reference: 'PAT-990',
+    lastName: 'ZIANI',
+    firstName: 'Karim',
+    birthDate: '1985-03-14',
+    gender: 'M',
+    phone: '0550778899',
+    _uncertainFields: ['phone', 'birthDate'], // AI doubted them, but values are already valid
+  },
+  {
+    reference: 'PAT-991',
+    lastName: 'BEN',
+    firstName: '', // Truly missing required field -> deterministic error!
+    birthDate: '1991-07-20',
+    gender: 'F',
+    phone: '0551998877',
+    _uncertainFields: ['firstName', 'phone'],
+  },
+]);
+
+assert.equal(doubtedValidRow.rows[0]._uncertainFields.length, 2);
+assert.equal(doubtedValidRow.rows[0]._deterministicUncertainFields?.length, 0, 'Valid doubted row has zero deterministic blocking errors');
+assert.equal(doubtedValidRow.rows[0]._selected, false);
+assert.ok(doubtedValidRow.rows[1]._deterministicUncertainFields?.includes('firstName'), 'Missing firstName is deterministic error');
+
+// 1. User confirms a single already-correct doubted cell ('phone') without modifying text
+const afterCellConfirm = VisionExtractionService.confirmFieldAsVerified(
+  'patients',
+  doubtedValidRow.rows,
+  doubtedValidRow.rows[0]._rowId,
+  'phone'
+);
+assert.deepEqual(afterCellConfirm.rows[0]._uncertainFields, ['birthDate']);
+assert.equal(afterCellConfirm.rows[0]._selected, false);
+
+// 2. User confirms the entire row as visually verified -> AI doubts clear & row becomes selected
+const afterRowConfirm = VisionExtractionService.confirmRowAsVerified(
+  'patients',
+  afterCellConfirm.rows,
+  afterCellConfirm.rows[0]._rowId
+);
+assert.equal(afterRowConfirm.rows[0]._uncertainFields.length, 0);
+assert.equal(afterRowConfirm.rows[0]._selected, true);
+
+// 3. Attempting confirmRowAsVerified on row with missing required field keeps firstName blocked!
+const afterBlockedConfirm = VisionExtractionService.confirmRowAsVerified(
+  'patients',
+  afterRowConfirm.rows,
+  afterRowConfirm.rows[1]._rowId
+);
+assert.ok(afterBlockedConfirm.rows[1]._uncertainFields.includes('firstName'));
+assert.equal(afterBlockedConfirm.rows[1]._selected, false);
+
+// 4. Typing spaces in text fields is preserved during interactive cell updates
+const spaceEditRows = afterBlockedConfirm.rows.map((r, i) =>
+  i === 1 ? { ...r, firstName: 'Mohamed ', _editedFields: [...(r._editedFields || []), 'firstName'] } : r
+);
+const afterSpaceEdit = VisionExtractionService.recalculateRowValidationAndDuplicates(
+  'patients',
+  spaceEditRows,
+  undefined,
+  false,
+  { preserveInputText: true }
+);
+assert.equal(afterSpaceEdit.rows[1].firstName, 'Mohamed ', 'Trailing space must be preserved while typing');
+assert.equal(afterSpaceEdit.rows[1]._uncertainFields.length, 0);
+assert.equal(afterSpaceEdit.rows[1]._selected, true);
+
+console.log('✓ TEST K PASS: Confirming already-correct doubted rows/cells, deterministic blocking, and space-preserving edits verified.');
+console.log('🎉 ALL TESTS A–K PASSED SUCCESSFULLY!');
+

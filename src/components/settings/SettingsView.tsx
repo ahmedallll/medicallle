@@ -79,6 +79,7 @@ export const SettingsView: React.FC = () => {
   const canRestoreBackup = hasPermission('backups.restore');
   const canManageSecurity = hasPermission('security.manage');
   const canViewAudit = hasPermission('audit.view');
+  const canViewDevices = hasPermission('devices.view');
 
   const [settings, setSettings] = useState<ClinicSettings>(() =>
     StorageRepository.getSettings()
@@ -391,15 +392,6 @@ export const SettingsView: React.FC = () => {
     reader.readAsText(file);
   };
 
-  const handleResetDemoData = () => {
-    if (!canRestoreBackup) return;
-    if (
-      window.confirm(t('settings.confirmResetDemo'))
-    ) {
-      StorageRepository.resetToDemoData();
-      window.location.reload();
-    }
-  };
 
   const handleReimportDefaultCatalogue = async () => {
     if (!canEditCatalogue) return;
@@ -683,7 +675,7 @@ export const SettingsView: React.FC = () => {
             id: 'security' as const,
             icon: ShieldAlert,
             label: t('settings.tabSecurity', 'Sécurité & Récupération'),
-            visible: canManageSecurity || canViewAudit,
+            visible: canManageSecurity || canViewAudit || canViewDevices,
           },
         ].filter((section) => section.visible);
 
@@ -1689,25 +1681,6 @@ export const SettingsView: React.FC = () => {
               )}
             </div>
           )}
-
-          {!StorageRepository.isElectron && canRestoreBackup && (
-            <div className="bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/60 p-6 space-y-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4" />
-                {t('settings.resetDemoTitle', 'Zone de Réinitialisation Démo')}
-              </h2>
-              <p className="text-xs text-rose-600 dark:text-rose-400">
-                {t('settings.resetDemoDesc', "Réinitialise la base de données avec le jeu d'essai médical (mode démonstration web uniquement).")}
-              </p>
-              <button
-                type="button"
-                onClick={handleResetDemoData}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-              >
-                {t('settings.resetDemo', 'Recharger les données de démonstration')}
-              </button>
-            </div>
-          )}
         </div>
       )}
 
@@ -1855,7 +1828,7 @@ export const SettingsView: React.FC = () => {
       )}
 
       {/* Tab: Security & Offline Recovery */}
-      {activeTab === 'security' && (canManageSecurity || canViewAudit) && <SecuritySettingsCard />}
+      {activeTab === 'security' && (canManageSecurity || canViewAudit || canViewDevices) && <SecuritySettingsCard />}
             </div>
           </div>
         );

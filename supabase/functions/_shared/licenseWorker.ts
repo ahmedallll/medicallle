@@ -25,8 +25,28 @@ export function parseExpiryTimestamp(expiresAt: string | null | undefined): numb
   return Number.isNaN(ms) ? null : ms;
 }
 
+export type ProductEdition = 'SINGLE_USER' | 'MULTI_USER';
+
+export const EDITION_NAMES: Record<ProductEdition, string> = {
+  SINGLE_USER: 'MediFlow DZ SOLO',
+  MULTI_USER: 'MediFlow DZ CLINIC',
+};
+
+export function normalizeProductEdition(raw: unknown): ProductEdition {
+  const clean = String(raw || '').trim().toUpperCase();
+  return clean === 'SINGLE_USER' ? 'SINGLE_USER' : 'MULTI_USER';
+}
+
+export function getEditionCommercialName(edition: ProductEdition | unknown): string {
+  const norm = normalizeProductEdition(edition);
+  return EDITION_NAMES[norm];
+}
+
 export interface WorkerVerifyResponse {
   valid: boolean;
+  licenseKey?: string;
+  edition?: ProductEdition;
+  editionName?: string;
   licenseType?: 'trial' | 'lifetime' | string | null;
   status?: string | null;
   activatedAt?: string | null;
@@ -88,10 +108,12 @@ export async function callWorkerActivate(
     }
     if (!res.ok || json.valid !== true) {
       const isDeviceLimitReached = isWorkerDeviceLimitResponse(json, res.status);
+      const edition = json.edition !== undefined ? normalizeProductEdition(json.edition) : undefined;
       return {
         valid: false,
         isUnavailable: false,
         isDeviceLimitReached,
+        ...(edition ? { edition, editionName: getEditionCommercialName(edition) } : {}),
         maxDevices: typeof json.maxDevices === 'number' ? json.maxDevices : null,
         activeDevices: typeof json.activeDevices === 'number' ? json.activeDevices : null,
         code: typeof json.code === 'string' ? json.code : null,
@@ -103,7 +125,45 @@ export async function callWorkerActivate(
             : 'Clé de licence invalide, expirée ou révoquée.'),
       };
     }
-    return json as unknown as WorkerVerifyResponse;
+    const edition = normalizeProductEdition(json.edition);
+    const statusLower = String(json.status || '').trim().toLowerCase();
+    if (statusLower === 'revoked' || statusLower === 'expired') {
+      return {
+        valid: false,
+        isUnavailable: false,
+        status: statusLower,
+        edition,
+        editionName: getEditionCommercialName(edition),
+        error:
+          statusLower === 'revoked'
+            ? 'Cette licence a été révoquée.'
+            : 'Cette licence a expiré.',
+      };
+    }
+    const typeLower = String(json.licenseType || json.type || '').trim().toLowerCase();
+    const rawExpiresAt =
+      (typeof json.expiresAt === 'string' && json.expiresAt) ||
+      (typeof json.expiryDate === 'string' && json.expiryDate) ||
+      null;
+    if (typeLower !== 'lifetime' && rawExpiresAt) {
+      const expMs = parseExpiryTimestamp(rawExpiresAt);
+      if (expMs !== null && Date.now() >= expMs) {
+        return {
+          valid: false,
+          isUnavailable: false,
+          status: 'expired',
+          expiresAt: rawExpiresAt,
+          edition,
+          editionName: getEditionCommercialName(edition),
+          error: 'Cette licence a expiré.',
+        };
+      }
+    }
+    return {
+      ...(json as unknown as WorkerVerifyResponse),
+      edition,
+      editionName: getEditionCommercialName(edition),
+    };
   } catch {
     return {
       valid: false,
@@ -142,10 +202,12 @@ export async function callWorkerVerify(
     }
     if (!res.ok || json.valid !== true) {
       const isDeviceLimitReached = isWorkerDeviceLimitResponse(json, res.status);
+      const edition = json.edition !== undefined ? normalizeProductEdition(json.edition) : undefined;
       return {
         valid: false,
         isUnavailable: false,
         isDeviceLimitReached,
+        ...(edition ? { edition, editionName: getEditionCommercialName(edition) } : {}),
         maxDevices: typeof json.maxDevices === 'number' ? json.maxDevices : null,
         activeDevices: typeof json.activeDevices === 'number' ? json.activeDevices : null,
         code: typeof json.code === 'string' ? json.code : null,
@@ -155,7 +217,45 @@ export async function callWorkerVerify(
           'Licence invalide, expirée ou révoquée.',
       };
     }
-    return json as unknown as WorkerVerifyResponse;
+    const edition = normalizeProductEdition(json.edition);
+    const statusLower = String(json.status || '').trim().toLowerCase();
+    if (statusLower === 'revoked' || statusLower === 'expired') {
+      return {
+        valid: false,
+        isUnavailable: false,
+        status: statusLower,
+        edition,
+        editionName: getEditionCommercialName(edition),
+        error:
+          statusLower === 'revoked'
+            ? 'Cette licence a été révoquée.'
+            : 'Cette licence a expiré.',
+      };
+    }
+    const typeLower = String(json.licenseType || json.type || '').trim().toLowerCase();
+    const rawExpiresAt =
+      (typeof json.expiresAt === 'string' && json.expiresAt) ||
+      (typeof json.expiryDate === 'string' && json.expiryDate) ||
+      null;
+    if (typeLower !== 'lifetime' && rawExpiresAt) {
+      const expMs = parseExpiryTimestamp(rawExpiresAt);
+      if (expMs !== null && Date.now() >= expMs) {
+        return {
+          valid: false,
+          isUnavailable: false,
+          status: 'expired',
+          expiresAt: rawExpiresAt,
+          edition,
+          editionName: getEditionCommercialName(edition),
+          error: 'Cette licence a expiré.',
+        };
+      }
+    }
+    return {
+      ...(json as unknown as WorkerVerifyResponse),
+      edition,
+      editionName: getEditionCommercialName(edition),
+    };
   } catch {
     return {
       valid: false,
@@ -180,7 +280,7 @@ export function evaluateDeviceOfflineGrace(
 
   if (storedExpiresAt) {
     const expMs = parseExpiryTimestamp(storedExpiresAt);
-    if (expMs !== null && Date.now() > expMs) {
+    if (expMs !== null && Date.now() >= expMs) {
       return { allowed: false, error: 'Cette licence a expiré.' };
     }
   }
