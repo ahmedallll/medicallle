@@ -274,8 +274,10 @@ async function runTests() {
       path.join(rootDir, 'src/components/about/AboutLicenseView.tsx'),
       'utf8'
     );
-    assert(aboutViewSrc.includes("const isAdmin = role === 'ADMIN';"), 'AboutLicenseView must derive isAdmin');
-    assert(aboutViewSrc.includes('{isAdmin && ('), 'Danger Zone must only render when isAdmin');
+    assert(
+      !aboutViewSrc.includes('danger-zone-card') && !aboutViewSrc.includes('device-reset-modal'),
+      'AboutLicenseView must not render the local reset Danger Zone section'
+    );
 
     const adminRelogin = await clientPC1.authorizeDevice({
       licenseKey,

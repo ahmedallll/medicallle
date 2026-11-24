@@ -15,6 +15,7 @@ import {
   Archive,
   Printer,
   Ticket,
+  ShieldAlert,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -22,6 +23,7 @@ import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { WaitingTicketPreviewModal } from './WaitingTicketPreviewModal';
 import { WaitingQueueEntry, Patient } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   calculateAge,
   formatWaitingDuration,
@@ -39,9 +41,19 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
   onOpenConsultationForPatient,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission, currentUser } = useAuth();
   const [patients, setPatients] = useState<Patient[]>(() =>
     StorageRepository.getDatabase().patients.filter((p) => !p.archived)
   );
+
+  const canView = hasPermission('waiting_queue.view');
+  const canCall = hasPermission('waiting_queue.call');
+  const canCreate = hasPermission('waiting_queue.create');
+  const canUpdate = hasPermission('waiting_queue.update');
+  const canArchive = hasPermission('waiting_queue.archive');
+  const canDeletePermanent = hasPermission('waiting_queue.delete_permanent');
+  const canStartConsultation = hasPermission('consultations.create');
+  const canCreatePatient = hasPermission('patients.create');
 
   const [queue, setQueue] = useState<WaitingQueueEntry[]>(() =>
     StorageRepository.getWaitingQueue()
@@ -49,6 +61,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
   const [isWalkInOpen, setIsWalkInOpen] = useState(false);
   const [isNewPatientModalOpen, setIsNewPatientModalOpen] = useState(false);
   const [entryToArchive, setEntryToArchive] = useState<WaitingQueueEntry | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [selectedWalkInPatient, setSelectedWalkInPatient] = useState('');
   const [walkInPriority, setWalkInPriority] = useState<'NORMAL' | 'URGENT' | 'ELDERLY' | 'CHILD'>('NORMAL');
   const [walkInNotes, setWalkInNotes] = useState('');
@@ -120,6 +133,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
   // Call Next Waiting Patient
   const handleCallNext = async () => {
+    if (!canCall) return;
     setQueueError(null);
     const nextEntry = queue.find((q) => q.status === 'WAITING');
     if (!nextEntry) {
@@ -127,23 +141,36 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
       return;
     }
 
-    await StorageRepository.updateWaitingStatus(nextEntry.id, 'CALLED');
+    const res = await StorageRepository.updateWaitingStatus(nextEntry.id, 'CALLED');
+    if (!res.success) {
+      setQueueError(res.error || t('waiting.updateError', 'Erreur lors de la mise à jour du ticket.'));
+      return;
+    }
     triggerCallSound(nextEntry);
     refreshQueue();
   };
 
   // Call Specific Patient
   const handleCallEntry = async (id: string) => {
+    if (!canCall) return;
+    setQueueError(null);
     const targetEntry = queue.find((q) => q.id === id);
-    await StorageRepository.updateWaitingStatus(id, 'CALLED');
+    const res = await StorageRepository.updateWaitingStatus(id, 'CALLED');
+    if (!res.success) {
+      setQueueError(res.error || t('waiting.updateError', 'Erreur lors de la mise à jour du ticket.'));
+      return;
+    }
     triggerCallSound(targetEntry);
     refreshQueue();
   };
 
   // Admit patient to consultation
   const handleStartConsultation = async (entry: WaitingQueueEntry) => {
-    await StorageRepository.updateWaitingStatus(entry.id, 'IN_CONSULTATION');
-    refreshQueue();
+    if (!canStartConsultation) return;
+    if (canUpdate) {
+      await StorageRepository.updateWaitingStatus(entry.id, 'IN_CONSULTATION');
+      refreshQueue();
+    }
 
     if (onOpenConsultationForPatient) {
       onOpenConsultationForPatient(entry.patientId);
@@ -155,21 +182,35 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
   // Mark entry finished
   const handleComplete = async (id: string) => {
-    await StorageRepository.updateWaitingStatus(id, 'COMPLETED');
+    if (!canUpdate) return;
+    setQueueError(null);
+    const res = await StorageRepository.updateWaitingStatus(id, 'COMPLETED');
+    if (!res.success) {
+      setQueueError(res.error || t('waiting.updateError', 'Erreur lors de la clôture du ticket.'));
+      return;
+    }
     refreshQueue();
   };
 
   // Remove entry
   const handleRemove = async (id: string) => {
-    if (window.confirm(t('waiting.confirmRemoveQueue'))) {
-      await StorageRepository.removeFromWaitingQueue(id);
-      refreshQueue();
+    if (!canDeletePermanent) return;
+    setQueueError(null);
+    const res = await StorageRepository.removeFromWaitingQueue(id);
+    if (!res.success) {
+      setQueueError(res.error || t('waiting.removeError', "Erreur lors du retrait de la file d'attente."));
+      return;
     }
+    setConfirmRemoveId(null);
+    refreshQueue();
   };
 
   const handleCreateNewPatient = async (
     patientData: Omit<Patient, 'id' | 'reference' | 'createdAt' | 'updatedAt'>
   ) => {
+    if (!canCreatePatient) {
+      throw new Error(t('common.accessDenied', 'Accès non autorisé'));
+    }
     const res = await StorageRepository.addPatient(patientData);
     if (!res.success || !res.data) {
       throw new Error(
@@ -185,6 +226,10 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
   // Add walk-in patient
   const handleAddWalkIn = async () => {
+    if (!canCreate) {
+      setWalkInError(t('common.accessDenied', 'Accès non autorisé'));
+      return;
+    }
     setWalkInError(null);
     if (!selectedWalkInPatient) {
       setWalkInError(t('waiting.selectPatientAlert', 'Veuillez sélectionner un patient.'));
@@ -263,6 +308,20 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
   const calledEntry = queue.find((q) => q.status === 'CALLED');
   const inConsultEntry = queue.find((q) => q.status === 'IN_CONSULTATION');
 
+  if (!canView) {
+    return (
+      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
+        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          {t('common.accessDenied', 'Accès non autorisé')}
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {t('waiting.accessDeniedDesc', "Votre rôle ne dispose pas de la permission requise pour consulter la salle d'attente.")}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Header */}
@@ -278,26 +337,30 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={handleCallNext}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-sm shadow-amber-500/20 transition-colors"
-          >
-            <Volume2 className="w-4 h-4" />
-            {t('waiting.callNext', 'Appeler le Suivant')}
-          </button>
+          {canCall && (
+            <button
+              type="button"
+              onClick={handleCallNext}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-sm shadow-amber-500/20 transition-colors cursor-pointer"
+            >
+              <Volume2 className="w-4 h-4" />
+              {t('waiting.callNext', 'Appeler le Suivant')}
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setWalkInError(null);
-              setIsWalkInOpen(true);
-            }}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            {t('waiting.addWalkIn', 'Arrivée spontanée (Ticket)')}
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                setWalkInError(null);
+                setIsWalkInOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              {t('waiting.addWalkIn', 'Arrivée spontanée (Ticket)')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -346,14 +409,16 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                       {t('wait.enteredAt', 'Entré à')} <span dir="ltr">{inConsultEntry.calledAt ? inConsultEntry.calledAt.slice(11, 16) : inConsultEntry.arrivalTime.slice(11, 16)}</span> • {inConsultEntry.notes || t('consultations.single', 'Consultation')}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleComplete(inConsultEntry.id)}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {t('wait.finishBtn', 'Terminer')}
-                  </button>
+                  {canUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => handleComplete(inConsultEntry.id)}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {t('wait.finishBtn', 'Terminer')}
+                    </button>
+                  )}
                 </div>
               );
             })()
@@ -393,22 +458,26 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleCallEntry(calledEntry.id)}
-                      title={t('wait.recallBtn', 'Rappeler')}
-                      className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStartConsultation(calledEntry)}
-                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors"
-                    >
-                      <Stethoscope className="w-3.5 h-3.5" />
-                      {t('dash.callIn', 'Faire entrer')}
-                    </button>
+                    {canCall && (
+                      <button
+                        type="button"
+                        onClick={() => handleCallEntry(calledEntry.id)}
+                        title={t('wait.recallBtn', 'Rappeler')}
+                        className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 cursor-pointer"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                    )}
+                    {canStartConsultation && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartConsultation(calledEntry)}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Stethoscope className="w-3.5 h-3.5" />
+                        {t('dash.callIn', 'Faire entrer')}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -526,7 +595,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
 
                       <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1">
-                          {entry.status === 'WAITING' && (
+                          {canCall && entry.status === 'WAITING' && (
                             <button
                               type="button"
                               onClick={() => handleCallEntry(entry.id)}
@@ -538,7 +607,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                             </button>
                           )}
 
-                          {entry.status === 'CALLED' && (
+                          {canStartConsultation && entry.status === 'CALLED' && (
                             <button
                               type="button"
                               onClick={() => handleStartConsultation(entry)}
@@ -550,7 +619,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                             </button>
                           )}
 
-                          {entry.status === 'IN_CONSULTATION' && (
+                          {canUpdate && entry.status === 'IN_CONSULTATION' && (
                             <button
                               type="button"
                               onClick={() => handleComplete(entry.id)}
@@ -571,23 +640,46 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                             <Ticket className="w-3.5 h-3.5" />
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => setEntryToArchive(entry)}
-                            title={t('wait.archiveTicket', 'Archiver ce ticket')}
-                            className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors ms-1 cursor-pointer"
-                          >
-                            <Archive className="w-3.5 h-3.5" />
-                          </button>
+                          {canArchive && (
+                            <button
+                              type="button"
+                              onClick={() => setEntryToArchive(entry)}
+                              title={t('wait.archiveTicket', 'Archiver ce ticket')}
+                              className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors ms-1 cursor-pointer"
+                            >
+                              <Archive className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
-                          <button
-                            type="button"
-                            onClick={() => handleRemove(entry.id)}
-                            title={t('common.delete', 'Retirer')}
-                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors ms-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {canDeletePermanent && (
+                            confirmRemoveId === entry.id ? (
+                              <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2 py-0.5 ms-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemove(entry.id)}
+                                  className="text-2xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                                >
+                                  {t('common.confirm', 'Confirmer')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveId(null)}
+                                  className="text-2xs text-slate-500 hover:text-slate-700 ms-1 cursor-pointer"
+                                >
+                                  {t('common.cancel', 'Annuler')}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveId(entry.id)}
+                                title={t('common.delete', 'Retirer')}
+                                className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors ms-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -600,7 +692,7 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
       </div>
 
       {/* Walk-in patient Modal */}
-      {isWalkInOpen && (
+      {isWalkInOpen && canCreate && (
         <div dir={dir} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -629,20 +721,22 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   {t('wait.selectPatientLabel', 'Sélectionner le patient *')}
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setIsNewPatientModalOpen(true)}
-                  className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>+ {t('patients.newPatient', 'Nouveau patient')}</span>
-                </button>
+                {canCreatePatient && (
+                  <button
+                    type="button"
+                    onClick={() => setIsNewPatientModalOpen(true)}
+                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>+ {t('patients.newPatient', 'Nouveau patient')}</span>
+                  </button>
+                )}
               </div>
               <select
                 value={selectedWalkInPatient}
                 onChange={(e) => {
                   if (e.target.value === '__NEW_PATIENT__') {
-                    setIsNewPatientModalOpen(true);
+                    if (canCreatePatient) setIsNewPatientModalOpen(true);
                     return;
                   }
                   setSelectedWalkInPatient(e.target.value);
@@ -650,9 +744,11 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
                 className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
               >
                 <option value="">{t('wait.selectPatientPlaceholder', '-- Choisir un dossier existant --')}</option>
-                <option value="__NEW_PATIENT__" className="font-bold text-blue-600">
-                  + {t('appointments.addNewPatientOption', 'Ajouter un nouveau patient...')}
-                </option>
+                {canCreatePatient && (
+                  <option value="__NEW_PATIENT__" className="font-bold text-blue-600">
+                    + {t('appointments.addNewPatientOption', 'Ajouter un nouveau patient...')}
+                  </option>
+                )}
                 {patients.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} {t('common.yearsOld', 'ans')}){p.phone ? ` - ${p.phone}` : ''}
@@ -712,28 +808,32 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
       )}
 
       {/* New Patient Modal triggered from Walk-In */}
-      <PatientModal
-        isOpen={isNewPatientModalOpen}
-        onClose={() => setIsNewPatientModalOpen(false)}
-        onSave={handleCreateNewPatient}
-      />
+      {canCreatePatient && (
+        <PatientModal
+          isOpen={isNewPatientModalOpen}
+          onClose={() => setIsNewPatientModalOpen(false)}
+          onSave={handleCreateNewPatient}
+        />
+      )}
 
       {/* Consultation Modal */}
-      <ConsultationModal
-        isOpen={consultModalOpen}
-        onClose={() => {
-          setConsultModalOpen(false);
-          setConsultPatientId('');
-          refreshQueue();
-        }}
-        preselectedPatientId={consultPatientId}
-        onSave={async (data) => {
-          await StorageRepository.addConsultation(data);
-          refreshQueue();
-        }}
-      />
+      {canStartConsultation && (
+        <ConsultationModal
+          isOpen={consultModalOpen}
+          onClose={() => {
+            setConsultModalOpen(false);
+            setConsultPatientId('');
+            refreshQueue();
+          }}
+          preselectedPatientId={consultPatientId}
+          onSave={async (data) => {
+            await StorageRepository.addConsultation(data);
+            refreshQueue();
+          }}
+        />
+      )}
 
-      {entryToArchive && (
+      {canArchive && entryToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(entryToArchive)}
           onClose={() => setEntryToArchive(null)}
@@ -741,7 +841,12 @@ export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
           itemName={`${t('wait.ticket', 'Ticket')} #${entryToArchive.ticketNumber} (${entryToArchive.patientName})`}
           itemReference={`${t('wait.ticket', 'Ticket')} #${entryToArchive.ticketNumber}`}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord('waiting_queue', entryToArchive.id, reason);
+            const res = await ArchiveService.archiveRecord(
+              'waiting_queue',
+              entryToArchive.id,
+              reason,
+              currentUser?.username || currentUser?.displayName || 'admin'
+            );
             if (res.success) {
               refreshQueue();
             }

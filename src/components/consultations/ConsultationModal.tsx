@@ -25,6 +25,7 @@ import {
 import { Consultation, MedicalVitals, ConsultationStatus, Patient, ClinicalTemplateCategory } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { calculateBMI, getBMICategory, formatDZD } from '../../utils/formatters';
 import { ClinicalTemplateModal } from './ClinicalTemplateModal';
 
@@ -46,6 +47,13 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
   onOpenNewPatient,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission } = useAuth();
+
+  const canCreatePatient = hasPermission('patients.create');
+  const canUseTemplates = hasPermission('clinical_templates.view');
+  const canSaveDraft = hasPermission(consultationToEdit ? 'consultations.update' : 'consultations.create');
+  const canFinalize = hasPermission('consultations.finalize') && canSaveDraft;
+  const canCreateFollowUpAppointment = hasPermission('appointments.create');
 
   const [patients, setPatients] = useState<Patient[]>([]);
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -91,6 +99,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
   const [followUpTime, setFollowUpTime] = useState('09:00');
 
   const openTemplatePicker = (target: 'clinicalExamination' | 'diagnosis' | 'observations', category: ClinicalTemplateCategory) => {
+    if (!canUseTemplates) return;
     setTemplateTarget(target);
     setTemplateCategory(category);
     setIsTemplateModalOpen(true);
@@ -223,6 +232,11 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
   const bmiCategory = bmi ? getBMICategory(bmi, language) : null;
 
   const handleSave = async (status: ConsultationStatus) => {
+    const allowed = status === 'FINALIZED' ? canFinalize : canSaveDraft;
+    if (!allowed) {
+      setError(t('common.accessDenied', 'Permission insuffisante pour enregistrer cette consultation.'));
+      return;
+    }
     if (!patientId || !patientId.trim()) {
       setError(t('consultations.selectPatientRequired', 'Veuillez sélectionner un patient.'));
       setStep(1);
@@ -282,8 +296,8 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
         billingStatus,
       });
 
-      // Automatically schedule follow-up appointment if requested
-      if (scheduleFollowUp && followUpDate) {
+      // Automatically schedule follow-up appointment if requested and authorized
+      if (canCreateFollowUpAppointment && scheduleFollowUp && followUpDate) {
         const existingAppts = StorageRepository.getAppointments().filter(
           (a) => a.patientId === patientId && a.date === followUpDate && a.status !== 'CANCELLED'
         );
@@ -409,7 +423,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                 <label className="block font-bold text-slate-700 dark:text-slate-300">
                   {t('consultations.selectPatient')} *
                 </label>
-                {onOpenNewPatient && (
+                {onOpenNewPatient && canCreatePatient && (
                   <button
                     type="button"
                     onClick={onOpenNewPatient}
@@ -693,14 +707,16 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                     <label className="block font-semibold text-slate-700 dark:text-slate-300">
                       {t('consultations.clinicalExamination')}
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => openTemplatePicker('clinicalExamination', 'EXAMEN_CLINIQUE')}
-                      className="text-blue-600 dark:text-blue-400 text-[11px] font-bold flex items-center gap-1 hover:underline cursor-pointer"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>{t('consultations.templateBtn', 'Modèle')}</span>
-                    </button>
+                    {canUseTemplates && (
+                      <button
+                        type="button"
+                        onClick={() => openTemplatePicker('clinicalExamination', 'EXAMEN_CLINIQUE')}
+                        className="text-blue-600 dark:text-blue-400 text-[11px] font-bold flex items-center gap-1 hover:underline cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>{t('consultations.templateBtn', 'Modèle')}</span>
+                      </button>
+                    )}
                   </div>
                   <textarea
                     rows={3}
@@ -730,14 +746,16 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                   <label className="block font-bold text-blue-950 dark:text-blue-100">
                     {t('consultations.diagnosis')} *
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => openTemplatePicker('diagnosis', 'DIAGNOSTIC')}
-                    className="text-blue-700 dark:text-blue-300 text-[11px] font-bold flex items-center gap-1 hover:underline cursor-pointer"
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>{t('consultations.diagnosisTemplateBtn', 'Modèle diagnostic')}</span>
-                  </button>
+                  {canUseTemplates && (
+                    <button
+                      type="button"
+                      onClick={() => openTemplatePicker('diagnosis', 'DIAGNOSTIC')}
+                      className="text-blue-700 dark:text-blue-300 text-[11px] font-bold flex items-center gap-1 hover:underline cursor-pointer"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>{t('consultations.diagnosisTemplateBtn', 'Modèle diagnostic')}</span>
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
@@ -793,7 +811,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                     className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
 
-                  {followUpDate && (
+                  {followUpDate && canCreateFollowUpAppointment && (
                     <div className="mt-2 p-2.5 rounded-lg bg-blue-50/60 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 space-y-2">
                       <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-blue-900 dark:text-blue-200">
                         <input
@@ -869,25 +887,29 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
               </button>
             ) : (
               <>
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => handleSave('DRAFT')}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>{t('consultations.saveDraftBtn', 'Enregistrer brouillon')}</span>
-                </button>
+                {canSaveDraft && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleSave('DRAFT')}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{t('consultations.saveDraftBtn', 'Enregistrer brouillon')}</span>
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => handleSave('FINALIZED')}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-transform active:scale-95 cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{t('consultations.finalizeSignBtn', 'Finaliser & Signer')}</span>
-                </button>
+                {canFinalize && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleSave('FINALIZED')}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-transform active:scale-95 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{t('consultations.finalizeSignBtn', 'Finaliser & Signer')}</span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -934,7 +956,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                {onOpenNewPatient && (
+                {onOpenNewPatient && canCreatePatient && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1050,7 +1072,7 @@ export const ConsultationModal: React.FC<ConsultationModalProps> = ({
                       {t('consultations.noPatientMatchDesc', 'Vous pouvez modifier votre recherche ou créer un nouveau dossier.')}
                     </p>
                   </div>
-                  {onOpenNewPatient && (
+                  {onOpenNewPatient && canCreatePatient && (
                     <button
                       type="button"
                       onClick={() => {

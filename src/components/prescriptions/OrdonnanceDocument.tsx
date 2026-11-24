@@ -16,6 +16,11 @@ import { formatDate, calculateAge } from '../../utils/formatters';
 import { getArabicPrescriptionSpecialty } from '../../constants/medicalSpecialties';
 import { useNormalizedLogo } from '../../utils/normalizeLogoImage';
 import { getPrescriptionPaperSize } from '../../utils/printLayout';
+import {
+  getActiveOrdonnanceModel,
+  getDefaultModelMargins,
+  PAPER_MM_DIMENSIONS,
+} from '../../services/ordonnanceModelService';
 
 interface OrdonnanceDocumentProps {
   settings: ClinicSettings;
@@ -49,6 +54,24 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
   const patientAge = patient?.birthDate ? calculateAge(patient.birthDate) : undefined;
   const cleanDoctorName = settings.doctorName ? settings.doctorName.replace(/^Dr\.?\s*|^د\.\s*/i, '') : 'Nom Prénom';
   const normalizedLogoUrl = useNormalizedLogo(logoUrl);
+  const activeCustomModel = getActiveOrdonnanceModel(settings, resolvedPaperSize);
+  const showDefaultBranding = !activeCustomModel || activeCustomModel.hideDefaultHeaderAndFooter === false;
+  const modelDefaults = getDefaultModelMargins(resolvedPaperSize);
+  const pageMm = PAPER_MM_DIMENSIONS[resolvedPaperSize];
+
+  const topMm = activeCustomModel?.contentTopMm ?? modelDefaults.contentTopMm;
+  const bottomMm = activeCustomModel?.contentBottomMm ?? modelDefaults.contentBottomMm;
+  const sideMm = activeCustomModel?.contentSideMm ?? modelDefaults.contentSideMm;
+
+  const customPaddingStyle: React.CSSProperties | undefined = activeCustomModel
+    ? {
+        paddingTop: `${((topMm / pageMm.heightMm) * 100).toFixed(2)}%`,
+        paddingBottom: `${((bottomMm / pageMm.heightMm) * 100).toFixed(2)}%`,
+        paddingLeft: `${((sideMm / pageMm.widthMm) * 100).toFixed(2)}%`,
+        paddingRight: `${((sideMm / pageMm.widthMm) * 100).toFixed(2)}%`,
+        aspectRatio: `${pageMm.widthMm} / ${pageMm.heightMm}`,
+      }
+    : undefined;
 
   const footerItems = [
     settings.address,
@@ -63,9 +86,14 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
     <div
       id="printable-ordonnance-card"
       data-paper-size={resolvedPaperSize}
+      data-custom-ordonnance-model={activeCustomModel ? 'true' : 'false'}
       data-testid="ordonnance-document"
       className={
-        isA4
+        activeCustomModel
+          ? isA4
+            ? 'relative w-full max-w-[760px] bg-white text-[#18283D] rounded-xl shadow-lg border border-slate-200 font-sans overflow-hidden print:w-full print:max-w-none print:m-0 print:rounded-none print:shadow-none print:border-none'
+            : 'relative w-full max-w-[540px] bg-white text-[#18283D] rounded-xl shadow-lg border border-slate-200 font-sans overflow-hidden print:w-full print:max-w-none print:m-0 print:rounded-none print:shadow-none print:border-none'
+          : isA4
           ? 'relative w-full max-w-[760px] bg-white text-[#18283D] p-8 sm:p-12 rounded-xl shadow-lg border border-slate-200 font-sans print:w-full print:max-w-none print:p-3 print:m-0 print:rounded-none print:shadow-none print:border-none'
           : 'relative w-full max-w-[540px] bg-white text-[#18283D] p-5 sm:p-7 rounded-xl shadow-lg border border-slate-200 font-sans print:w-full print:max-w-none print:p-2 print:m-0 print:rounded-none print:shadow-none print:border-none'
       }
@@ -74,25 +102,49 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
         WebkitPrintColorAdjust: 'exact',
         backgroundColor: '#FFFFFF',
         color: '#18283D',
+        ...customPaddingStyle,
       }}
     >
+      {/* 0. Uploaded Cabinet Ordonnance PDF Model Background (Layer z-0) */}
+      {activeCustomModel && (
+        <img
+          src={activeCustomModel.renderedImageDataUrl}
+          alt={activeCustomModel.fileName}
+          loading="eager"
+          decoding="sync"
+          data-testid="ordonnance-custom-pdf-background"
+          className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none z-0"
+          style={{
+            WebkitPrintColorAdjust: 'exact',
+            printColorAdjust: 'exact',
+          }}
+        />
+      )}
+
       {/* 1. Central Cabinet Logo Watermark (Layer z-0, Exact Opacity 15%) */}
-      <PrescriptionWatermark
-        logoUrl={normalizedLogoUrl}
-        paperSize={resolvedPaperSize}
-        opacity={0.15}
-      />
+      {showDefaultBranding && (
+        <PrescriptionWatermark
+          logoUrl={normalizedLogoUrl}
+          paperSize={resolvedPaperSize}
+          opacity={0.15}
+        />
+      )}
 
       {/* 2. Foreground Content Container (Layer z-10) */}
       <div
         className={
-          isA4
+          activeCustomModel
+            ? isA4
+              ? 'relative z-10 flex flex-col justify-between h-full print:min-h-[296mm]'
+              : 'relative z-10 flex flex-col justify-between h-full print:min-h-[209mm]'
+            : isA4
             ? 'relative z-10 flex flex-col justify-between min-h-[960px] print:min-h-[268mm]'
             : 'relative z-10 flex flex-col justify-between min-h-[640px] print:min-h-[186mm]'
         }
       >
         <div>
           {/* Header Section — Reorganized Three-Part Layout by Paper Size */}
+          {showDefaultBranding && (
           <div
             className={
               isA4
@@ -212,9 +264,12 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
               )}
             </div>
           </div>
+          )}
 
           {/* Header Separator — 2px Blue Line */}
-          <div className={isA4 ? 'w-full border-t-2 border-[#1675B5] mt-2 mb-4' : 'w-full border-t-2 border-[#1675B5] mt-1.5 mb-2.5'} />
+          {showDefaultBranding && (
+            <div className={isA4 ? 'w-full border-t-2 border-[#1675B5] mt-2 mb-4' : 'w-full border-t-2 border-[#1675B5] mt-1.5 mb-2.5'} />
+          )}
 
           {/* Patient Information Section — Dedicated A4 Banner vs Compact A5 Block */}
           {isA4 ? (
@@ -311,7 +366,17 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
           )}
 
           {/* Ordonnance Title */}
-          <div className={isA4 ? 'text-center my-7 sm:my-9' : 'text-center my-4 sm:my-5'}>
+          <div
+            className={
+              activeCustomModel
+                ? isA4
+                  ? 'text-center my-4'
+                  : 'text-center my-2.5'
+                : isA4
+                ? 'text-center my-7 sm:my-9'
+                : 'text-center my-4 sm:my-5'
+            }
+          >
             <h1
               className={
                 isA4
@@ -326,7 +391,11 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
           {/* Medication List — Expanded A4 Hierarchy vs Compact A5 List */}
           <div
             className={
-              isA4
+              activeCustomModel
+                ? isA4
+                  ? 'space-y-4 my-4'
+                  : 'space-y-3 my-3'
+                : isA4
                 ? 'space-y-6 my-6 min-h-[380px]'
                 : 'space-y-4 my-4 min-h-[210px]'
             }
@@ -424,18 +493,20 @@ export const OrdonnanceDocument: React.FC<OrdonnanceDocumentProps> = ({
           </div>
 
           {/* Thin Footer Separator — 2px Blue Line */}
-          <div className={isA4 ? 'w-full border-t-2 border-[#1675B5] pt-3' : 'w-full border-t-2 border-[#1675B5] pt-2'}>
-            <p
-              className={
-                isA4
-                  ? 'text-center text-xs sm:text-sm text-[#1675B5] font-medium'
-                  : 'text-center text-[11px] text-[#1675B5] font-medium'
-              }
-              dir="ltr"
-            >
-              {footerItems}
-            </p>
-          </div>
+          {showDefaultBranding && (
+            <div className={isA4 ? 'w-full border-t-2 border-[#1675B5] pt-3' : 'w-full border-t-2 border-[#1675B5] pt-2'}>
+              <p
+                className={
+                  isA4
+                    ? 'text-center text-xs sm:text-sm text-[#1675B5] font-medium'
+                    : 'text-center text-[11px] text-[#1675B5] font-medium'
+                }
+                dir="ltr"
+              >
+                {footerItems}
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>

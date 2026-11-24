@@ -3,6 +3,7 @@ import { X, CalendarDays, Clock, User, UserPlus, AlertCircle } from 'lucide-reac
 import { StorageRepository } from '../../services/storage';
 import { Appointment, AppointmentStatus, AppointmentType, Patient } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { calculateAge } from '../../utils/formatters';
 import { PatientModal } from '../patients/PatientModal';
 
@@ -24,10 +25,16 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   onSaved,
 }) => {
   const { t, dir } = useTranslation();
+  const { hasPermission } = useAuth();
   const [patients, setPatients] = useState<Patient[]>(() =>
     StorageRepository.getDatabase().patients.filter((p) => !p.archived)
   );
   const [isNewPatientModalOpen, setIsNewPatientModalOpen] = useState(false);
+
+  const canSaveAppointment = appointmentToEdit
+    ? hasPermission('appointments.update')
+    : hasPermission('appointments.create');
+  const canCreatePatient = hasPermission('patients.create');
 
   const [patientId, setPatientId] = useState(initialPatientId || '');
   const [date, setDate] = useState(initialDate || new Date().toISOString().slice(0, 10));
@@ -69,6 +76,9 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const handleCreateNewPatient = async (
     patientData: Omit<Patient, 'id' | 'reference' | 'createdAt' | 'updatedAt'>
   ) => {
+    if (!canCreatePatient) {
+      throw new Error(t('common.accessDenied', 'Accès non autorisé'));
+    }
     const res = await StorageRepository.addPatient(patientData);
     if (!res.success || !res.data) {
       throw new Error(res.error || t('appointments.patientSaveError', "Erreur lors de l'enregistrement du patient."));
@@ -81,6 +91,10 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   };
 
   const handleSave = async () => {
+    if (!canSaveAppointment) {
+      setError(t('common.accessDenied', 'Autorisation insuffisante pour enregistrer ce rendez-vous.'));
+      return;
+    }
     if (!patientId) {
       setError(t('appointments.patientRequired', 'Veuillez sélectionner un patient'));
       return;
@@ -173,20 +187,22 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 {t('appointments.patient', 'Patient concerné')} *
               </label>
-              <button
-                type="button"
-                onClick={() => setIsNewPatientModalOpen(true)}
-                className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>+ {t('patients.newPatient', 'Nouveau patient')}</span>
-              </button>
+              {canCreatePatient && (
+                <button
+                  type="button"
+                  onClick={() => setIsNewPatientModalOpen(true)}
+                  className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>+ {t('patients.newPatient', 'Nouveau patient')}</span>
+                </button>
+              )}
             </div>
             <select
               value={patientId}
               onChange={(e) => {
                 if (e.target.value === '__NEW_PATIENT__') {
-                  setIsNewPatientModalOpen(true);
+                  if (canCreatePatient) setIsNewPatientModalOpen(true);
                   return;
                 }
                 setPatientId(e.target.value);
@@ -194,9 +210,11 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
               className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
             >
               <option value="">-- {t('prescriptions.selectPatient', 'Sélectionner un patient')} --</option>
-              <option value="__NEW_PATIENT__" className="font-bold text-blue-600">
-                + {t('appointments.addNewPatientOption', 'Ajouter un nouveau patient...')}
-              </option>
+              {canCreatePatient && (
+                <option value="__NEW_PATIENT__" className="font-bold text-blue-600">
+                  + {t('appointments.addNewPatientOption', 'Ajouter un nouveau patient...')}
+                </option>
+              )}
               {patients.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.lastName.toUpperCase()} {p.firstName} ({calculateAge(p.birthDate)} {t('common.yearsOld', 'ans')}){p.phone ? ` - ${p.phone}` : ''}
@@ -325,8 +343,9 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
           </button>
           <button
             type="button"
+            disabled={!canSaveAppointment || isSubmitting}
             onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20"
+            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20"
           >
             <CalendarDays className="w-4 h-4" />
             {t('common.save', 'Enregistrer')}
@@ -334,11 +353,13 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
         </div>
       </div>
 
-      <PatientModal
-        isOpen={isNewPatientModalOpen}
-        onClose={() => setIsNewPatientModalOpen(false)}
-        onSave={handleCreateNewPatient}
-      />
+      {canCreatePatient && (
+        <PatientModal
+          isOpen={isNewPatientModalOpen}
+          onClose={() => setIsNewPatientModalOpen(false)}
+          onSave={handleCreateNewPatient}
+        />
+      )}
     </div>
   );
 };

@@ -10,18 +10,21 @@ import {
   User,
   Filter,
   Archive,
+  ShieldAlert,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
 import { ArchiveConfirmModal } from '../archive/ArchiveConfirmModal';
 import { Prescription } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../utils/formatters';
 import { PrescriptionModal } from './PrescriptionModal';
 import { getPrescriptionPaperSize } from '../../utils/printLayout';
 
 export const PrescriptionsView: React.FC = () => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission, hasAnyPermission, currentUser } = useAuth();
   const db = StorageRepository.getDatabase();
   const [prescriptionPaperSize, setPrescriptionPaperSize] = useState(() =>
     getPrescriptionPaperSize(StorageRepository.getSettings())
@@ -47,7 +50,14 @@ export const PrescriptionsView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedPrescription, setSelectedPrescription] = useState<Prescription | null>(null);
   const [prescriptionToArchive, setPrescriptionToArchive] = useState<Prescription | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const canView = hasPermission('prescriptions.view');
+  const canCreate = hasPermission('prescriptions.create');
+  const canOpenExisting = hasAnyPermission(['prescriptions.print', 'prescriptions.update']);
+  const canArchive = hasPermission('prescriptions.archive');
+  const canDeletePermanent = hasPermission('prescriptions.delete_permanent');
 
   const patients = db.patients;
 
@@ -76,16 +86,30 @@ export const PrescriptionsView: React.FC = () => {
   });
 
   const handleDelete = async (id: string) => {
+    if (!canDeletePermanent) return;
     setDeleteError(null);
-    if (window.confirm(t('prescriptions.confirmDelete', 'Voulez-vous vraiment supprimer cette ordonnance ?'))) {
-      const res = await StorageRepository.deletePrescription(id);
-      if (!res.success) {
-        setDeleteError(res.error || t('prescriptions.deleteError', "Erreur lors de la suppression de l'ordonnance."));
-        return;
-      }
-      refreshList();
+    const res = await StorageRepository.deletePrescription(id);
+    if (!res.success) {
+      setDeleteError(res.error || t('prescriptions.deleteError', "Erreur lors de la suppression de l'ordonnance."));
+      return;
     }
+    setConfirmDeleteId(null);
+    refreshList();
   };
+
+  if (!canView) {
+    return (
+      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
+        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          {t('common.accessDenied', 'Accès non autorisé')}
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {t('prescriptions.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter les ordonnances.')}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div dir={dir} className="space-y-6">
@@ -109,17 +133,19 @@ export const PrescriptionsView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedPrescription(null);
-            setIsModalOpen(true);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          {t('topbar.newPrescription', 'Nouvelle ordonnance')}
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPrescription(null);
+              setIsModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            {t('topbar.newPrescription', 'Nouvelle ordonnance')}
+          </button>
+        )}
       </div>
 
       {/* Filter and Search Bar */}
@@ -222,33 +248,58 @@ export const PrescriptionsView: React.FC = () => {
                       </td>
                       <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            title={`${t('printFormat.previewAndPrintTip', 'Aperçu & Impression')} (${prescriptionPaperSize})`}
-                            onClick={() => {
-                              setSelectedPrescription(presc);
-                              setIsModalOpen(true);
-                            }}
-                            className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            title={t('common.archive', 'Archiver')}
-                            onClick={() => setPrescriptionToArchive(presc)}
-                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Archive className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            title={t('common.delete', 'Supprimer')}
-                            onClick={() => handleDelete(presc.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {canOpenExisting && (
+                            <button
+                              type="button"
+                              title={`${t('printFormat.previewAndPrintTip', 'Aperçu & Impression')} (${prescriptionPaperSize})`}
+                              onClick={() => {
+                                setSelectedPrescription(presc);
+                                setIsModalOpen(true);
+                              }}
+                              className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canArchive && (
+                            <button
+                              type="button"
+                              title={t('common.archive', 'Archiver')}
+                              onClick={() => setPrescriptionToArchive(presc)}
+                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Archive className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canDeletePermanent && (
+                            confirmDeleteId === presc.id ? (
+                              <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-1.5 py-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(presc.id)}
+                                  className="text-[11px] font-bold text-rose-700 dark:text-rose-300 cursor-pointer"
+                                >
+                                  {t('common.confirm', 'Confirmer')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer"
+                                >
+                                  {t('common.cancel', 'Annuler')}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title={t('common.delete', 'Supprimer')}
+                                onClick={() => setConfirmDeleteId(presc.id)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -271,7 +322,7 @@ export const PrescriptionsView: React.FC = () => {
         onSaved={refreshList}
       />
 
-      {prescriptionToArchive && (
+      {prescriptionToArchive && canArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(prescriptionToArchive)}
           onClose={() => setPrescriptionToArchive(null)}
@@ -279,7 +330,12 @@ export const PrescriptionsView: React.FC = () => {
           itemName={`${t('consultations.prescriptionBtn', 'Ordonnance')} ${prescriptionToArchive.patientName}`}
           itemReference={prescriptionToArchive.reference}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord('prescriptions', prescriptionToArchive.id, reason);
+            const res = await ArchiveService.archiveRecord(
+              'prescriptions',
+              prescriptionToArchive.id,
+              reason,
+              currentUser?.username || currentUser?.fullName || 'admin'
+            );
             if (res.success) {
               refreshList();
             }

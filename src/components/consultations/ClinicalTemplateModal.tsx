@@ -13,6 +13,7 @@ import {
 import { ClinicalTemplate, ClinicalTemplateCategory } from '../../types';
 import { StorageRepository } from '../../services/storage';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface ClinicalTemplateModalProps {
   isOpen: boolean;
@@ -30,12 +31,15 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
   currentText = '',
 }) => {
   const { t, dir } = useTranslation();
+  const { hasPermission } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState<ClinicalTemplateCategory | 'ALL'>(defaultCategory);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<ClinicalTemplate | null>(null);
   const [insertionMode, setInsertionMode] = useState<'replace' | 'append'>('append');
+  const [confirmingReplace, setConfirmingReplace] = useState(false);
 
-  if (!isOpen) return null;
+  const canViewTemplates = hasPermission('clinical_templates.view');
+  if (!isOpen || !canViewTemplates) return null;
 
   const allTemplates = StorageRepository.getClinicalTemplates();
 
@@ -61,12 +65,12 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
   const handleApply = () => {
     if (!selectedTemplate) return;
 
-    if (insertionMode === 'replace' && currentText.trim().length > 0) {
-      if (!window.confirm(t('templates.confirmReplace'))) {
-        return;
-      }
+    if (insertionMode === 'replace' && currentText.trim().length > 0 && !confirmingReplace) {
+      setConfirmingReplace(true);
+      return;
     }
 
+    setConfirmingReplace(false);
     onSelectTemplate(selectedTemplate.content, insertionMode);
     onClose();
   };
@@ -193,50 +197,80 @@ export const ClinicalTemplateModal: React.FC<ClinicalTemplateModalProps> = ({
         </div>
 
         {/* Footer with Insertion Mode (Replace vs Append) */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-3">
-            <span className="font-bold text-slate-700 dark:text-slate-300 text-xs">{t('templates.insertMode')} :</span>
-            <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
-              <input
-                type="radio"
-                name="insertionMode"
-                value="append"
-                checked={insertionMode === 'append'}
-                onChange={() => setInsertionMode('append')}
-                className="text-blue-600"
-              />
-              <span>{t('templates.modeAppend')}</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
-              <input
-                type="radio"
-                name="insertionMode"
-                value="replace"
-                checked={insertionMode === 'replace'}
-                onChange={() => setInsertionMode('replace')}
-                className="text-blue-600"
-              />
-              <span>{t('templates.modeReplace')}</span>
-            </label>
-          </div>
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5 text-xs">
+          {confirmingReplace && (
+            <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+              <span className="font-semibold">{t('templates.confirmReplace')}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReplace(false)}
+                  className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 font-semibold cursor-pointer"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApply}
+                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+                >
+                  {t('common.confirm', 'Confirmer')}
+                </button>
+              </div>
+            </div>
+          )}
 
-          <div className="flex items-center gap-2 justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={!selectedTemplate}
-              onClick={handleApply}
-              className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
-            >
-              <Check className="w-4 h-4" />
-              <span>{t('templates.apply')}</span>
-            </button>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="font-bold text-slate-700 dark:text-slate-300 text-xs">{t('templates.insertMode')} :</span>
+              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+                <input
+                  type="radio"
+                  name="insertionMode"
+                  value="append"
+                  checked={insertionMode === 'append'}
+                  onChange={() => {
+                    setInsertionMode('append');
+                    setConfirmingReplace(false);
+                  }}
+                  className="text-blue-600"
+                />
+                <span>{t('templates.modeAppend')}</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+                <input
+                  type="radio"
+                  name="insertionMode"
+                  value="replace"
+                  checked={insertionMode === 'replace'}
+                  onChange={() => {
+                    setInsertionMode('replace');
+                    setConfirmingReplace(false);
+                  }}
+                  className="text-blue-600"
+                />
+                <span>{t('templates.modeReplace')}</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2 justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={!selectedTemplate}
+                onClick={handleApply}
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                <span>{t('templates.apply')}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

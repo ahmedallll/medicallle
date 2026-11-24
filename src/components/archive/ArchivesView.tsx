@@ -20,11 +20,13 @@ import {
   Shield,
   ArrowUpDown,
   Lock,
+  ShieldAlert,
 } from 'lucide-react';
 import type { ArchivableModule } from '../../types';
 import { ArchiveService, MODULE_CONFIG, type ArchivedItemSummary } from '../../services/archiveService';
 import { PermanentDeleteModal } from './PermanentDeleteModal';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface ArchivesViewProps {
   currentUserRole?: string;
@@ -36,6 +38,12 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   currentUserId = 'admin',
 }) => {
   const { t, language, dir } = useTranslation();
+  const { actor, hasPermission, hasAnyPermission, canAccessModule, currentUser, role } = useAuth();
+
+  const canView = hasPermission('archive.view');
+  const canRestore = hasPermission('archive.restore');
+  const canDeletePermanent = hasPermission('archive.delete_permanent');
+
   const [archivedItems, setArchivedItems] = useState<ArchivedItemSummary[]>([]);
   const [selectedModule, setSelectedModule] = useState<ArchivableModule | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,10 +59,14 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     message: string;
   } | null>(null);
 
-  // Load archived items
+  // Load archived items scoped by current actor permissions
   const reloadData = () => {
+    if (!canView) {
+      setArchivedItems([]);
+      return;
+    }
     try {
-      const items = ArchiveService.getAllArchivedRecords();
+      const items = ArchiveService.getAllArchivedRecords(undefined, actor);
       setArchivedItems(items);
     } catch (err) {
       console.error('Failed to load archived items:', err);
@@ -63,7 +75,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
 
   useEffect(() => {
     reloadData();
-  }, []);
+  }, [actor, canView]);
 
   // Compute module counts
   const moduleCounts = useMemo(() => {
@@ -80,10 +92,32 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     return language === 'ar' ? cfg.labelAr : cfg.labelFr;
   };
 
+  const isModuleTabVisible = (mod: ArchivableModule): boolean => {
+    const archiveToAppModule: Record<ArchivableModule, string> = {
+      patients: 'patients',
+      consultations: 'consultations',
+      prescriptions: 'prescriptions',
+      appointments: 'appointments',
+      waiting_queue: 'waiting_room',
+      medical_documents: 'documents',
+      billing: 'billing',
+      medications: 'medications',
+      medical_acts: 'settings',
+      messages: 'messages',
+      users: 'users',
+    };
+    if (mod === 'medical_acts') {
+      return hasAnyPermission(['medical_acts.view', 'medical_acts.manage']);
+    }
+    return canAccessModule(archiveToAppModule[mod]);
+  };
+
   // Handle restore
   const handleRestore = async (item: ArchivedItemSummary) => {
+    if (!canRestore) return;
     try {
-      const res = await ArchiveService.restoreRecord(item.module, item.id, currentUserId);
+      const actorIdentifier = currentUser?.username || currentUser?.displayName || currentUserId;
+      const res = await ArchiveService.restoreRecord(item.module, item.id, actorIdentifier);
       const modLabel = getModuleLocalizedLabel(item.module);
       if (res.success) {
         setFeedback({
@@ -108,12 +142,12 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
 
   // Handle permanent deletion confirmed
   const handleConfirmPermanentDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !canDeletePermanent) return;
     try {
       const res = await ArchiveService.permanentlyDeleteRecord(
         deleteTarget.module,
         deleteTarget.id,
-        currentUserRole
+        actor ?? (role || currentUserRole)
       );
       if (res.success) {
         setFeedback({
@@ -215,6 +249,20 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     }
   };
 
+  if (!canView) {
+    return (
+      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
+        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          {t('common.accessDenied', 'Accès non autorisé')}
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {t('archive.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter les archives.')}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div dir={dir} className="space-y-6 pb-12 animate-fade-in">
       {/* Header Banner */}
@@ -291,7 +339,9 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
           </span>
         </button>
 
-        {(Object.keys(MODULE_CONFIG) as ArchivableModule[]).map((mod) => {
+        {(Object.keys(MODULE_CONFIG) as ArchivableModule[])
+          .filter(isModuleTabVisible)
+          .map((mod) => {
           const modLabel = getModuleLocalizedLabel(mod);
           const Icon = getModuleIcon(mod);
           const count = moduleCounts[mod] || 0;
@@ -469,35 +519,41 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                       <td className="py-4 px-4 text-end whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           {/* Restore Button */}
-                          <button
-                            onClick={() => handleRestore(item)}
-                            title={t('archive.restore', 'Restaurer')}
-                            className="px-3 py-1.5 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            <span>{t('archive.restore', 'Restaurer')}</span>
-                          </button>
+                          {canRestore && (
+                            <button
+                              type="button"
+                              onClick={() => handleRestore(item)}
+                              title={t('archive.restore', 'Restaurer')}
+                              className="px-3 py-1.5 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>{t('archive.restore', 'Restaurer')}</span>
+                            </button>
+                          )}
 
                           {/* Permanent Delete Button */}
-                          <button
-                            onClick={() => setDeleteTarget(item)}
-                            title={
-                              item.canDelete
-                                ? t('archive.deletePermanent', 'Supprimer définitivement')
-                                : `${t('archive.cannotDelete', 'Suppression bloquée')} : ${item.blockDeleteReason}`
-                            }
-                            className={`p-1.5 rounded-xl text-xs font-medium transition border flex items-center gap-1 cursor-pointer ${
-                              item.canDelete
-                                ? 'bg-red-50 dark:bg-red-950/60 hover:bg-red-100 text-red-600 border-red-200 dark:border-red-800'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
-                            }`}
-                          >
-                            {item.canDelete ? (
-                              <Trash2 className="w-3.5 h-3.5" />
-                            ) : (
-                              <Lock className="w-3.5 h-3.5 text-slate-400" />
-                            )}
-                          </button>
+                          {canDeletePermanent && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              title={
+                                item.canDelete
+                                  ? t('archive.deletePermanent', 'Supprimer définitivement')
+                                  : `${t('archive.cannotDelete', 'Suppression bloquée')} : ${item.blockDeleteReason}`
+                              }
+                              className={`p-1.5 rounded-xl text-xs font-medium transition border flex items-center gap-1 cursor-pointer ${
+                                item.canDelete
+                                  ? 'bg-red-50 dark:bg-red-950/60 hover:bg-red-100 text-red-600 border-red-200 dark:border-red-800'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
+                              }`}
+                            >
+                              {item.canDelete ? (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5 text-slate-400" />
+                              )}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -510,7 +566,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
       )}
 
       {/* Permanent Delete Modal */}
-      {deleteTarget && (
+      {canDeletePermanent && deleteTarget && (
         <PermanentDeleteModal
           isOpen={Boolean(deleteTarget)}
           onClose={() => setDeleteTarget(null)}
@@ -519,7 +575,8 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
           recordId={deleteTarget.id}
           itemName={deleteTarget.title}
           itemReference={deleteTarget.reference}
-          userRole={currentUserRole}
+          userRole={role || currentUserRole}
+          actor={actor}
         />
       )}
     </div>

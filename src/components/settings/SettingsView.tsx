@@ -48,6 +48,7 @@ import { formatDZD } from '../../utils/formatters';
 import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
 import { MedicalLibraryCard } from './MedicalLibraryCard';
 import { SecuritySettingsCard } from './SecuritySettingsCard';
+import { OrdonnanceModelCard } from './OrdonnanceModelCard';
 import { PaperSizeSelector } from '../common/PaperSizeSelector';
 import {
   getMedicalDocumentPaperSize,
@@ -1354,6 +1355,28 @@ export const SettingsView: React.FC = () => {
               />
             </div>
           </div>
+
+          {/* Custom Cabinet Ordonnance Model (PDF A4 / A5 only) */}
+          <OrdonnanceModelCard
+            settings={settings}
+            canEdit={canUpdateSettings}
+            onUpdateModel={async (model, alignPaperSize) => {
+              if (!canUpdateSettings) return;
+              const nextSettings: ClinicSettings = {
+                ...settings,
+                language,
+                ordonnanceModel: model,
+                ...(alignPaperSize ? { prescriptionPaperSize: alignPaperSize } : {}),
+              };
+              setSettings(nextSettings);
+              const res = await StorageRepository.saveSettings(nextSettings);
+              if (!res.success) {
+                setErrorMessage(res.error || t('settings.saveError'));
+              } else {
+                setErrorMessage(null);
+              }
+            }}
+          />
 
           {/* Headers & Footers Card */}
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">

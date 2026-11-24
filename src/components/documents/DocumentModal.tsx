@@ -15,6 +15,7 @@ import {
 import { StorageRepository } from '../../services/storage';
 import { MedicalDocument, MedicalDocumentType } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatDate, calculateAge, getDocumentTypeLabel } from '../../utils/formatters';
 import { MedicalDocumentSheet } from './MedicalDocumentSheet';
 import { LabRequestSelector } from './LabRequestSelector';
@@ -44,6 +45,10 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   onSaved,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canSave = hasPermission(documentToEdit ? 'medical_documents.update' : 'medical_documents.create');
+  const canPrint = hasPermission('medical_documents.print');
+  const canUseTemplates = hasPermission('clinical_templates.view');
   const [currentSettings, setCurrentSettings] = useState(() => StorageRepository.getSettings());
   const settings = currentSettings;
   const docPaperSize = getMedicalDocumentPaperSize(currentSettings);
@@ -214,6 +219,10 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   if (!isOpen) return null;
 
   const handleSave = async () => {
+    if (!canSave) {
+      setError(t('common.accessDenied', 'Permission insuffisante pour enregistrer ce document.'));
+      return;
+    }
     if (!patientId) {
       setError(t('prescriptions.patientRequired', 'Veuillez sélectionner un patient'));
       return;
@@ -268,6 +277,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   };
 
   const handlePrint = () => {
+    if (!canPrint) return;
     printWithPaperSize(docPaperSize, {
       documentSelector: '#printable-medical-document',
       isolatePortal: true,
@@ -456,7 +466,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                   />
                 </div>
 
-                {type === 'COMPTE_RENDU' && (
+                {type === 'COMPTE_RENDU' && canUseTemplates && (
                   <button
                     type="button"
                     onClick={() => setIsReportTemplateModalOpen(true)}
@@ -504,16 +514,18 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                 refLabel={t('documents.colRef', 'Réf')}
               />
 
-              <div className="mt-4 flex gap-2 print:hidden">
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  {`${t('printFormat.printDocumentBase', 'Imprimer le document')} (${docPaperSize})`}
-                </button>
-              </div>
+              {canPrint && (
+                <div className="mt-4 flex gap-2 print:hidden">
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" />
+                    {`${t('printFormat.printDocumentBase', 'Imprimer le document')} (${docPaperSize})`}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -527,15 +539,17 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
           >
             {t('common.cancel', 'Annuler')}
           </button>
-          <button
-            type="button"
-            disabled={isSubmitting}
-            onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20 disabled:opacity-50"
-          >
-            <FileText className="w-4 h-4" />
-            {t('common.save', 'Enregistrer le document')}
-          </button>
+          {canSave && (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleSave}
+              className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20 disabled:opacity-50"
+            >
+              <FileText className="w-4 h-4" />
+              {t('common.save', 'Enregistrer le document')}
+            </button>
+          )}
         </div>
       </div>
 

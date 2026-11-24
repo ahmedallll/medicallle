@@ -12,6 +12,7 @@ import { StorageRepository } from '../../services/storage';
 import { formatDZD, formatDate } from '../../utils/formatters';
 import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface DebtPaymentModalProps {
   isOpen: boolean;
@@ -29,6 +30,9 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
   onPaymentSuccess,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission, currentUser } = useAuth();
+  const canRecordPayment = hasPermission('billing.record_payment');
+  const canPrintReceipt = hasPermission('billing.print_receipt');
   const db = StorageRepository.getDatabase();
   const settings = db.settings;
 
@@ -74,6 +78,11 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
     e.preventDefault();
     setError(null);
 
+    if (!canRecordPayment) {
+      setError(t('common.accessDenied', 'Autorisation insuffisante pour encaisser un paiement.'));
+      return;
+    }
+
     if (!selectedBill) {
       setError(t('billing.selectInvoiceError', 'Veuillez sélectionner une facture à régler.'));
       return;
@@ -97,7 +106,12 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
         amount: paymentAmount,
         paymentMethod,
         notes: notes.trim() || undefined,
-        receivedBy: settings.doctorName || t('common.medicalClinic', 'Cabinet Médical'),
+        receivedBy:
+          currentUser?.fullName ||
+          currentUser?.displayName ||
+          currentUser?.username ||
+          settings.doctorName ||
+          t('common.medicalClinic', 'Cabinet Médical'),
         date: paymentDate,
       });
 
@@ -117,6 +131,7 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
   };
 
   const handlePrintReceipt = () => {
+    if (!canPrintReceipt) return;
     window.print();
   };
 
@@ -303,7 +318,7 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !selectedBill}
+                disabled={!canRecordPayment || isSubmitting || !selectedBill}
                 className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold cursor-pointer transition"
               >
                 {isSubmitting ? t('billing.recording', 'Enregistrement...') : t('billing.recordPayment', 'Encaisser le versement')}
@@ -377,14 +392,16 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={handlePrintReceipt}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                <span>{t('billing.printReceipt', 'Imprimer un reçu de versement')}</span>
-              </button>
+              {canPrintReceipt && (
+                <button
+                  type="button"
+                  onClick={handlePrintReceipt}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>{t('billing.printReceipt', 'Imprimer un reçu de versement')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}

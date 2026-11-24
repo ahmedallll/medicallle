@@ -13,6 +13,7 @@ import {
 import { StorageRepository } from '../../services/storage';
 import { BillingRecord, MedicalAct, PaymentMethod, PaymentStatus } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatDZD, formatDate, calculateAge } from '../../utils/formatters';
 import { MedicalDocumentHeader } from '../common/MedicalDocumentHeader';
 
@@ -36,10 +37,14 @@ export const BillingModal: React.FC<BillingModalProps> = ({
   onSaved,
 }) => {
   const { t, language, dir } = useTranslation();
+  const { hasPermission } = useAuth();
   const db = StorageRepository.getDatabase();
   const settings = db.settings;
   const patients = db.patients.filter((p) => !p.archived);
   const actsCatalog = db.medicalActs;
+
+  const canSave = billingToEdit ? hasPermission('billing.update') : hasPermission('billing.create');
+  const canPrintReceipt = hasPermission('billing.print_receipt');
 
   const [patientId, setPatientId] = useState(initialPatientId || '');
   const [consultationId, setConsultationId] = useState(initialConsultationId || '');
@@ -96,8 +101,8 @@ export const BillingModal: React.FC<BillingModalProps> = ({
       setNotes('');
     }
     setError(null);
-    setShowReceipt(false);
-  }, [billingToEdit, initialPatientId, initialConsultationId, initialAmount, isOpen]);
+    setShowReceipt(Boolean(billingToEdit && !hasPermission('billing.update') && hasPermission('billing.print_receipt')));
+  }, [billingToEdit, initialPatientId, initialConsultationId, initialAmount, isOpen, hasPermission]);
 
   if (!isOpen) return null;
 
@@ -140,6 +145,10 @@ export const BillingModal: React.FC<BillingModalProps> = ({
   };
 
   const handleSave = async () => {
+    if (!canSave) {
+      setError(t('common.accessDenied', 'Autorisation insuffisante pour enregistrer cette facture.'));
+      return;
+    }
     if (!patientId) {
       setError(t('billing.selectPatientError', 'Veuillez sélectionner un patient'));
       return;
@@ -200,6 +209,7 @@ export const BillingModal: React.FC<BillingModalProps> = ({
   };
 
   const handlePrint = () => {
+    if (!canPrintReceipt) return;
     window.print();
   };
 
@@ -242,14 +252,16 @@ export const BillingModal: React.FC<BillingModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowReceipt(!showReceipt)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <Receipt className="w-4 h-4 text-slate-500" />
-              {showReceipt ? t('billing.editMode', 'Édition') : t('billing.receiptBtn', 'Reçu de paiement')}
-            </button>
+            {canPrintReceipt && (
+              <button
+                type="button"
+                onClick={() => setShowReceipt(!showReceipt)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Receipt className="w-4 h-4 text-slate-500" />
+                {showReceipt ? t('billing.editMode', 'Édition') : t('billing.receiptBtn', 'Reçu de paiement')}
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -558,16 +570,18 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 </div>
               </div>
 
-              <div className="mt-4 flex gap-2">
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  {t('billing.printCashReceipt', 'Imprimer le reçu de caisse')}
-                </button>
-              </div>
+              {canPrintReceipt && (
+                <div className="mt-4 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" />
+                    {t('billing.printCashReceipt', 'Imprimer le reçu de caisse')}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -581,15 +595,17 @@ export const BillingModal: React.FC<BillingModalProps> = ({
           >
             {t('common.cancel', 'Annuler')}
           </button>
-          <button
-            type="button"
-            disabled={isSubmitting}
-            onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-emerald-500/20 cursor-pointer"
-          >
-            <Banknote className="w-4 h-4" />
-            {t('billing.validatePayment', 'Valider le paiement')}
-          </button>
+          {canSave && (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleSave}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-emerald-500/20 cursor-pointer"
+            >
+              <Banknote className="w-4 h-4" />
+              {t('billing.validatePayment', 'Valider le paiement')}
+            </button>
+          )}
         </div>
       </div>
     </div>

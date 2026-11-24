@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AlertOctagon, ShieldAlert, Trash2, X, Lock } from 'lucide-react';
 import type { ArchivableModule } from '../../types';
 import { ArchiveService, MODULE_CONFIG } from '../../services/archiveService';
+import { hasPermission, type PermissionActorLike } from '../../services/permissions';
 import { useTranslation } from '../../i18n/LanguageContext';
 
 interface PermanentDeleteModalProps {
@@ -13,6 +14,7 @@ interface PermanentDeleteModalProps {
   itemName: string;
   itemReference?: string;
   userRole?: string;
+  actor?: PermissionActorLike | null;
 }
 
 export const PermanentDeleteModal: React.FC<PermanentDeleteModalProps> = ({
@@ -24,6 +26,7 @@ export const PermanentDeleteModal: React.FC<PermanentDeleteModalProps> = ({
   itemName,
   itemReference,
   userRole = 'ADMIN',
+  actor,
 }) => {
   const { t, language, dir } = useTranslation();
   const [canDelete, setCanDelete] = useState<boolean>(false);
@@ -49,7 +52,7 @@ export const PermanentDeleteModal: React.FC<PermanentDeleteModalProps> = ({
       : config.labelFr
     : t('common.details', 'Élément');
 
-  const isAdmin = userRole === 'ADMIN';
+  const isAdmin = actor ? hasPermission(actor, 'archive.delete_permanent') : userRole === 'ADMIN';
   const confirmationTargetWord = language === 'ar' ? 'حذف' : 'SUPPRIMER';
   const isWordConfirmed =
     confirmText.trim().toUpperCase() === 'SUPPRIMER' ||
