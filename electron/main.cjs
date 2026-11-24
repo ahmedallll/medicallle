@@ -546,7 +546,7 @@ function registerIpcHandlers() {
       throw new Error(modeInfo.configError);
     }
 
-    // Strict Dual-Mode Separation: Local Mode never uses ClinicSyncClient / CentralBackend
+    // Strict Dual-Mode Separation: Local Mode never uses remote clients
     if (!modeInfo.isRemote) {
       stopRemotePolling();
       appSyncClient = null;
@@ -556,20 +556,38 @@ function registerIpcHandlers() {
     }
 
     const desiredProvider = modeInfo.provider || 'express';
-    const desiredUrl = modeInfo.backendUrl;
+    const desiredUrl = desiredProvider === 'supabase' ? modeInfo.supabaseUrl : modeInfo.backendUrl;
     if (
       !appSyncClient ||
       lastConfiguredBackendUrl !== desiredUrl ||
       lastConfiguredProvider !== desiredProvider
     ) {
       const devId = getOrCreateDeviceId();
-      appSyncClient = new ClinicSyncClient({
-        backendUrl: desiredUrl,
-        inProcessBackend: null,
-        localDatabase: database,
-        appInstance: app,
-        deviceId: devId,
-      });
+      if (desiredProvider === 'supabase') {
+        const { SupabaseSyncClient } = require('./supabaseSyncClient.cjs');
+        appSyncClient = new SupabaseSyncClient({
+          supabaseUrl: modeInfo.supabaseUrl,
+          supabasePublishableKey: modeInfo.supabasePublishableKey,
+          localDatabase: database,
+          appInstance: app,
+          deviceId: devId,
+          onRemoteChange: (evt) => {
+            if (evt?.type === 'device_revoked') {
+              window.dispatchEvent(new CustomEvent('mediflow_auth_revoked'));
+            } else if (evt?.type === 'clinic_data' && mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('clinic:remote-sync-update', evt);
+            }
+          },
+        });
+      } else {
+        appSyncClient = new ClinicSyncClient({
+          backendUrl: desiredUrl,
+          inProcessBackend: null,
+          localDatabase: database,
+          appInstance: app,
+          deviceId: devId,
+        });
+      }
       lastConfiguredBackendUrl = desiredUrl;
       lastConfiguredProvider = desiredProvider;
     } else if (appSyncClient) {
@@ -613,8 +631,9 @@ function registerIpcHandlers() {
       return {
         connected: Boolean(health && (health.status === 'ok' || health.success)),
         mode: 'remote',
-        provider: 'express',
-        backendUrl: modeInfo.backendUrl,
+        provider: modeInfo.provider || 'express',
+        backendUrl: modeInfo.backendUrl || modeInfo.supabaseUrl,
+        supabaseUrl: modeInfo.supabaseUrl || null,
         backendHostname: safeDiag.backendHostname || null,
         configSource: safeDiag.configSource || null,
         isExplicitOverride: Boolean(safeDiag.isExplicitOverride),
@@ -625,8 +644,9 @@ function registerIpcHandlers() {
       return {
         connected: false,
         mode: 'remote',
-        provider: 'express',
-        backendUrl: modeInfo.backendUrl,
+        provider: modeInfo.provider || 'express',
+        backendUrl: modeInfo.backendUrl || modeInfo.supabaseUrl,
+        supabaseUrl: modeInfo.supabaseUrl || null,
         backendHostname: safeDiag.backendHostname || null,
         configSource: safeDiag.configSource || null,
         isExplicitOverride: Boolean(safeDiag.isExplicitOverride),
@@ -2847,6 +2867,77 @@ function registerIpcHandlers() {
           lastConfiguredProvider = undefined;
           lastConfiguredBackendUrl = undefined;
           activeClientSessionToken = res.sessionToken || res.token || null;
+          getAppSyncClient();
+          startRemotePollingIfNeeded();
+        }
+        return res;
+      } catch (err) {
+        return { success: false, error: err?.message || String(err) };
+      }
+    }
+  );
+
+  // Local-to-Supabase Cloud Migration IPC Handlers (Admin Only)
+  ipcMain.handle('clinic:preview-supabase-migration', async (_event, { supabaseUrl, supabasePublishableKey }) => {
+    try {
+      const stored = readStoredLicenseConfig();
+      const normalized = centralConfig.normalizeSupabaseConfig(supabaseUrl, supabasePublishableKey);
+      const { SupabaseSyncClient } = require('./supabaseSyncClient.cjs');
+      const tempClient = new SupabaseSyncClient({
+        supabaseUrl: normalized.supabaseUrl,
+        supabasePublishableKey: normalized.supabasePublishableKey,
+        localDatabase: database,
+        deviceId: getOrCreateDeviceId(),
+      });
+      return await tempClient.previewLocalClinicMigration({
+        supabaseUrl: normalized.supabaseUrl,
+        supabasePublishableKey: normalized.supabasePublishableKey,
+        licenseKey: stored?.licenseKey,
+      });
+    } catch (err) {
+      return { success: false, error: err?.message || String(err) };
+    }
+  });
+
+  ipcMain.handle(
+    'clinic:migrate-to-supabase',
+    async (
+      _event,
+      {
+        supabaseUrl,
+        supabasePublishableKey,
+        adminUsername,
+        adminPassword,
+        deviceName,
+        migrationAuthorizationToken,
+      }
+    ) => {
+      try {
+        const stored = readStoredLicenseConfig();
+        const normalized = centralConfig.normalizeSupabaseConfig(supabaseUrl, supabasePublishableKey);
+        const { SupabaseSyncClient } = require('./supabaseSyncClient.cjs');
+        const tempClient = new SupabaseSyncClient({
+          supabaseUrl: normalized.supabaseUrl,
+          supabasePublishableKey: normalized.supabasePublishableKey,
+          localDatabase: database,
+          deviceId: getOrCreateDeviceId(),
+        });
+        const res = await tempClient.migrateLocalClinicToSupabase({
+          supabaseUrl: normalized.supabaseUrl,
+          supabasePublishableKey: normalized.supabasePublishableKey,
+          appInstance: app,
+          licenseKey: stored?.licenseKey,
+          adminUsername,
+          adminPassword,
+          deviceName: deviceName || 'Poste Administrateur Principal',
+          migrationAuthorizationToken: migrationAuthorizationToken || null,
+        });
+
+        if (res && res.success) {
+          appSyncClient = null;
+          lastConfiguredProvider = undefined;
+          lastConfiguredBackendUrl = undefined;
+          activeClientSessionToken = res.token || null;
           getAppSyncClient();
           startRemotePollingIfNeeded();
         }

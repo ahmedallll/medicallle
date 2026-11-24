@@ -228,6 +228,35 @@ function inspectConfigFile(configPath, locationKind) {
     };
   }
 
+  if (config?.provider === 'supabase' || config?.supabaseUrl) {
+    try {
+      const normalized = normalizeSupabaseConfig(config.supabaseUrl, config.supabasePublishableKey);
+      return {
+        exists: true,
+        status: 'supabase',
+        provider: 'supabase',
+        supabaseUrl: normalized.supabaseUrl,
+        supabasePublishableKey: normalized.supabasePublishableKey,
+        backendHostname: extractHostname(normalized.supabaseUrl),
+        isAuthorizedOverride: authorizedOverride,
+        overrideReason,
+        locationKind,
+        configPath,
+      };
+    } catch (err) {
+      return {
+        exists: true,
+        status: 'invalid',
+        provider: 'supabase',
+        locationKind,
+        configPath,
+        isAuthorizedOverride: authorizedOverride,
+        overrideReason,
+        configError: err.message,
+      };
+    }
+  }
+
   if (config?.backendUrl && !isPlaceholderUrl(config.backendUrl)) {
     try {
       const normalized = normalizeBackendUrl(config.backendUrl);
@@ -271,12 +300,15 @@ function isConfiguredEntry(entry) {
   return Boolean(
     entry &&
       entry.exists &&
-      (entry.status === 'express' || entry.status === 'intentional_local')
+      (entry.status === 'express' || entry.status === 'supabase' || entry.status === 'intentional_local')
   );
 }
 
 function describeEntryTarget(entry) {
   if (!entry) return 'inconnue';
+  if (entry.status === 'supabase') {
+    return `Supabase (${entry.backendHostname || entry.supabaseUrl})`;
+  }
   if (entry.status === 'express') {
     return `Express (${extractHostname(entry.backendUrl) || entry.backendUrl})`;
   }
@@ -286,6 +318,9 @@ function describeEntryTarget(entry) {
 
 function areEntriesEquivalent(a, b) {
   if (!a || !b || a.status !== b.status) return false;
+  if (a.status === 'supabase') {
+    return a.supabaseUrl === b.supabaseUrl && a.supabasePublishableKey === b.supabasePublishableKey;
+  }
   if (a.status === 'express') {
     return a.backendUrl === b.backendUrl;
   }
@@ -303,6 +338,21 @@ function buildResultFromEntry(entry, configSource, isExplicitOverride) {
       provider: 'local',
       backendUrl: null,
       backendHostname: null,
+      configSource,
+      isExplicitOverride: Boolean(isExplicitOverride),
+      overrideReason: isExplicitOverride ? entry.overrideReason || null : null,
+      configError: null,
+    };
+  }
+  if (entry.status === 'supabase') {
+    return {
+      mode: 'remote',
+      isRemote: true,
+      provider: 'supabase',
+      supabaseUrl: entry.supabaseUrl,
+      supabasePublishableKey: entry.supabasePublishableKey,
+      backendUrl: entry.supabaseUrl,
+      backendHostname: entry.backendHostname || extractHostname(entry.supabaseUrl),
       configSource,
       isExplicitOverride: Boolean(isExplicitOverride),
       overrideReason: isExplicitOverride ? entry.overrideReason || null : null,

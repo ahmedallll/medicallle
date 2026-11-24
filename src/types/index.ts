@@ -3,6 +3,8 @@
  * Designed for Medical Practices, General Practitioners and Specialists in Algeria.
  */
 
+export type { ProductEdition } from '../config/brand';
+
 export type Gender = 'M' | 'F';
 
 export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-' | 'UNKNOWN';
@@ -416,6 +418,22 @@ export interface ClinicWorkingHours {
 export type PaperSize = 'A4' | 'A5';
 export type CallChimeStyle = 'hospital_pa' | 'warm_bell' | 'reception_ding';
 
+export interface OrdonnancePdfModel {
+  enabled: boolean;
+  fileName: string;
+  paperSize: PaperSize;
+  widthMm: number;
+  heightMm: number;
+  pageCount: number;
+  renderedImageDataUrl: string;
+  hideDefaultHeaderAndFooter: boolean;
+  contentTopMm: number;
+  contentBottomMm: number;
+  contentSideMm: number;
+  uploadedAt: string;
+  fileSizeBytes?: number;
+}
+
 export interface ClinicSettings {
   clinicName: string;
   doctorName: string;
@@ -439,6 +457,8 @@ export interface ClinicSettings {
   licenseNumber?: string;
   prescriptionPaperSize?: PaperSize;
   medicalDocumentPaperSize?: PaperSize;
+  ordonnanceModel?: OrdonnancePdfModel;
+  pageMarginCss?: string;
 }
 
 /** Structured Patient Medical History */

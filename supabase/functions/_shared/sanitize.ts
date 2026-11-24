@@ -308,6 +308,29 @@ export function validateSyncRbac(
   return { allowed: true };
 }
 
+export function sanitizeDatabaseForActor(
+  db: Record<string, unknown>,
+  _actor?: unknown
+): Record<string, unknown> {
+  return sanitizeDatabasePayloadForSync(db);
+}
+
+export function validateAndPrepareSyncForActor(
+  actorOrRole: RbacActor | UserRole | 'ADMIN' | 'DOCTOR' | 'SECRETARY',
+  currentDb: Record<string, unknown> | null,
+  candidateDb: Record<string, unknown>
+): { allowed: boolean; error?: string; preparedDb: Record<string, unknown> } {
+  const res = validateSyncRbac(actorOrRole, currentDb, candidateDb);
+  return {
+    allowed: res.allowed,
+    error: res.error,
+    preparedDb: candidateDb,
+  };
+}
+
+export const validateDeletedRecordsForActor = validateDeletedRecordsForRole;
+
+
 export function sanitizeStorageFilename(name: string): string {
   const clean = String(name || 'attachment')
     .replace(/[^a-zA-Z0-9._-]/g, '_')

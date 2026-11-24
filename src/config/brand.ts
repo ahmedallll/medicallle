@@ -50,3 +50,19 @@ export const BRAND_CONFIG = {
   },
 };
 export const BRAND = BRAND_CONFIG;
+
+export type ProductEdition = 'SOLO' | 'MULTI_USER' | 'SINGLE_USER';
+
+export function normalizeProductEdition(edition: unknown): ProductEdition {
+  if (edition === 'SOLO' || edition === 'single' || edition === 'SINGLE_USER') return 'SINGLE_USER';
+  return 'MULTI_USER';
+}
+
+export function isSoloEdition(edition: unknown): boolean {
+  return normalizeProductEdition(edition) === 'SINGLE_USER';
+}
+
+export function getEditionCommercialName(edition: unknown): string {
+  return isSoloEdition(edition) ? 'Édition Solo (Cabinet Individuel)' : 'Édition Multi-Postes Cabinet';
+}
+

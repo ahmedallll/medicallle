@@ -82,7 +82,9 @@ async function run() {
     const vp = page.getViewport({ scale: 1 });
     const detected = detectPdfPaperSizeFromPoints(vp.width, vp.height);
     assert.equal(detected.paperSize, tc.expected, `PDF.js page box detection failed for ${tc.name}`);
-    await (typeof (doc as any).destroy === 'function' ? (doc as any).destroy() : task.destroy());
+    if (doc && typeof doc.destroy === 'function') {
+      await doc.destroy();
+    }
   }
 
   console.log('4. Testing ordonnance model sanitization & active format matching...');
@@ -146,7 +148,7 @@ async function run() {
   console.log('5. Testing printLayout zero-margin override for custom PDF templates...');
   const customPrintCss = buildDynamicPrintCss('A4', {
     documentSelector: '#printable-ordonnance-card',
-    pageMarginCss: '0mm',
+    marginOverride: '0mm',
   });
   assert(customPrintCss.includes('size: A4 portrait;'));
   assert(customPrintCss.includes('margin: 0mm;'));

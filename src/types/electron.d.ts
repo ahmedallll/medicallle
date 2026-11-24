@@ -291,6 +291,49 @@ export interface ElectronAPI {
     version?: number;
     error?: string;
   }>;
+  previewSupabaseMigration?: (payload: { supabaseUrl: string; supabasePublishableKey: string }) => Promise<{
+    success: boolean;
+    canMigrate?: boolean;
+    conflict?: boolean;
+    existingClinic?: { id: string; clinicName: string; doctorName: string; createdAt: string } | null;
+    licenseKey?: string;
+    licenseValid?: boolean;
+    licenseWarning?: string | null;
+    localSummary?: {
+      clinicName: string;
+      patientsCount: number;
+      consultationsCount: number;
+      prescriptionsCount: number;
+      appointmentsCount: number;
+      attachmentsCount: number;
+      usersCount: number;
+    };
+    migrationAuthorizationToken?: string;
+    error?: string;
+  }>;
+  migrateToSupabase?: (payload: {
+    supabaseUrl: string;
+    supabasePublishableKey: string;
+    adminUsername: string;
+    adminPassword: string;
+    deviceName?: string;
+    migrationAuthorizationToken?: string;
+  }) => Promise<{
+    success: boolean;
+    conflict?: boolean;
+    clinicId?: string;
+    clinic?: any;
+    sessionToken?: string;
+    token?: string;
+    session?: any;
+    backupPath?: string;
+    localBackupPath?: string;
+    configPath?: string;
+    migratedMembersCount?: number;
+    uploadedAttachmentsCount?: number;
+    version?: number;
+    error?: string;
+  }>;
   onRemoteSyncUpdate?: (callback: (data: { type: 'clinic_data' | 'device_revoked'; version?: number; deviceId?: string }) => void) => () => void;
 
   // Authentication & Password Recovery methods

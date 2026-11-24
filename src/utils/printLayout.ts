@@ -80,6 +80,8 @@ export interface DynamicPrintCssOptions {
   documentSelector?: string;
   /** Isolate a portal wrapper during print so background app UI does not print */
   isolatePortal?: boolean;
+  /** Optional override for `@page` margin */
+  marginOverride?: string;
 }
 
 /**
@@ -90,7 +92,9 @@ export function buildDynamicPrintCss(
   options: DynamicPrintCssOptions = {}
 ): string {
   const spec = getPaperFormatSpec(size);
-  const { documentSelector, isolatePortal = true } = options;
+  const { documentSelector, isolatePortal = true, marginOverride } = options;
+  const marginVal = marginOverride || spec.printMarginCss;
+
 
   const portalIsolationCss = isolatePortal
     ? `
@@ -126,7 +130,7 @@ export function buildDynamicPrintCss(
   return `
 @page {
   size: ${spec.size} portrait;
-  margin: ${spec.printMarginCss};
+  margin: ${marginVal};
 }
 @media print {
   html, body {

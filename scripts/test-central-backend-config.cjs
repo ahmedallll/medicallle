@@ -127,27 +127,31 @@ try {
   assert.strictEqual(packagedEmpty.configError, null);
   console.log('   ✔ PASS Packaged app without remote config defaults cleanly to LOCAL MODE');
 
-  // 6f. Legacy userData config from Supabase rollback resolves cleanly as unconfigured (LOCAL MODE)
-  const legacySupaUserData = path.join(cfgTmpDir, 'legacy-supa-userdata');
-  fs.mkdirSync(legacySupaUserData, { recursive: true });
-  fs.writeFileSync(
-    path.join(legacySupaUserData, 'central-backend-config.json'),
-    JSON.stringify({
-      provider: 'supabase',
-      supabaseUrl: 'https://old-proj.supabase.co',
-      supabasePublishableKey: 'sb_publishable_legacy',
-    }),
-    'utf8'
-  );
-  const legacyMode = centralConfig.getClinicOperatingMode({
+  // 6f. Valid Supabase config resolves to remote Supabase mode
+  const supaUserData = path.join(cfgTmpDir, 'supa-userdata');
+  fs.mkdirSync(supaUserData, { recursive: true });
+  const mockSupaApp = {
     isPackaged: true,
-    getPath: () => legacySupaUserData,
+    getPath: () => supaUserData,
     getAppPath: () => path.join(__dirname, '..'),
+  };
+  centralConfig.writeUserSupabaseConfig(mockSupaApp, {
+    supabaseUrl: 'https://validproj.supabase.co',
+    supabasePublishableKey: 'sb_publishable_testkey',
   });
-  assert.strictEqual(legacyMode.mode, 'local');
-  assert.strictEqual(legacyMode.isRemote, false);
-  assert.strictEqual(legacyMode.configError, null);
-  console.log('   ✔ PASS Legacy Supabase userData config degrades cleanly to LOCAL MODE without crashing');
+  const supaMode = centralConfig.getClinicOperatingMode(mockSupaApp);
+  assert.strictEqual(supaMode.mode, 'remote');
+  assert.strictEqual(supaMode.isRemote, true);
+  assert.strictEqual(supaMode.provider, 'supabase');
+  assert.strictEqual(supaMode.supabaseUrl, 'https://validproj.supabase.co');
+  assert.strictEqual(supaMode.configError, null);
+  console.log('   ✔ PASS Valid Supabase configuration resolves to REMOTE SUPABASE MODE');
+
+  // 6f2. Forbidden service-role key is rejected
+  assert.throws(() => {
+    centralConfig.normalizeSupabaseConfig('https://validproj.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.sig');
+  }, /strictement interdite/i);
+  console.log('   ✔ PASS Forbidden service-role secret key rejected strictly');
 
   // 6g. Packaged mode WITH generated Express config enters remote express mode as 'packaged'
   Object.defineProperty(process, 'resourcesPath', {
