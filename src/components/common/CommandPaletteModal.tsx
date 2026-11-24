@@ -29,9 +29,8 @@ import {
   ArrowRight,
   CornerDownLeft,
 } from 'lucide-react';
-import { shortcutRegistry, isShortcutAllowedForActor } from '../../services/shortcutRegistry';
+import { shortcutRegistry, isActionAllowedForActor } from '../../services/shortcutRegistry';
 import { useAuth } from '../../context/AuthContext';
-import { useLicense } from '../../context/LicenseContext';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { StorageRepository } from '../../services/storage';
 
@@ -79,9 +78,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onSelectPatient,
 }) => {
   const { t, language, dir } = useTranslation();
-  const { actor, isSoloEdition: authSolo } = useAuth();
-  const { isSoloEdition: licenseSolo } = useLicense();
-  const isSoloEdition = authSolo || licenseSolo;
+  const { role, permissions, canAccessModule } = useAuth();
   const isAr = language === 'ar';
 
   const [query, setQuery] = useState('');
@@ -444,14 +441,19 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
     ];
 
-    // Filter according to user effective permissions and commercial edition
-    return list.filter(
-      (cmd) => !(isSoloEdition && cmd.id === 'nav.users') && isShortcutAllowedForActor(cmd.id, actor)
-    );
+    // Filter according to granular RBAC permissions
+    const actor = { role, permissions };
+    return list.filter((cmd) => {
+      if (cmd.id === 'general.tv_mode') {
+        return canAccessModule('waiting_room');
+      }
+      return isActionAllowedForActor(cmd.id, actor);
+    });
   }, [
     isAr,
-    actor,
-    isSoloEdition,
+    role,
+    permissions,
+    canAccessModule,
     onNavigate,
     onClose,
     onOpenNewPatient,

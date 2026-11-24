@@ -59,53 +59,25 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
 }) => {
   const { t, language, dir } = useTranslation();
   const { hasPermission } = useAuth();
+  const canEditPatient = hasPermission('patients.edit');
+  const canStartConsultation = hasPermission('consultations.create');
+  const canNewPrescription = hasPermission('prescriptions.create');
+  const canNewDocument = hasPermission('medical_documents.create');
+  const canViewHistory = hasPermission('medical_history.view');
+  const canViewVitals = hasPermission('vitals.view');
+  const canViewImaging = hasPermission('medical_documents.view');
+  const canViewConsultations = hasPermission('consultations.view');
+  const canViewPrescriptions = hasPermission('prescriptions.view');
+  const canViewDocuments = hasPermission('medical_documents.view');
+  const canViewAppointments = hasPermission('appointments.view');
+  const canViewBilling = hasPermission('billing.view');
+  const canCollectPayment = hasPermission('billing.collect_payment');
+
   const [activeTab, setActiveTab] = useState<
     'SUMMARY' | 'HISTORY' | 'VITALS' | 'IMAGING' | 'CONSULTATIONS' | 'PRESCRIPTIONS' | 'DOCS' | 'APPTS' | 'BILLING'
   >('SUMMARY');
   const [isDebtModalOpen, setIsDebtModalOpen] = useState(false);
   const [selectedBillForDebt, setSelectedBillForDebt] = useState<BillingRecord | null>(null);
-
-  const canEditBasic = hasPermission('patients.update_basic');
-  const canViewMedical = hasPermission('patients.view_medical');
-  const canViewHistory = hasPermission('medical_history.view');
-  const canViewVitals = hasPermission('vitals.view');
-  const canViewImaging = hasPermission('medical_attachments.view');
-  const canViewConsultations = hasPermission('consultations.view');
-  const canStartConsultation = hasPermission('consultations.create');
-  const canViewPrescriptions = hasPermission('prescriptions.view');
-  const canNewPrescription = hasPermission('prescriptions.create');
-  const canViewDocuments = hasPermission('medical_documents.view');
-  const canNewDocument = hasPermission('medical_documents.create');
-  const canViewAppointments = hasPermission('appointments.view');
-  const canViewBilling = hasPermission('billing.view');
-  const canRecordPayment = hasPermission('billing.record_payment');
-
-  const isTabAllowed = (tab: typeof activeTab): boolean => {
-    switch (tab) {
-      case 'SUMMARY':
-        return true;
-      case 'HISTORY':
-        return canViewHistory;
-      case 'VITALS':
-        return canViewVitals;
-      case 'IMAGING':
-        return canViewImaging;
-      case 'CONSULTATIONS':
-        return canViewConsultations;
-      case 'PRESCRIPTIONS':
-        return canViewPrescriptions;
-      case 'DOCS':
-        return canViewDocuments;
-      case 'APPTS':
-        return canViewAppointments;
-      case 'BILLING':
-        return canViewBilling;
-      default:
-        return false;
-    }
-  };
-
-  const currentTab = isTabAllowed(activeTab) ? activeTab : 'SUMMARY';
 
   if (!isOpen || !patientId) return null;
 
@@ -114,11 +86,11 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
 
   if (!patient) return null;
 
-  const consultations = canViewConsultations ? db.consultations.filter((c) => c.patientId === patient.id) : [];
-  const prescriptions = canViewPrescriptions ? db.prescriptions.filter((rx) => rx.patientId === patient.id) : [];
-  const documents = canViewDocuments ? db.medicalDocuments.filter((d) => d.patientId === patient.id) : [];
-  const appointments = canViewAppointments ? db.appointments.filter((a) => a.patientId === patient.id) : [];
-  const billings = canViewBilling ? db.billingRecords.filter((b) => b.patientId === patient.id) : [];
+  const consultations = db.consultations.filter((c) => c.patientId === patient.id);
+  const prescriptions = db.prescriptions.filter((rx) => rx.patientId === patient.id);
+  const documents = db.medicalDocuments.filter((d) => d.patientId === patient.id);
+  const appointments = db.appointments.filter((a) => a.patientId === patient.id);
+  const billings = db.billingRecords.filter((b) => b.patientId === patient.id);
 
   const totalBilled = billings.reduce((sum, b) => sum + (b.totalAmount || 0), 0);
   const totalPaid = billings.reduce((sum, b) => sum + (b.amountPaid || 0), 0);
@@ -143,7 +115,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                 <span dir="ltr" className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300">
                   {patient.reference}
                 </span>
-                {canViewMedical && patient.bloodGroup && patient.bloodGroup !== 'UNKNOWN' && (
+                {patient.bloodGroup && patient.bloodGroup !== 'UNKNOWN' && (
                   <span dir="ltr" className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300">
                     {patient.bloodGroup}
                   </span>
@@ -176,7 +148,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                 <span>{t('patientProfile.consult', 'Consulter')}</span>
               </button>
             )}
-            {canEditBasic && (
+            {canEditPatient && (
               <button
                 onClick={() => onEditPatient(patient)}
                 className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -199,7 +171,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
           <button
             onClick={() => setActiveTab('SUMMARY')}
             className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-              currentTab === 'SUMMARY'
+              activeTab === 'SUMMARY'
                 ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
@@ -211,7 +183,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('HISTORY')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'HISTORY'
+                activeTab === 'HISTORY'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -224,7 +196,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('VITALS')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'VITALS'
+                activeTab === 'VITALS'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -237,7 +209,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('IMAGING')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'IMAGING'
+                activeTab === 'IMAGING'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -250,7 +222,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('CONSULTATIONS')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'CONSULTATIONS'
+                activeTab === 'CONSULTATIONS'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -263,7 +235,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('PRESCRIPTIONS')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'PRESCRIPTIONS'
+                activeTab === 'PRESCRIPTIONS'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -276,7 +248,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('DOCS')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'DOCS'
+                activeTab === 'DOCS'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -289,7 +261,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('APPTS')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'APPTS'
+                activeTab === 'APPTS'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -302,7 +274,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             <button
               onClick={() => setActiveTab('BILLING')}
               className={`py-3 px-3.5 border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                currentTab === 'BILLING'
+                activeTab === 'BILLING'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -315,102 +287,94 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
 
         {/* Tab Body */}
         <div className="p-6 overflow-y-auto flex-1 text-xs">
-          {currentTab === 'HISTORY' && canViewHistory && (
+          {activeTab === 'HISTORY' && canViewHistory && (
             <PatientMedicalHistorySection patient={patient} />
           )}
 
-          {currentTab === 'VITALS' && canViewVitals && (
+          {activeTab === 'VITALS' && canViewVitals && (
             <PatientVitalsSection patient={patient} />
           )}
 
-          {currentTab === 'IMAGING' && canViewImaging && (
+          {activeTab === 'IMAGING' && canViewImaging && (
             <PatientImagingSection patient={patient} />
           )}
-          {currentTab === 'SUMMARY' && (
+          {activeTab === 'SUMMARY' && (
             <div className="space-y-6">
-              {canViewMedical ? (
-                <>
-                  {/* Critical Alerts Banner (Allergies & Chronic Diseases) */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60">
-                      <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-400 mb-2 text-sm">
-                        <AlertTriangle className="w-4 h-4" />
-                        <span>{t('patientProfile.knownAllergies', 'Allergies connues & Intolérances')}</span>
-                      </div>
-                      {patient.allergies && patient.allergies.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {patient.allergies.map((a, i) => (
-                            <span
-                              key={i}
-                              className="px-2.5 py-1 rounded-md bg-rose-100 dark:bg-rose-900/60 text-rose-800 dark:text-rose-200 font-bold text-xs"
-                            >
-                              {a}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-slate-500 italic">{t('patientProfile.noAllergies', 'Aucune allergie signalée.')}</p>
-                      )}
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60">
-                      <div className="flex items-center gap-2 font-bold text-indigo-700 dark:text-indigo-400 mb-2 text-sm">
-                        <Activity className="w-4 h-4" />
-                        <span>{t('patientProfile.chronicConditions', 'Affections & Pathologies Chroniques')}</span>
-                      </div>
-                      {patient.chronicDiseases && patient.chronicDiseases.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {patient.chronicDiseases.map((c, i) => (
-                            <span
-                              key={i}
-                              className="px-2.5 py-1 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 font-bold text-xs"
-                            >
-                              {c}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-slate-500 italic">{t('patientProfile.noChronicConditions', 'Aucune maladie chronique déclarée.')}</p>
-                      )}
-                    </div>
+              {/* Critical Alerts Banner (Allergies & Chronic Diseases) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60">
+                  <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-400 mb-2 text-sm">
+                    <AlertTriangle className="w-4 h-4" />
+                    <span>{t('patientProfile.knownAllergies', 'Allergies connues & Intolérances')}</span>
                   </div>
-
-                  {/* Clinical History Blocks */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                      <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
-                        {t('history.cat.ANTECEDENT', 'Antécédents médicaux')}
-                      </h3>
-                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                        {patient.medicalHistory || t('patientProfile.noMedicalHistory', 'Aucun antécédent médical noté.')}
-                      </p>
+                  {patient.allergies && patient.allergies.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {patient.allergies.map((a, i) => (
+                        <span
+                          key={i}
+                          className="px-2.5 py-1 rounded-md bg-rose-100 dark:bg-rose-900/60 text-rose-800 dark:text-rose-200 font-bold text-xs"
+                        >
+                          {a}
+                        </span>
+                      ))}
                     </div>
-
-                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                      <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
-                        {t('history.cat.CHIRURGICAL', 'Antécédents chirurgicaux')}
-                      </h3>
-                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                        {patient.surgicalHistory || t('patientProfile.noSurgicalHistory', 'Aucun antécédent chirurgical noté.')}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Current Treatments */}
-                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                    <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
-                      {t('patientProfile.currentTreatments', 'Traitements habituels en cours')}
-                    </h3>
-                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed font-mono whitespace-pre-line">
-                      {patient.currentTreatments || t('patientProfile.noCurrentTreatments', 'Aucun traitement régulier en cours.')}
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs font-medium">
-                  Les données cliniques détaillées (allergies, pathologies, antécédents, traitements et constantes) sont réservées au personnel médical autorisé.
+                  ) : (
+                    <p className="text-slate-500 italic">{t('patientProfile.noAllergies', 'Aucune allergie signalée.')}</p>
+                  )}
                 </div>
-              )}
+
+                <div className="p-4 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60">
+                  <div className="flex items-center gap-2 font-bold text-indigo-700 dark:text-indigo-400 mb-2 text-sm">
+                    <Activity className="w-4 h-4" />
+                    <span>{t('patientProfile.chronicConditions', 'Affections & Pathologies Chroniques')}</span>
+                  </div>
+                  {patient.chronicDiseases && patient.chronicDiseases.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {patient.chronicDiseases.map((c, i) => (
+                        <span
+                          key={i}
+                          className="px-2.5 py-1 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 font-bold text-xs"
+                        >
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-slate-500 italic">{t('patientProfile.noChronicConditions', 'Aucune maladie chronique déclarée.')}</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Clinical History Blocks */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
+                    {t('history.cat.ANTECEDENT', 'Antécédents médicaux')}
+                  </h3>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                    {patient.medicalHistory || t('patientProfile.noMedicalHistory', 'Aucun antécédent médical noté.')}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
+                    {t('history.cat.CHIRURGICAL', 'Antécédents chirurgicaux')}
+                  </h3>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                    {patient.surgicalHistory || t('patientProfile.noSurgicalHistory', 'Aucun antécédent chirurgical noté.')}
+                  </p>
+                </div>
+              </div>
+
+              {/* Current Treatments */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <h3 className="font-bold text-slate-800 dark:text-slate-200 text-xs uppercase tracking-wider mb-2">
+                  {t('patientProfile.currentTreatments', 'Traitements habituels en cours')}
+                </h3>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed font-mono whitespace-pre-line">
+                  {patient.currentTreatments || t('patientProfile.noCurrentTreatments', 'Aucun traitement régulier en cours.')}
+                </p>
+              </div>
 
               {/* Administrative & Contact Information */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50">
@@ -435,7 +399,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             </div>
           )}
 
-          {currentTab === 'CONSULTATIONS' && canViewConsultations && (
+          {activeTab === 'CONSULTATIONS' && canViewConsultations && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-700 dark:text-slate-300">
@@ -515,7 +479,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             </div>
           )}
 
-          {currentTab === 'PRESCRIPTIONS' && canViewPrescriptions && (
+          {activeTab === 'PRESCRIPTIONS' && canViewPrescriptions && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-700 dark:text-slate-300">
@@ -582,7 +546,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             </div>
           )}
 
-          {currentTab === 'DOCS' && canViewDocuments && (
+          {activeTab === 'DOCS' && canViewDocuments && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-700 dark:text-slate-300">
@@ -628,7 +592,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             </div>
           )}
 
-          {currentTab === 'APPTS' && canViewAppointments && (
+          {activeTab === 'APPTS' && canViewAppointments && (
             <div className="space-y-4">
               <span className="font-bold text-slate-700 dark:text-slate-300 block">
                 {t('patientProfile.appointmentsHistory', 'Rendez-vous programmés & historiques')} ({appointments.length})
@@ -664,7 +628,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
             </div>
           )}
 
-          {currentTab === 'BILLING' && canViewBilling && (
+          {activeTab === 'BILLING' && canViewBilling && (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 <div className="grid grid-cols-3 gap-3 flex-1">
@@ -682,7 +646,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                   </div>
                 </div>
 
-                {totalBalanceDue > 0 && canRecordPayment && (
+                {totalBalanceDue > 0 && canCollectPayment && (
                   <button
                     type="button"
                     onClick={() => {
@@ -761,7 +725,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
                         </div>
                       )}
 
-                      {b.balanceDue > 0 && canRecordPayment && (
+                      {b.balanceDue > 0 && canCollectPayment && (
                         <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
                           <button
                             type="button"

@@ -46,9 +46,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 }) => {
   const { t, language, dir } = useTranslation();
   const { hasPermission } = useAuth();
-  const canSave = hasPermission(documentToEdit ? 'medical_documents.update' : 'medical_documents.create');
-  const canPrint = hasPermission('medical_documents.print');
-  const canUseTemplates = hasPermission('clinical_templates.view');
+  const canSave = hasPermission('medical_documents.create');
   const [currentSettings, setCurrentSettings] = useState(() => StorageRepository.getSettings());
   const settings = currentSettings;
   const docPaperSize = getMedicalDocumentPaperSize(currentSettings);
@@ -182,8 +180,8 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
       setContent(generateTemplateContent('CERTIFICATE_GOOD_HEALTH', pName, pAge, 3));
     }
     setError(null);
-    setShowPreview(false);
-  }, [documentToEdit, initialPatientId, isOpen]);
+    setShowPreview(!canSave && Boolean(documentToEdit));
+  }, [documentToEdit, initialPatientId, isOpen, canSave]);
 
   // Handle Type Change
   const handleTypeChange = (newType: MedicalDocumentType) => {
@@ -219,10 +217,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   if (!isOpen) return null;
 
   const handleSave = async () => {
-    if (!canSave) {
-      setError(t('common.accessDenied', 'Permission insuffisante pour enregistrer ce document.'));
-      return;
-    }
+    if (!canSave) return;
     if (!patientId) {
       setError(t('prescriptions.patientRequired', 'Veuillez sélectionner un patient'));
       return;
@@ -277,7 +272,6 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   };
 
   const handlePrint = () => {
-    if (!canPrint) return;
     printWithPaperSize(docPaperSize, {
       documentSelector: '#printable-medical-document',
       isolatePortal: true,
@@ -314,16 +308,18 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowPreview(!showPreview)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <Eye className="w-4 h-4 text-slate-500" />
-              {showPreview
-                ? t('documents.modeEdit', 'Édition')
-                : `${t('printFormat.previewPrefix', 'Aperçu')} ${docPaperSize}`}
-            </button>
+            {canSave && (
+              <button
+                type="button"
+                onClick={() => setShowPreview(!showPreview)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Eye className="w-4 h-4 text-slate-500" />
+                {showPreview
+                  ? t('documents.modeEdit', 'Édition')
+                  : `${t('printFormat.previewPrefix', 'Aperçu')} ${docPaperSize}`}
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -466,7 +462,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                   />
                 </div>
 
-                {type === 'COMPTE_RENDU' && canUseTemplates && (
+                {type === 'COMPTE_RENDU' && (
                   <button
                     type="button"
                     onClick={() => setIsReportTemplateModalOpen(true)}
@@ -514,18 +510,16 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                 refLabel={t('documents.colRef', 'Réf')}
               />
 
-              {canPrint && (
-                <div className="mt-4 flex gap-2 print:hidden">
-                  <button
-                    type="button"
-                    onClick={handlePrint}
-                    className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4" />
-                    {`${t('printFormat.printDocumentBase', 'Imprimer le document')} (${docPaperSize})`}
-                  </button>
-                </div>
-              )}
+              <div className="mt-4 flex gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  {`${t('printFormat.printDocumentBase', 'Imprimer le document')} (${docPaperSize})`}
+                </button>
+              </div>
             </div>
           )}
         </div>

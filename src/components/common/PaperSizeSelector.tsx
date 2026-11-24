@@ -11,6 +11,7 @@ interface PaperSizeSelectorProps {
   recommendedSize?: PaperSize;
   onChange: (size: PaperSize) => void;
   compact?: boolean;
+  disabled?: boolean;
   testIdPrefix?: string;
 }
 
@@ -21,6 +22,7 @@ export const PaperSizeSelector: React.FC<PaperSizeSelectorProps> = ({
   recommendedSize,
   onChange,
   compact = false,
+  disabled = false,
   testIdPrefix,
 }) => {
   const { t, dir } = useTranslation();
@@ -56,9 +58,12 @@ export const PaperSizeSelector: React.FC<PaperSizeSelectorProps> = ({
               type="button"
               role="radio"
               aria-checked={isSelected}
+              disabled={disabled}
               data-testid={testIdPrefix ? `${testIdPrefix}-${size}` : undefined}
-              onClick={() => onChange(size)}
-              className={`group relative flex items-center gap-3.5 text-start rounded-xl border transition-all cursor-pointer ${
+              onClick={() => !disabled && onChange(size)}
+              className={`group relative flex items-center gap-3.5 text-start rounded-xl border transition-all ${
+                disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'
+              } ${
                 compact ? 'p-3' : 'p-3.5'
               } ${
                 isSelected

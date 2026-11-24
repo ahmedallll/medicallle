@@ -20,7 +20,6 @@ import {
   Shield,
   ArrowUpDown,
   Lock,
-  ShieldAlert,
 } from 'lucide-react';
 import type { ArchivableModule } from '../../types';
 import { ArchiveService, MODULE_CONFIG, type ArchivedItemSummary } from '../../services/archiveService';
@@ -38,12 +37,11 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   currentUserId = 'admin',
 }) => {
   const { t, language, dir } = useTranslation();
-  const { actor, hasPermission, hasAnyPermission, canAccessModule, currentUser, role } = useAuth();
-
-  const canView = hasPermission('archive.view');
-  const canRestore = hasPermission('archive.restore');
-  const canDeletePermanent = hasPermission('archive.delete_permanent');
-
+  const { role, permissions, session, hasPermission } = useAuth();
+  const effectiveActor = { role: role || currentUserRole, permissions };
+  const effectiveUserId = session?.userId || currentUserId;
+  const canRestoreArchive = hasPermission('archives.restore');
+  const canPermanentDeleteArchive = hasPermission('archives.permanent_delete');
   const [archivedItems, setArchivedItems] = useState<ArchivedItemSummary[]>([]);
   const [selectedModule, setSelectedModule] = useState<ArchivableModule | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -59,14 +57,10 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     message: string;
   } | null>(null);
 
-  // Load archived items scoped by current actor permissions
+  // Load archived items
   const reloadData = () => {
-    if (!canView) {
-      setArchivedItems([]);
-      return;
-    }
     try {
-      const items = ArchiveService.getAllArchivedRecords(undefined, actor);
+      const items = ArchiveService.getAllArchivedRecords();
       setArchivedItems(items);
     } catch (err) {
       console.error('Failed to load archived items:', err);
@@ -75,7 +69,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
 
   useEffect(() => {
     reloadData();
-  }, [actor, canView]);
+  }, []);
 
   // Compute module counts
   const moduleCounts = useMemo(() => {
@@ -92,32 +86,11 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     return language === 'ar' ? cfg.labelAr : cfg.labelFr;
   };
 
-  const isModuleTabVisible = (mod: ArchivableModule): boolean => {
-    const archiveToAppModule: Record<ArchivableModule, string> = {
-      patients: 'patients',
-      consultations: 'consultations',
-      prescriptions: 'prescriptions',
-      appointments: 'appointments',
-      waiting_queue: 'waiting_room',
-      medical_documents: 'documents',
-      billing: 'billing',
-      medications: 'medications',
-      medical_acts: 'settings',
-      messages: 'messages',
-      users: 'users',
-    };
-    if (mod === 'medical_acts') {
-      return hasAnyPermission(['medical_acts.view', 'medical_acts.manage']);
-    }
-    return canAccessModule(archiveToAppModule[mod]);
-  };
-
   // Handle restore
   const handleRestore = async (item: ArchivedItemSummary) => {
-    if (!canRestore) return;
+    if (!canRestoreArchive) return;
     try {
-      const actorIdentifier = currentUser?.username || currentUser?.displayName || currentUserId;
-      const res = await ArchiveService.restoreRecord(item.module, item.id, actorIdentifier);
+      const res = await ArchiveService.restoreRecord(item.module, item.id, effectiveUserId);
       const modLabel = getModuleLocalizedLabel(item.module);
       if (res.success) {
         setFeedback({
@@ -142,12 +115,12 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
 
   // Handle permanent deletion confirmed
   const handleConfirmPermanentDelete = async () => {
-    if (!deleteTarget || !canDeletePermanent) return;
+    if (!deleteTarget || !canPermanentDeleteArchive) return;
     try {
       const res = await ArchiveService.permanentlyDeleteRecord(
         deleteTarget.module,
         deleteTarget.id,
-        actor ?? (role || currentUserRole)
+        effectiveActor
       );
       if (res.success) {
         setFeedback({
@@ -249,20 +222,6 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     }
   };
 
-  if (!canView) {
-    return (
-      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
-        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          {t('common.accessDenied', 'Accès non autorisé')}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t('archive.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter les archives.')}
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div dir={dir} className="space-y-6 pb-12 animate-fade-in">
       {/* Header Banner */}
@@ -339,9 +298,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
           </span>
         </button>
 
-        {(Object.keys(MODULE_CONFIG) as ArchivableModule[])
-          .filter(isModuleTabVisible)
-          .map((mod) => {
+        {(Object.keys(MODULE_CONFIG) as ArchivableModule[]).map((mod) => {
           const modLabel = getModuleLocalizedLabel(mod);
           const Icon = getModuleIcon(mod);
           const count = moduleCounts[mod] || 0;
@@ -519,9 +476,8 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                       <td className="py-4 px-4 text-end whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           {/* Restore Button */}
-                          {canRestore && (
+                          {canRestoreArchive && (
                             <button
-                              type="button"
                               onClick={() => handleRestore(item)}
                               title={t('archive.restore', 'Restaurer')}
                               className="px-3 py-1.5 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
@@ -532,9 +488,8 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                           )}
 
                           {/* Permanent Delete Button */}
-                          {canDeletePermanent && (
+                          {canPermanentDeleteArchive && (
                             <button
-                              type="button"
                               onClick={() => setDeleteTarget(item)}
                               title={
                                 item.canDelete
@@ -566,7 +521,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
       )}
 
       {/* Permanent Delete Modal */}
-      {canDeletePermanent && deleteTarget && (
+      {deleteTarget && (
         <PermanentDeleteModal
           isOpen={Boolean(deleteTarget)}
           onClose={() => setDeleteTarget(null)}
@@ -575,8 +530,8 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
           recordId={deleteTarget.id}
           itemName={deleteTarget.title}
           itemReference={deleteTarget.reference}
-          userRole={role || currentUserRole}
-          actor={actor}
+          userRole={effectiveActor.role}
+          canPermanentDelete={canPermanentDeleteArchive}
         />
       )}
     </div>

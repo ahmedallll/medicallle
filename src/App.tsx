@@ -4,10 +4,9 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ShieldAlert, X } from 'lucide-react';
+import { AlertCircle, X } from 'lucide-react';
 import { StorageRepository } from './services/storage';
 import { AuthService } from './services/authService';
-import { getDefaultModuleForActor } from './services/permissions';
 import { Patient, Consultation } from './types';
 import { TopBar } from './components/common/TopBar';
 import { Sidebar } from './components/common/Sidebar';
@@ -77,8 +76,6 @@ function AppBootGate() {
     isVerifying,
     isValid,
     licenseData,
-    edition,
-    maxDevices,
     deviceId,
     activateKey,
     checkLicense,
@@ -151,25 +148,20 @@ function AppBootGate() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
-    const handleRevoked = (evt: Event) => {
-      const detail = (evt as CustomEvent<{ isRevoked?: boolean }> | undefined)?.detail;
-      // Avoid resetting FirstRunSetupWizard via isVerifying while initial setup is in progress
-      if (!isSetupComplete && !detail?.isRevoked) {
-        return;
-      }
+    const handleRevoked = () => {
       checkLicense();
     };
     window.addEventListener('mediflow_auth_revoked', handleRevoked);
     const unsubRemote = window.electronAPI?.onRemoteSyncUpdate?.((evt) => {
       if (evt?.type === 'device_revoked') {
-        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: true } }));
+        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked'));
       }
     });
     return () => {
       window.removeEventListener('mediflow_auth_revoked', handleRevoked);
       if (typeof unsubRemote === 'function') unsubRemote();
     };
-  }, [checkLicense, isSetupComplete]);
+  }, [checkLicense]);
 
   const isBootstrapping = (!isStorageReady && !initError) || isVerifying || isCheckingSetup;
 
@@ -256,11 +248,7 @@ function AppBootGate() {
             await new Promise((r) => setTimeout(r, 800));
             return { success: true };
           }
-          const res = await activateKey(key);
-          if (res.success && !res.requiresEmployeeLogin) {
-            await refreshSetupStatus({ silent: true });
-          }
-          return res;
+          return activateKey(key);
         }}
       />
     );
@@ -269,12 +257,10 @@ function AppBootGate() {
   if (!isSetupComplete && !isExistingClinicLicense) {
     return (
       <FirstRunSetupWizard
-        onSetupCompleted={() => refreshSetupStatus({ silent: true })}
+        onSetupCompleted={() => refreshSetupStatus()}
         licenseKey={licenseData?.licenseKey}
         deviceId={deviceId}
         setupAuthorizationToken={pendingSetupToken || undefined}
-        edition={licenseData?.edition ?? edition}
-        maxDevices={licenseData?.maxDevices ?? maxDevices}
       />
     );
   }
@@ -313,9 +299,7 @@ function AccessDeniedView({ role }: { role: string }) {
 }
 
 function MainContent() {
-  const { role, actor, hasPermission, canAccessModule, isSoloEdition: authSolo } = useAuth();
-  const { isSoloEdition: licenseSolo } = useLicense();
-  const isSoloEdition = authSolo || licenseSolo;
+  const { role, session, canAccessModule, hasPermission, syncSessionMember } = useAuth();
   const validModules = [
     'dashboard',
     'patients',
@@ -337,55 +321,60 @@ function MainContent() {
   const [activeModule, setActiveModule] = useState<string>(() => {
     try {
       const saved = sessionStorage.getItem('mediflow.activeModule');
-      if (saved && validModules.includes(saved) && !(isSoloEdition && saved === 'users')) {
+      if (saved && validModules.includes(saved)) {
         return saved;
       }
     } catch {
       // ignore
     }
-    return getDefaultModuleForActor(actor);
+    return 'dashboard';
   });
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [rbacNotice, setRbacNotice] = useState<string | null>(null);
+  const [accessNotice, setAccessNotice] = useState<string | null>(null);
   const { t, dir, language } = useTranslation();
 
-  const notifyPermissionDenied = useCallback(
-    (msgFr: string, msgAr?: string) => {
-      setRbacNotice(language === 'ar' && msgAr ? msgAr : msgFr);
+  const notifyAccessDenied = useCallback(
+    (msg?: string) => {
+      setAccessNotice(
+        msg ||
+          (language === 'ar'
+            ? 'لا تملك الصلاحية اللازمة لتنفيذ هذا الإجراء.'
+            : "Vous ne disposez pas des droits nécessaires pour effectuer cette action.")
+      );
     },
     [language]
   );
 
   useEffect(() => {
-    if (!rbacNotice) return;
-    const timer = window.setTimeout(() => setRbacNotice(null), 4500);
-    return () => window.clearTimeout(timer);
-  }, [rbacNotice]);
+    if (!accessNotice) return;
+    const timer = setTimeout(() => setAccessNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [accessNotice]);
 
   const handleSelectModule = useCallback(
     (targetModule: string) => {
-      if ((isSoloEdition && targetModule === 'users') || !canAccessModule(targetModule)) {
-        notifyPermissionDenied(
-          isSoloEdition && targetModule === 'users'
-            ? "La gestion des employés n'est pas disponible dans l'édition MediFlow DZ SOLO."
-            : "Accès refusé : vous ne disposez pas de la permission requise pour ce module.",
-          isSoloEdition && targetModule === 'users'
-            ? 'إدارة الموظفين غير متوفرة في إصدار MediFlow DZ SOLO.'
-            : 'تم رفض الوصول: لا تملك الصلاحية المطلوبة للوصول إلى هذا القسم.'
+      if (!canAccessModule(targetModule)) {
+        notifyAccessDenied(
+          language === 'ar'
+            ? 'لا تملك الصلاحية للوصول إلى هذا القسم.'
+            : "Vous n'avez pas l'autorisation d'accéder à ce module."
         );
         return;
       }
+      setAccessNotice(null);
       setActiveModule(targetModule);
     },
-    [canAccessModule, isSoloEdition, notifyPermissionDenied]
+    [canAccessModule, notifyAccessDenied, language]
   );
 
   useEffect(() => {
-    if (actor && ((isSoloEdition && activeModule === 'users') || !canAccessModule(activeModule))) {
-      setActiveModule(getDefaultModuleForActor(actor));
+    if (!canAccessModule(activeModule)) {
+      const fallback =
+        ['dashboard', 'patients', 'about_license'].find((m) => canAccessModule(m)) || 'about_license';
+      setActiveModule(fallback);
     }
-  }, [actor, activeModule, canAccessModule, isSoloEdition]);
+  }, [canAccessModule, activeModule]);
 
   useEffect(() => {
     try {
@@ -420,6 +409,14 @@ function MainContent() {
       if (typeof unsub === 'function') unsub();
     };
   }, []);
+
+  useEffect(() => {
+    if (!session?.userId) return;
+    const match = StorageRepository.getUserAccounts().find((u) => u.id === session.userId);
+    if (match) {
+      syncSessionMember(match);
+    }
+  }, [remoteSyncKey, dataRefreshKey, session?.userId, syncSessionMember]);
   const [pendingQuickAction, setPendingQuickAction] = useState<
     'consultation' | 'appointment' | 'prescription' | 'document' | 'payment' | null
   >(null);
@@ -474,28 +471,22 @@ function MainContent() {
 
   const { registerManyShortcuts, isHelpModalOpen, setIsHelpModalOpen } = useShortcutContext();
 
-  // Modal handlers
+  // Modal handlers (RBAC-enforced)
   const handleOpenNewPatient = useCallback(() => {
     if (!hasPermission('patients.create')) {
-      notifyPermissionDenied(
-        "Autorisation requise : vous ne pouvez pas créer de dossier patient.",
-        'صلاحية مطلوبة: لا يمكنك إنشاء ملف مريض جديد.'
-      );
+      notifyAccessDenied();
       return;
     }
     closeAllModals();
     setPatientToEdit(null);
     setPatientModalNotice(undefined);
     setIsPatientModalOpen(true);
-  }, [closeAllModals, hasPermission, notifyPermissionDenied]);
+  }, [closeAllModals, hasPermission, notifyAccessDenied]);
 
   const handleEditPatient = useCallback(
     (patient: Patient) => {
-      if (!hasPermission('patients.update_basic') && !hasPermission('patients.update_medical')) {
-        notifyPermissionDenied(
-          "Autorisation requise : vous ne pouvez pas modifier ce dossier patient.",
-          'صلاحية مطلوبة: لا يمكنك تعديل ملف هذا المريض.'
-        );
+      if (!hasPermission('patients.edit')) {
+        notifyAccessDenied();
         return;
       }
       closeAllModals();
@@ -503,7 +494,7 @@ function MainContent() {
       setPatientModalNotice(undefined);
       setIsPatientModalOpen(true);
     },
-    [closeAllModals, hasPermission, notifyPermissionDenied]
+    [closeAllModals, hasPermission, notifyAccessDenied]
   );
 
   const checkPatientsAndRun = useCallback(
@@ -511,13 +502,6 @@ function MainContent() {
       closeAllModals();
       const patients = StorageRepository.getPatients();
       if (patients.length === 0) {
-        if (!hasPermission('patients.create')) {
-          notifyPermissionDenied(
-            "Aucun patient enregistré et autorisation insuffisante pour créer un patient.",
-            'لا يوجد مرضى مسجلون وليست لديك صلاحية إضافة مريض.'
-          );
-          return;
-        }
         setPendingQuickAction(action);
         setPatientModalNotice(t('app.createPatientWorkflowNotice'));
         setPatientToEdit(null);
@@ -526,7 +510,7 @@ function MainContent() {
         runAction();
       }
     },
-    [closeAllModals, t, hasPermission, notifyPermissionDenied]
+    [closeAllModals, t]
   );
 
   const handleSavePatient = useCallback(
@@ -572,29 +556,16 @@ function MainContent() {
     [patientToEdit, pendingQuickAction]
   );
 
-  const handleOpenPatientProfile = useCallback(
-    (patientId: string) => {
-      if (!hasPermission('patients.view')) {
-        notifyPermissionDenied(
-          "Autorisation requise : consultation des dossiers patients non autorisée.",
-          'صلاحية مطلوبة: لا تملك صلاحية الاطلاع على ملفات المرضى.'
-        );
-        return;
-      }
-      closeAllModals();
-      setProfilePatientId(patientId);
-      setIsProfileModalOpen(true);
-    },
-    [closeAllModals, hasPermission, notifyPermissionDenied]
-  );
+  const handleOpenPatientProfile = useCallback((patientId: string) => {
+    closeAllModals();
+    setProfilePatientId(patientId);
+    setIsProfileModalOpen(true);
+  }, [closeAllModals]);
 
   const handleOpenNewConsultation = useCallback(
     (patientId?: string | any) => {
       if (!hasPermission('consultations.create')) {
-        notifyPermissionDenied(
-          "Accès refusé : seule une habilitation clinique autorise la création d'une consultation.",
-          'تم رفض الوصول: إنشاء الاستشارات الطبية مقتصر على المخولين سريرياً.'
-        );
+        notifyAccessDenied();
         return;
       }
       setIsProfileModalOpen(false);
@@ -613,17 +584,11 @@ function MainContent() {
         });
       }
     },
-    [closeAllModals, checkPatientsAndRun, hasPermission, notifyPermissionDenied]
+    [closeAllModals, checkPatientsAndRun, hasPermission, notifyAccessDenied]
   );
 
   const handleSaveConsultation = useCallback(
     async (data: Omit<Consultation, 'id' | 'reference' | 'createdAt' | 'updatedAt'>) => {
-      if (consultationToEdit && !hasPermission('consultations.update')) {
-        throw new Error('Permission insuffisante pour modifier cette consultation.');
-      }
-      if (!consultationToEdit && !hasPermission('consultations.create')) {
-        throw new Error('Permission insuffisante pour créer une consultation.');
-      }
       let res;
       if (consultationToEdit) {
         res = await StorageRepository.updateConsultation(consultationToEdit.id, data);
@@ -639,16 +604,13 @@ function MainContent() {
       setConsultationToEdit(null);
       setDataRefreshKey((k) => k + 1);
     },
-    [consultationToEdit, t, hasPermission]
+    [consultationToEdit, t]
   );
 
   const handleOpenNewPrescription = useCallback(
     (patientId?: string) => {
       if (!hasPermission('prescriptions.create')) {
-        notifyPermissionDenied(
-          t('app.doctorOnlyRxCreate', "Accès refusé : vous n'êtes pas autorisé à rédiger une ordonnance."),
-          'تم رفض الوصول: ليست لديك صلاحية تحرير الوصفات الطبية.'
-        );
+        notifyAccessDenied(t('app.doctorOnlyRxCreate'));
         return;
       }
       if (patientId) {
@@ -662,28 +624,22 @@ function MainContent() {
         });
       }
     },
-    [closeAllModals, checkPatientsAndRun, hasPermission, notifyPermissionDenied, t]
+    [closeAllModals, checkPatientsAndRun, hasPermission, notifyAccessDenied, t]
   );
 
   const handleOpenNewAppointment = useCallback(() => {
     if (!hasPermission('appointments.create')) {
-      notifyPermissionDenied(
-        "Autorisation requise : vous ne pouvez pas créer de rendez-vous.",
-        'صلاحية مطلوبة: لا يمكنك إنشاء مواعيد جديدة.'
-      );
+      notifyAccessDenied();
       return;
     }
     closeAllModals();
     setIsAppointmentModalOpen(true);
-  }, [closeAllModals, hasPermission, notifyPermissionDenied]);
+  }, [closeAllModals, hasPermission, notifyAccessDenied]);
 
   const handleOpenNewDocument = useCallback(
     (patientId?: string) => {
       if (!hasPermission('medical_documents.create')) {
-        notifyPermissionDenied(
-          "Accès refusé : la rédaction de documents médicaux requiert la permission médicale.",
-          'تم رفض الوصول: تحرير الوثائق الطبية مقتصر على المخولين سريرياً.'
-        );
+        notifyAccessDenied();
         return;
       }
       if (patientId) {
@@ -697,16 +653,13 @@ function MainContent() {
         });
       }
     },
-    [closeAllModals, checkPatientsAndRun, hasPermission, notifyPermissionDenied]
+    [closeAllModals, checkPatientsAndRun, hasPermission, notifyAccessDenied]
   );
 
   const handleOpenNewPayment = useCallback(
     (patientId?: string) => {
       if (!hasPermission('billing.create')) {
-        notifyPermissionDenied(
-          "Autorisation requise : vous ne pouvez pas créer de facture ou encaissement.",
-          'صلاحية مطلوبة: لا يمكنك إنشاء فواتير جديدة.'
-        );
+        notifyAccessDenied();
         return;
       }
       if (patientId) {
@@ -720,41 +673,56 @@ function MainContent() {
         });
       }
     },
-    [closeAllModals, checkPatientsAndRun, hasPermission, notifyPermissionDenied]
+    [closeAllModals, checkPatientsAndRun, hasPermission, notifyAccessDenied]
   );
 
-  const handleQuickAction = useCallback(
-    (action: 'patient' | 'consultation' | 'appointment' | 'prescription' | 'document' | 'payment', patientId?: string) => {
-      switch (action) {
-        case 'patient':
-          handleOpenNewPatient();
-          break;
-        case 'consultation':
-          handleOpenNewConsultation(patientId);
-          break;
-        case 'appointment':
-          handleOpenNewAppointment();
-          break;
-        case 'prescription':
-          handleOpenNewPrescription(patientId);
-          break;
-        case 'document':
-          handleOpenNewDocument(patientId);
-          break;
-        case 'payment':
-          handleOpenNewPayment(patientId);
-          break;
-      }
-    },
-    [
-      handleOpenNewPatient,
-      handleOpenNewConsultation,
-      handleOpenNewAppointment,
-      handleOpenNewPrescription,
-      handleOpenNewDocument,
-      handleOpenNewPayment,
-    ]
-  );
+  const handleQuickAction = useCallback((action: 'patient' | 'consultation' | 'appointment' | 'prescription' | 'document' | 'payment', patientId?: string) => {
+    switch (action) {
+      case 'patient':
+        handleOpenNewPatient();
+        break;
+      case 'consultation':
+        if (patientId) {
+          closeAllModals();
+          setConsultationPatientId(patientId);
+          setConsultationToEdit(null);
+          setIsConsultationModalOpen(true);
+        } else {
+          checkPatientsAndRun('consultation', (pid) => handleOpenNewConsultation(pid));
+        }
+        break;
+      case 'appointment':
+        handleOpenNewAppointment();
+        break;
+      case 'prescription':
+        if (patientId) {
+          closeAllModals();
+          setPrescriptionPatientId(patientId);
+          setIsPrescriptionModalOpen(true);
+        } else {
+          checkPatientsAndRun('prescription', (pid) => handleOpenNewPrescription(pid));
+        }
+        break;
+      case 'document':
+        if (patientId) {
+          closeAllModals();
+          setDocumentPatientId(patientId);
+          setIsDocumentModalOpen(true);
+        } else {
+          checkPatientsAndRun('document', (pid) => handleOpenNewDocument(pid));
+        }
+        break;
+      case 'payment':
+        if (patientId) {
+          closeAllModals();
+          setBillingPatientId(patientId);
+          setIsBillingModalOpen(true);
+        } else {
+          checkPatientsAndRun('payment', (pid) => handleOpenNewPayment(pid));
+        }
+        break;
+    }
+  }, [handleOpenNewPatient, handleOpenNewConsultation, handleOpenNewAppointment, handleOpenNewPrescription, handleOpenNewDocument, handleOpenNewPayment, checkPatientsAndRun, closeAllModals]);
 
   // Centralized MediFlow DZ Keyboard Shortcuts Registration
   useEffect(() => {
@@ -792,7 +760,10 @@ function MainContent() {
         label: t('shortcuts.searchPatient'),
         category: 'general',
         action: () => {
-          if (!hasPermission('patients.view')) return;
+          if (!hasPermission('patients.view')) {
+            notifyAccessDenied();
+            return;
+          }
           const searchInput = document.getElementById('global-patient-search-input') as HTMLInputElement | null;
           if (searchInput) {
             searchInput.focus();
@@ -918,6 +889,7 @@ function MainContent() {
       },
 
       // Contextual Creation Shortcuts:
+      // When Alt+N is pressed, execute creation based on current active module
       {
         id: 'action.contextual_create',
         key: 'Alt+N',
@@ -936,10 +908,8 @@ function MainContent() {
             handleOpenNewDocument();
           } else if (activeModule === 'billing') {
             handleOpenNewPayment();
-          } else if (hasPermission('patients.create')) {
-            handleOpenNewPatient();
           } else {
-            notifyPermissionDenied("Aucune action de création autorisée sur ce contexte.", 'لا يوجد إجراء إنشاء مسموح في هذا السياق.');
+            handleOpenNewPatient();
           }
         },
         context: 'global',
@@ -984,11 +954,8 @@ function MainContent() {
         label: t('shortcuts.callNext'),
         category: 'actions',
         action: async () => {
-          if (!hasPermission('waiting_queue.call')) {
-            notifyPermissionDenied(
-              "Autorisation requise : vous ne pouvez pas appeler le patient suivant.",
-              'صلاحية مطلوبة: لا يمكنك استدعاء المريض التالي.'
-            );
+          if (!hasPermission('waiting_room.manage')) {
+            notifyAccessDenied();
             return;
           }
           const res = await StorageRepository.callNextPatient();
@@ -1027,9 +994,9 @@ function MainContent() {
     handleOpenNewPrescription,
     handleOpenNewDocument,
     handleOpenNewPayment,
-    activeModule,
     hasPermission,
-    notifyPermissionDenied,
+    notifyAccessDenied,
+    activeModule,
     t,
   ]);
 
@@ -1044,24 +1011,6 @@ function MainContent() {
           <span>{t('app.demoModeBanner', "Mode démonstration web interactif (Navigateur). Pour la gestion médicale réelle hors-ligne, utilisez l'application de bureau MediFlow DZ.")}</span>
         </div>
       )}
-      {/* Non-blocking RBAC Feedback Banner */}
-      {rbacNotice && (
-        <div
-          role="alert"
-          className="fixed bottom-5 end-5 z-[130] max-w-md bg-rose-950 text-white border border-rose-700 rounded-xl px-4 py-3 shadow-2xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom-2 duration-150"
-        >
-          <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
-          <span className="text-xs font-semibold flex-1">{rbacNotice}</span>
-          <button
-            type="button"
-            onClick={() => setRbacNotice(null)}
-            className="p-1 rounded-lg hover:bg-rose-900 text-rose-300 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
       {/* Global Medical TopBar */}
       <TopBar
         activeModule={activeModule}
@@ -1070,19 +1019,13 @@ function MainContent() {
         onOpenNewConsultation={handleOpenNewConsultation}
         onOpenNewAppointment={handleOpenNewAppointment}
         onOpenTvMode={() => {
-          if (!hasPermission('waiting_queue.view')) {
-            notifyPermissionDenied("Accès refusé à l'écran salle d'attente.", 'تم رفض الوصول إلى شاشة قاعة الانتظار.');
+          if (!canAccessModule('waiting_room')) {
+            notifyAccessDenied();
             return;
           }
           setIsTvModalOpen(true);
         }}
-        onOpenAIAssistant={() => {
-          if (!hasPermission('ai_assistant.use')) {
-            notifyPermissionDenied("Accès refusé à l'assistant IA.", 'تم رفض الوصول إلى المساعد الذكي.');
-            return;
-          }
-          setIsAiAssistantOpen(true);
-        }}
+        onOpenAIAssistant={() => setIsAiAssistantOpen(true)}
         onSelectPatient={handleOpenPatientProfile}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenShortcutsHelp={() => setIsHelpModalOpen(true)}
@@ -1104,19 +1047,32 @@ function MainContent() {
           dir={dir}
           className="flex-1 overflow-y-auto p-4 lg:p-6 bg-slate-50/60 dark:bg-slate-950 transition-colors"
         >
+          {accessNotice && (
+            <div className="max-w-7xl mx-auto mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-xs font-semibold flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <span>{accessNotice}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAccessNotice(null)}
+                className="p-1 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 cursor-pointer"
+                aria-label={t('common.close', 'Fermer')}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <WorkspaceErrorBoundary>
             <div className="min-h-full min-w-0 max-w-7xl mx-auto">
               {activeModule === 'dashboard' && (
-                !canAccessModule('dashboard') ? (
-                  <AccessDeniedView role={role || 'USER'} />
-                ) : (
-                  <DashboardView
-                    key={`dashboard-${remoteSyncKey}-${dataRefreshKey}`}
-                    onNavigate={handleSelectModule}
-                    onQuickAction={handleQuickAction}
-                    onSelectPatient={handleOpenPatientProfile}
-                  />
-                )
+                <DashboardView
+                  key={`dashboard-${remoteSyncKey}-${dataRefreshKey}`}
+                  onNavigate={handleSelectModule}
+                  onQuickAction={handleQuickAction}
+                  onSelectPatient={handleOpenPatientProfile}
+                />
               )}
 
               {activeModule === 'patients' && (
@@ -1220,7 +1176,11 @@ function MainContent() {
                 !canAccessModule('archives') ? (
                   <AccessDeniedView role={role || 'USER'} />
                 ) : (
-                  <ArchivesView key={`archives-${remoteSyncKey}-${dataRefreshKey}`} />
+                  <ArchivesView
+                    key={`archives-${remoteSyncKey}-${dataRefreshKey}`}
+                    currentUserRole={role || 'SECRETARY'}
+                    currentUserId={session?.userId || 'user'}
+                  />
                 )
               )}
 
@@ -1233,143 +1193,115 @@ function MainContent() {
               )}
 
               {activeModule === 'users' && (
-                isSoloEdition || !canAccessModule('users') ? (
+                !canAccessModule('users') ? (
                   <AccessDeniedView role={role || 'USER'} />
                 ) : (
                   <UsersView />
                 )
               )}
 
-              {activeModule === 'about_license' && (
-                !canAccessModule('about_license') ? (
-                  <AccessDeniedView role={role || 'USER'} />
-                ) : (
-                  <AboutLicenseView />
-                )
-              )}
+              {activeModule === 'about_license' && <AboutLicenseView />}
             </div>
           </WorkspaceErrorBoundary>
         </main>
       </div>
 
-      {/* Global Modals (Permission-Gated) */}
-      {(patientToEdit ? hasPermission('patients.update_basic') || hasPermission('patients.update_medical') : hasPermission('patients.create')) && (
-        <PatientModal
-          isOpen={isPatientModalOpen}
-          onClose={() => {
-            setIsPatientModalOpen(false);
-            setPatientToEdit(null);
-            setPatientModalNotice(undefined);
-            setPendingQuickAction(null);
-          }}
-          onSave={handleSavePatient}
-          patientToEdit={patientToEdit}
-          patientModalNotice={patientModalNotice}
-        />
-      )}
+      {/* Global Modals */}
+      <PatientModal
+        isOpen={isPatientModalOpen}
+        onClose={() => {
+          setIsPatientModalOpen(false);
+          setPatientToEdit(null);
+          setPatientModalNotice(undefined);
+          setPendingQuickAction(null);
+        }}
+        onSave={handleSavePatient}
+        patientToEdit={patientToEdit}
+        patientModalNotice={patientModalNotice}
+      />
 
-      {hasPermission('patients.view') && (
-        <PatientProfileModal
-          isOpen={isProfileModalOpen}
-          onClose={() => {
-            setIsProfileModalOpen(false);
-            setProfilePatientId(null);
-          }}
-          patientId={profilePatientId}
-          onEditPatient={handleEditPatient}
-          onStartConsultation={handleOpenNewConsultation}
-          onNewPrescription={handleOpenNewPrescription}
-          onNewDocument={handleOpenNewDocument}
-        />
-      )}
+      <PatientProfileModal
+        isOpen={isProfileModalOpen}
+        onClose={() => {
+          setIsProfileModalOpen(false);
+          setProfilePatientId(null);
+        }}
+        patientId={profilePatientId}
+        onEditPatient={handleEditPatient}
+        onStartConsultation={handleOpenNewConsultation}
+        onNewPrescription={handleOpenNewPrescription}
+        onNewDocument={handleOpenNewDocument}
+      />
 
-      {(consultationToEdit ? hasPermission('consultations.update') : hasPermission('consultations.create')) && (
-        <ConsultationModal
-          isOpen={isConsultationModalOpen}
-          onClose={() => {
-            setIsConsultationModalOpen(false);
-            setConsultationPatientId(undefined);
-            setConsultationToEdit(null);
-          }}
-          onSave={handleSaveConsultation}
-          preselectedPatientId={consultationPatientId}
-          consultationToEdit={consultationToEdit}
-          onOpenNewPatient={() => {
-            if (!hasPermission('patients.create')) {
-              notifyPermissionDenied("Autorisation requise pour créer un patient.", 'صلاحية مطلوبة لإنشاء مريض.');
-              return;
-            }
-            setIsConsultationModalOpen(false);
-            setPatientToEdit(null);
-            setPatientModalNotice(t('app.createPatientConsultationNotice'));
-            setPendingQuickAction('consultation');
-            setIsPatientModalOpen(true);
-          }}
-        />
-      )}
+      <ConsultationModal
+        isOpen={isConsultationModalOpen}
+        onClose={() => {
+          setIsConsultationModalOpen(false);
+          setConsultationPatientId(undefined);
+          setConsultationToEdit(null);
+        }}
+        onSave={handleSaveConsultation}
+        preselectedPatientId={consultationPatientId}
+        consultationToEdit={consultationToEdit}
+        onOpenNewPatient={() => {
+          setIsConsultationModalOpen(false);
+          setPatientToEdit(null);
+          setPatientModalNotice(t('app.createPatientConsultationNotice'));
+          setPendingQuickAction('consultation');
+          setIsPatientModalOpen(true);
+        }}
+      />
 
-      {hasPermission('prescriptions.create') && (
-        <PrescriptionModal
-          isOpen={isPrescriptionModalOpen}
-          onClose={() => {
-            setIsPrescriptionModalOpen(false);
-            setPrescriptionPatientId(undefined);
-          }}
-          initialPatientId={prescriptionPatientId}
-          onSaved={() => setDataRefreshKey((k) => k + 1)}
-        />
-      )}
+      <PrescriptionModal
+        isOpen={isPrescriptionModalOpen}
+        onClose={() => {
+          setIsPrescriptionModalOpen(false);
+          setPrescriptionPatientId(undefined);
+        }}
+        initialPatientId={prescriptionPatientId}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
+      />
 
-      {hasPermission('appointments.create') && (
-        <AppointmentModal
-          isOpen={isAppointmentModalOpen}
-          onClose={() => setIsAppointmentModalOpen(false)}
-          onSaved={() => setDataRefreshKey((k) => k + 1)}
-        />
-      )}
+      <AppointmentModal
+        isOpen={isAppointmentModalOpen}
+        onClose={() => setIsAppointmentModalOpen(false)}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
+      />
 
-      {hasPermission('medical_documents.create') && (
-        <DocumentModal
-          isOpen={isDocumentModalOpen}
-          onClose={() => {
-            setIsDocumentModalOpen(false);
-            setDocumentPatientId(undefined);
-          }}
-          initialPatientId={documentPatientId}
-          onSaved={() => setDataRefreshKey((k) => k + 1)}
-        />
-      )}
+      <DocumentModal
+        isOpen={isDocumentModalOpen}
+        onClose={() => {
+          setIsDocumentModalOpen(false);
+          setDocumentPatientId(undefined);
+        }}
+        initialPatientId={documentPatientId}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
+      />
 
-      {hasPermission('billing.create') && (
-        <BillingModal
-          isOpen={isBillingModalOpen}
-          onClose={() => {
-            setIsBillingModalOpen(false);
-            setBillingPatientId(undefined);
-          }}
-          initialPatientId={billingPatientId}
-          onSaved={() => setDataRefreshKey((k) => k + 1)}
-        />
-      )}
+      <BillingModal
+        isOpen={isBillingModalOpen}
+        onClose={() => {
+          setIsBillingModalOpen(false);
+          setBillingPatientId(undefined);
+        }}
+        initialPatientId={billingPatientId}
+        onSaved={() => setDataRefreshKey((k) => k + 1)}
+      />
 
-      {hasPermission('waiting_queue.view') && (
-        <WaitingTvModal
-          isOpen={isTvModalOpen}
-          onClose={() => setIsTvModalOpen(false)}
-        />
-      )}
+      <WaitingTvModal
+        isOpen={isTvModalOpen}
+        onClose={() => setIsTvModalOpen(false)}
+      />
 
-      {hasPermission('ai_assistant.use') && (
-        <AIAssistantModal
-          isOpen={isAiAssistantOpen}
-          onClose={() => setIsAiAssistantOpen(false)}
-          onNavigateModule={(mod) => {
-            handleSelectModule(mod);
-            setIsAiAssistantOpen(false);
-            setDataRefreshKey((k) => k + 1);
-          }}
-        />
-      )}
+      <AIAssistantModal
+        isOpen={isAiAssistantOpen}
+        onClose={() => setIsAiAssistantOpen(false)}
+        onNavigateModule={(mod) => {
+          handleSelectModule(mod);
+          setIsAiAssistantOpen(false);
+          setDataRefreshKey((k) => k + 1);
+        }}
+      />
 
       <KeyboardShortcutsModal
         isOpen={isHelpModalOpen}
@@ -1397,11 +1329,13 @@ function MainContent() {
         onOpenNewDocument={handleOpenNewDocument}
         onOpenNewPayment={handleOpenNewPayment}
         onOpenTvMode={() => {
-          if (hasPermission('waiting_queue.view')) setIsTvModalOpen(true);
+          if (!canAccessModule('waiting_room')) {
+            notifyAccessDenied();
+            return;
+          }
+          setIsTvModalOpen(true);
         }}
-        onOpenAIAssistant={() => {
-          if (hasPermission('ai_assistant.use')) setIsAiAssistantOpen(true);
-        }}
+        onOpenAIAssistant={() => setIsAiAssistantOpen(true)}
         onOpenHelp={() => setIsHelpModalOpen(true)}
         onSelectPatient={handleOpenPatientProfile}
       />

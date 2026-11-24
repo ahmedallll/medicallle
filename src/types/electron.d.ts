@@ -2,7 +2,7 @@
  * TechDesk DZ — Electron API Type Definitions
  */
 
-import type { DatabaseSchema, ProductEdition } from './index';
+import type { DatabaseSchema } from './index';
 
 export interface ElectronDatabaseHealth {
   status: 'ok' | 'degraded' | 'error';
@@ -30,9 +30,6 @@ export interface LicenseData {
   deviceId: string;
   licenseKey: string;
   licenseType: 'trial' | 'lifetime';
-  edition?: ProductEdition;
-  editionName?: string;
-  maxDevices?: number | null;
   status: string;
   activatedAt: string;
   expiresAt: string | null;
@@ -60,16 +57,11 @@ export interface ClinicInfo {
   clinicName: string;
   doctorName: string;
   ownerAdminId?: string;
-  edition?: ProductEdition;
-  editionName?: string;
-  maxDevices?: number | null;
 }
 
 export interface LicenseVerifyResult {
   valid: boolean;
   licenseType?: 'trial' | 'lifetime';
-  edition?: ProductEdition;
-  editionName?: string;
   status?: string;
   activatedAt?: string;
   expiresAt?: string | null;
@@ -89,7 +81,7 @@ export interface LicenseVerifyResult {
   isNewClinic?: boolean;
   requiresClinicSetup?: boolean;
   requiresEmployeeLogin?: boolean;
-  clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName: string; edition?: ProductEdition; editionName?: string; maxDevices?: number | null };
+  clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName: string };
 }
 
 export interface ElectronAPI {
@@ -220,9 +212,11 @@ export interface ElectronAPI {
   getClinicConnectionStatus?: () => Promise<{
     connected: boolean;
     mode: 'local' | 'remote';
-    provider?: 'local' | 'express';
+    provider?: 'local' | 'express' | 'supabase';
     backendUrl: string | null;
     backendHostname?: string | null;
+    supabaseUrl?: string | null;
+    supabaseHostname?: string | null;
     configSource?: string | null;
     isExplicitOverride?: boolean;
     overrideReason?: string | null;
@@ -232,10 +226,12 @@ export interface ElectronAPI {
   getClinicSyncStatus?: () => Promise<{
     success: boolean;
     mode: 'local' | 'remote';
-    provider?: 'local' | 'express';
+    provider?: 'local' | 'express' | 'supabase';
     isRemote: boolean;
     backendUrl?: string | null;
     backendHostname?: string | null;
+    supabaseUrl?: string | null;
+    supabaseHostname?: string | null;
     configSource?: string | null;
     isExplicitOverride?: boolean;
     overrideReason?: string | null;
@@ -298,45 +294,18 @@ export interface ElectronAPI {
   onRemoteSyncUpdate?: (callback: (data: { type: 'clinic_data' | 'device_revoked'; version?: number; deviceId?: string }) => void) => () => void;
 
   // Authentication & Password Recovery methods
-  checkSetupStatus?: () => Promise<{
-    isInitialized: boolean;
-    isSetupComplete: boolean;
-    userCount: number;
-    adminCount?: number;
-    credCount?: number;
-    clinicCount?: number;
-    hasValidSettings?: boolean;
-    hasValidLicenseClinicMatch?: boolean;
-    missingRequirements?: string[];
-    error?: string;
-  }>;
-  setupInitialCabinet?: (payload: any) => Promise<{
-    success: boolean;
-    sessionToken?: string;
-    user?: any;
-    clinic?: any;
-    emergencyRecoveryCode?: string;
-    stage?: string;
-    code?: string;
-    partialRemoteSuccess?: boolean;
-    remoteClinicCreated?: boolean;
-    resumedFromRemoteCheckpoint?: boolean;
-    error?: string;
-  }>;
+  checkSetupStatus?: () => Promise<{ isInitialized: boolean; isSetupComplete: boolean; userCount: number; credCount?: number }>;
+  setupInitialCabinet?: (payload: any) => Promise<{ success: boolean; sessionToken?: string; user?: any; emergencyRecoveryCode?: string; error?: string }>;
   login?: (username: string, password: string) => Promise<{ success: boolean; token?: string; temporaryToken?: string; mustChangePassword?: boolean; session?: any; user?: any; error?: string; message?: string }>;
   validateSession?: (token: string) => Promise<{ valid: boolean; session?: any; expired?: boolean }>;
   logout?: (token: string) => Promise<{ success: boolean }>;
   lockSession?: (token: string) => Promise<{ success: boolean; error?: string }>;
   unlockSession?: (token: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  createUserAccount?: (token: string, user: any, password: string) => Promise<{ success: boolean; user?: any; error?: string }>;
+  createUserAccount?: (token: string, user: any, password: string) => Promise<{ success: boolean; user?: any; version?: number; conflict?: boolean; error?: string }>;
+  updateUserAccess?: (token: string, payload: { userId: string; role: string; customPermissions?: Record<string, boolean> | null }) => Promise<{ success: boolean; user?: any; version?: number; error?: string }>;
   changeUserPassword?: (token: string, payload: any) => Promise<{ success: boolean; error?: string }>;
   deleteUserAccount?: (token: string, userId: string) => Promise<{ success: boolean; error?: string }>;
   toggleUserActiveStatus?: (token: string, userId: string, isActive: boolean) => Promise<{ success: boolean; error?: string }>;
-  updateUserAccess?: (
-    token: string,
-    userId: string,
-    payload: { role?: string; permissions?: Record<string, boolean> }
-  ) => Promise<{ success: boolean; user?: any; version?: number; error?: string }>;
 
   adminResetEmployeePassword?: (token: string, employeeUserId: string, adminPassword: string) => Promise<{ success: boolean; temporaryPassword?: string; employeeUsername?: string; message?: string; error?: string }>;
   completeForcedPasswordChange?: (payload: { temporaryToken: string; currentTemporaryPassword?: string; newPassword: string }) => Promise<{ success: boolean; token?: string; session?: any; message?: string; error?: string }>;

@@ -14,7 +14,6 @@ import {
   Archive,
   DollarSign,
   Receipt,
-  ShieldAlert,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -28,17 +27,12 @@ import { DebtPaymentModal } from './DebtPaymentModal';
 
 export const BillingView: React.FC = () => {
   const { t, language, dir } = useTranslation();
-  const { hasPermission, hasAnyPermission, currentUser } = useAuth();
+  const { hasPermission } = useAuth();
+  const canCreateBill = hasPermission('billing.create');
+  const canCollectPayment = hasPermission('billing.collect_payment');
+  const canDeleteBill = hasPermission('billing.delete');
   const db = StorageRepository.getDatabase();
   const patients = db.patients;
-
-  const canView = hasPermission('billing.view');
-  const canCreate = hasPermission('billing.create');
-  const canUpdate = hasPermission('billing.update');
-  const canRecordPayment = hasPermission('billing.record_payment');
-  const canPrintReceipt = hasPermission('billing.print_receipt');
-  const canArchive = hasPermission('billing.archive');
-  const canDeletePermanent = hasPermission('billing.delete_permanent');
 
   const [records, setRecords] = useState<BillingRecord[]>(() =>
     StorageRepository.getBillingRecords().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -50,8 +44,6 @@ export const BillingView: React.FC = () => {
   const [selectedRecord, setSelectedRecord] = useState<BillingRecord | null>(null);
   const [recordToArchive, setRecordToArchive] = useState<BillingRecord | null>(null);
   const [debtPaymentRecord, setDebtPaymentRecord] = useState<BillingRecord | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const refreshList = () => {
     setRecords(
@@ -76,14 +68,10 @@ export const BillingView: React.FC = () => {
   }, 0);
 
   const handleDelete = (id: string) => {
-    if (!canDeletePermanent) return;
-    setDeleteError(null);
-    try {
+    if (!canDeleteBill) return;
+    if (window.confirm(t('billing.confirmDeleteRecord'))) {
       StorageRepository.deleteBillingRecord(id);
-      setConfirmDeleteId(null);
       refreshList();
-    } catch (err: any) {
-      setDeleteError(err?.message || t('billing.deleteError', 'Erreur lors de la suppression de la facture.'));
     }
   };
 
@@ -113,34 +101,8 @@ export const BillingView: React.FC = () => {
     return method || t('bill.methodOther', 'Autre');
   };
 
-  if (!canView) {
-    return (
-      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
-        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          {t('common.accessDenied', 'Accès non autorisé')}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t('billing.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter la facturation.')}
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div dir={dir} className="space-y-6">
-      {deleteError && (
-        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{deleteError}</span>
-          </div>
-          <button type="button" onClick={() => setDeleteError(null)} className="underline cursor-pointer">
-            {t('common.close', 'Fermer')}
-          </button>
-        </div>
-      )}
-
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -153,14 +115,14 @@ export const BillingView: React.FC = () => {
           </p>
         </div>
 
-        {canCreate && (
+        {canCreateBill && (
           <button
             type="button"
             onClick={() => {
               setSelectedRecord(null);
               setIsModalOpen(true);
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm shadow-emerald-500/20 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm shadow-emerald-500/20 transition-colors"
           >
             <Plus className="w-4 h-4" />
             {t('billing.new', 'Nouvel encaissement')}
@@ -330,67 +292,46 @@ export const BillingView: React.FC = () => {
 
                       <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1">
-                          {canRecordPayment && balanceDue > 0 && (
+                          {balanceDue > 0 && canCollectPayment && (
                             <button
                               type="button"
                               title={t('bill.payDebtTip', 'Payer créance / Enregistrer un versement')}
                               onClick={() => setDebtPaymentRecord(record)}
-                              className="p-1.5 text-rose-600 hover:text-white hover:bg-rose-600 rounded-lg transition-colors border border-rose-200 dark:border-rose-800 cursor-pointer"
+                              className="p-1.5 text-rose-600 hover:text-white hover:bg-rose-600 rounded-lg transition-colors border border-rose-200 dark:border-rose-800"
                             >
                               <DollarSign className="w-4 h-4" />
                             </button>
                           )}
-                          {hasAnyPermission(['billing.print_receipt', 'billing.update']) && (
-                            <button
-                              type="button"
-                              title={t('bill.receiptTip', 'Reçu de caisse')}
-                              onClick={() => {
-                                setSelectedRecord(record);
-                                setIsModalOpen(true);
-                              }}
-                              className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Printer className="w-4 h-4" />
-                            </button>
-                          )}
-                          {canArchive && (
-                            <button
-                              type="button"
-                              title={t('common.archive', 'Archiver')}
-                              onClick={() => setRecordToArchive(record)}
-                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Archive className="w-4 h-4" />
-                            </button>
-                          )}
-                          {canDeletePermanent && (
-                            confirmDeleteId === record.id ? (
-                              <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2 py-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(record.id)}
-                                  className="text-2xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
-                                >
-                                  {t('common.confirm', 'Confirmer')}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="text-2xs text-slate-500 hover:text-slate-700 ms-1 cursor-pointer"
-                                >
-                                  {t('common.cancel', 'Annuler')}
-                                </button>
-                              </div>
-                            ) : (
+                          <button
+                            type="button"
+                            title={t('bill.receiptTip', 'Reçu de caisse')}
+                            onClick={() => {
+                              setSelectedRecord(record);
+                              setIsModalOpen(true);
+                            }}
+                            className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                          {canDeleteBill && (
+                            <>
+                              <button
+                                type="button"
+                                title={t('common.archive', 'Archiver')}
+                                onClick={() => setRecordToArchive(record)}
+                                className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                              >
+                                <Archive className="w-4 h-4" />
+                              </button>
                               <button
                                 type="button"
                                 title={t('common.delete', 'Supprimer')}
-                                onClick={() => setConfirmDeleteId(record.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                                onClick={() => handleDelete(record.id)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
-                            )
+                            </>
                           )}
                         </div>
                       </td>
@@ -403,28 +344,24 @@ export const BillingView: React.FC = () => {
         )}
       </div>
 
-      {(canCreate || canUpdate || canPrintReceipt) && (
-        <BillingModal
-          isOpen={isModalOpen}
-          onClose={() => {
-            setIsModalOpen(false);
-            setSelectedRecord(null);
-          }}
-          billingToEdit={selectedRecord}
-          onSaved={refreshList}
-        />
-      )}
+      <BillingModal
+        isOpen={isModalOpen}
+        onClose={() => {
+          setIsModalOpen(false);
+          setSelectedRecord(null);
+        }}
+        billingToEdit={selectedRecord}
+        onSaved={refreshList}
+      />
 
-      {canRecordPayment && (
-        <DebtPaymentModal
-          isOpen={Boolean(debtPaymentRecord)}
-          onClose={() => setDebtPaymentRecord(null)}
-          targetBillingRecord={debtPaymentRecord}
-          onPaymentSuccess={refreshList}
-        />
-      )}
+      <DebtPaymentModal
+        isOpen={Boolean(debtPaymentRecord)}
+        onClose={() => setDebtPaymentRecord(null)}
+        targetBillingRecord={debtPaymentRecord}
+        onPaymentSuccess={refreshList}
+      />
 
-      {canArchive && recordToArchive && (
+      {recordToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(recordToArchive)}
           onClose={() => setRecordToArchive(null)}
@@ -432,12 +369,7 @@ export const BillingView: React.FC = () => {
           itemName={`${t('billing.invoicePrefix', 'Facture')} ${recordToArchive.patientName}`}
           itemReference={recordToArchive.reference}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord(
-              'billing',
-              recordToArchive.id,
-              reason,
-              currentUser?.username || currentUser?.displayName || 'admin'
-            );
+            const res = await ArchiveService.archiveRecord('billing', recordToArchive.id, reason);
             if (res.success) {
               refreshList();
             }

@@ -11,7 +11,6 @@ import {
   FileText,
   User,
   Archive,
-  ShieldAlert,
 } from 'lucide-react';
 import { Consultation } from '../../types';
 import { StorageRepository } from '../../services/storage';
@@ -33,34 +32,17 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
   onNewPrescriptionForConsultation,
 }) => {
   const { t, dir } = useTranslation();
-  const { hasPermission, currentUser } = useAuth();
+  const { hasPermission } = useAuth();
+  const canCreateConsult = hasPermission('consultations.create');
+  const canCreateRx = hasPermission('prescriptions.create');
+  const canDeleteConsult = hasPermission('consultations.delete');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'FINALIZED' | 'DRAFT'>('ALL');
   const [consultationToArchive, setConsultationToArchive] = useState<Consultation | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const canView = hasPermission('consultations.view');
-  const canCreate = hasPermission('consultations.create');
-  const canArchive = hasPermission('consultations.archive');
-  const canViewPatients = hasPermission('patients.view');
-  const canCreatePrescription = hasPermission('prescriptions.create');
-
   const db = StorageRepository.getDatabase();
   const consultations = db.consultations.filter((c) => !c.archived);
-
-  if (!canView) {
-    return (
-      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
-        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          {t('common.accessDenied', 'Accès non autorisé')}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t('consultations.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter les dossiers de consultation.')}
-        </p>
-      </div>
-    );
-  }
 
   const filtered = consultations.filter((c) => {
     const term = search.toLowerCase().trim();
@@ -89,7 +71,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
           </p>
         </div>
 
-        {canCreate && (
+        {canCreateConsult && (
           <button
             onClick={() => onOpenNewConsultation()}
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-xs transition-transform active:scale-95 cursor-pointer self-start sm:self-auto"
@@ -132,7 +114,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
           <div className="p-16 text-center text-slate-400 dark:text-slate-500">
             <Stethoscope className="w-12 h-12 mx-auto text-slate-300 dark:text-slate-600 mb-3" />
             <p className="text-sm font-semibold">{t('consultations.emptyList')}</p>
-            {canCreate && (
+            {canCreateConsult && (
               <button
                 onClick={() => onOpenNewConsultation()}
                 className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
@@ -171,18 +153,12 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                     </td>
 
                     <td className="py-3 px-4">
-                      {canViewPatients ? (
-                        <button
-                          onClick={() => onSelectPatient(c.patientId)}
-                          className="font-bold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 text-start cursor-pointer block"
-                        >
-                          {c.patientName}
-                        </button>
-                      ) : (
-                        <span className="font-bold text-slate-900 dark:text-white block">
-                          {c.patientName}
-                        </span>
-                      )}
+                      <button
+                        onClick={() => onSelectPatient(c.patientId)}
+                        className="font-bold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 text-start cursor-pointer block"
+                      >
+                        {c.patientName}
+                      </button>
                     </td>
 
                     <td className="py-3 px-4 max-w-xs">
@@ -225,7 +201,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
 
                     <td className="py-3 px-4 text-end whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
-                        {canCreatePrescription && (
+                        {canCreateRx && (
                           <button
                             onClick={() => onNewPrescriptionForConsultation(c)}
                             title={t('consultations.writePrescriptionTip', 'Rédiger une ordonnance liée')}
@@ -235,7 +211,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                             <span className="hidden md:inline">{t('consultations.prescriptionBtn', 'Ordonnance')}</span>
                           </button>
                         )}
-                        {canArchive && (
+                        {canDeleteConsult && (
                           <button
                             onClick={() => setConsultationToArchive(c)}
                             title={t('consultations.archiveTip', 'Archiver cette consultation')}
@@ -244,15 +220,13 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
                             <Archive className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {canViewPatients && (
-                          <button
-                            onClick={() => onSelectPatient(c.patientId)}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-                            title={t('patients.viewDossier', 'Dossier')}
-                          >
-                            <User className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          onClick={() => onSelectPatient(c.patientId)}
+                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                          title={t('patients.viewDossier', 'Dossier')}
+                        >
+                          <User className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -263,7 +237,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
         )}
       </div>
 
-      {consultationToArchive && canArchive && (
+      {consultationToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(consultationToArchive)}
           onClose={() => setConsultationToArchive(null)}
@@ -271,12 +245,7 @@ export const ConsultationsView: React.FC<ConsultationsViewProps> = ({
           itemName={`${t('consultations.consultationPrefix', 'Consultation')} ${consultationToArchive.patientName}`}
           itemReference={consultationToArchive.reference}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord(
-              'consultations',
-              consultationToArchive.id,
-              reason,
-              currentUser?.username || currentUser?.fullName || 'admin'
-            );
+            const res = await ArchiveService.archiveRecord('consultations', consultationToArchive.id, reason);
             if (res.success) {
               setRefreshKey((k) => k + 1);
             }

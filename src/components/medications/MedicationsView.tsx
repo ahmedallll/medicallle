@@ -9,7 +9,6 @@ import {
   Filter,
   CheckCircle2,
   Archive,
-  ShieldAlert,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -21,7 +20,8 @@ import { MedicationModal } from './MedicationModal';
 
 export const MedicationsView: React.FC = () => {
   const { t, dir } = useTranslation();
-  const { hasPermission, currentUser } = useAuth();
+  const { hasPermission } = useAuth();
+  const canManageMeds = hasPermission('medications.manage');
   const [medications, setMedications] = useState<Medication[]>(() =>
     StorageRepository.getMedications()
   );
@@ -31,20 +31,13 @@ export const MedicationsView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedMed, setSelectedMed] = useState<Medication | null>(null);
   const [medToArchive, setMedToArchive] = useState<Medication | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const canView = hasPermission('medications.view');
-  const canCreate = hasPermission('medications.create');
-  const canUpdate = hasPermission('medications.update');
-  const canArchive = hasPermission('medications.archive');
-  const canDeletePermanent = hasPermission('medications.delete_permanent');
 
   const refreshList = () => {
     setMedications(StorageRepository.getMedications());
   };
 
   const toggleFavorite = (med: Medication) => {
-    if (!canUpdate) return;
+    if (!canManageMeds) return;
     StorageRepository.saveMedication({
       ...med,
       isFavorite: !med.isFavorite,
@@ -53,10 +46,11 @@ export const MedicationsView: React.FC = () => {
   };
 
   const handleDelete = (id: string) => {
-    if (!canDeletePermanent) return;
-    StorageRepository.deleteMedication(id);
-    setConfirmDeleteId(null);
-    refreshList();
+    if (!canManageMeds) return;
+    if (window.confirm(t('medications.confirmDelete'))) {
+      StorageRepository.deleteMedication(id);
+      refreshList();
+    }
   };
 
   const forms = Array.from(new Set(medications.map((m) => m.form))).filter(Boolean);
@@ -91,20 +85,6 @@ export const MedicationsView: React.FC = () => {
     return map[form] || form;
   };
 
-  if (!canView) {
-    return (
-      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
-        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          {t('common.accessDenied', 'Accès non autorisé')}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t('medications.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter le catalogue des médicaments.')}
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Header */}
@@ -119,7 +99,7 @@ export const MedicationsView: React.FC = () => {
           </p>
         </div>
 
-        {canCreate && (
+        {canManageMeds && (
           <button
             type="button"
             onClick={() => {
@@ -203,9 +183,11 @@ export const MedicationsView: React.FC = () => {
                     <td className="py-3 px-3 text-center">
                       <button
                         type="button"
-                        disabled={!canUpdate}
+                        disabled={!canManageMeds}
                         onClick={() => toggleFavorite(med)}
-                        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-300 hover:text-amber-500 transition-colors disabled:cursor-default"
+                        className={`p-1 rounded transition-colors ${
+                          canManageMeds ? 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-300 hover:text-amber-500 cursor-pointer' : 'opacity-70 cursor-default'
+                        }`}
                       >
                         <Star
                           className={`w-4 h-4 ${
@@ -232,8 +214,8 @@ export const MedicationsView: React.FC = () => {
                       {med.indications || '—'}
                     </td>
                     <td className="py-3 px-4 text-end">
-                      <div className="inline-flex items-center gap-1">
-                        {canUpdate && (
+                      {canManageMeds && (
+                        <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
                             title={t('common.edit', 'Modifier')}
@@ -245,8 +227,6 @@ export const MedicationsView: React.FC = () => {
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
-                        )}
-                        {canArchive && (
                           <button
                             type="button"
                             title={t('common.archive', 'Archiver')}
@@ -255,37 +235,16 @@ export const MedicationsView: React.FC = () => {
                           >
                             <Archive className="w-4 h-4" />
                           </button>
-                        )}
-                        {canDeletePermanent && (
-                          confirmDeleteId === med.id ? (
-                            <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-1.5 py-0.5">
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(med.id)}
-                                className="text-[11px] font-bold text-rose-700 dark:text-rose-300 cursor-pointer"
-                              >
-                                {t('common.confirm', 'Confirmer')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer"
-                              >
-                                {t('common.cancel', 'Annuler')}
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              title={t('common.delete', 'Supprimer')}
-                              onClick={() => setConfirmDeleteId(med.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            title={t('common.delete', 'Supprimer')}
+                            onClick={() => handleDelete(med.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -305,7 +264,7 @@ export const MedicationsView: React.FC = () => {
         onSaved={refreshList}
       />
 
-      {medToArchive && canArchive && (
+      {medToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(medToArchive)}
           onClose={() => setMedToArchive(null)}
@@ -313,12 +272,7 @@ export const MedicationsView: React.FC = () => {
           itemName={medToArchive.commercialName || medToArchive.brandName || t('medications.itemFallback', 'Médicament')}
           itemReference={medToArchive.dci || medToArchive.genericName}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord(
-              'medications',
-              medToArchive.id,
-              reason,
-              currentUser?.username || currentUser?.fullName || 'admin'
-            );
+            const res = await ArchiveService.archiveRecord('medications', medToArchive.id, reason);
             if (res.success) {
               refreshList();
             }

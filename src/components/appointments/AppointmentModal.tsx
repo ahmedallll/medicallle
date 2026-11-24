@@ -26,15 +26,12 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
 }) => {
   const { t, dir } = useTranslation();
   const { hasPermission } = useAuth();
+  const canCreatePatient = hasPermission('patients.create');
+  const canSave = appointmentToEdit ? hasPermission('appointments.edit') : hasPermission('appointments.create');
   const [patients, setPatients] = useState<Patient[]>(() =>
     StorageRepository.getDatabase().patients.filter((p) => !p.archived)
   );
   const [isNewPatientModalOpen, setIsNewPatientModalOpen] = useState(false);
-
-  const canSaveAppointment = appointmentToEdit
-    ? hasPermission('appointments.update')
-    : hasPermission('appointments.create');
-  const canCreatePatient = hasPermission('patients.create');
 
   const [patientId, setPatientId] = useState(initialPatientId || '');
   const [date, setDate] = useState(initialDate || new Date().toISOString().slice(0, 10));
@@ -76,9 +73,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const handleCreateNewPatient = async (
     patientData: Omit<Patient, 'id' | 'reference' | 'createdAt' | 'updatedAt'>
   ) => {
-    if (!canCreatePatient) {
-      throw new Error(t('common.accessDenied', 'Accès non autorisé'));
-    }
+    if (!canCreatePatient) return;
     const res = await StorageRepository.addPatient(patientData);
     if (!res.success || !res.data) {
       throw new Error(res.error || t('appointments.patientSaveError', "Erreur lors de l'enregistrement du patient."));
@@ -91,10 +86,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   };
 
   const handleSave = async () => {
-    if (!canSaveAppointment) {
-      setError(t('common.accessDenied', 'Autorisation insuffisante pour enregistrer ce rendez-vous.'));
-      return;
-    }
+    if (!canSave) return;
     if (!patientId) {
       setError(t('appointments.patientRequired', 'Veuillez sélectionner un patient'));
       return;
@@ -341,25 +333,25 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
           >
             {t('common.cancel', 'Annuler')}
           </button>
-          <button
-            type="button"
-            disabled={!canSaveAppointment || isSubmitting}
-            onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20"
-          >
-            <CalendarDays className="w-4 h-4" />
-            {t('common.save', 'Enregistrer')}
-          </button>
+          {canSave && (
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={isSubmitting}
+              className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-blue-500/20 disabled:opacity-50"
+            >
+              <CalendarDays className="w-4 h-4" />
+              {t('common.save', 'Enregistrer')}
+            </button>
+          )}
         </div>
       </div>
 
-      {canCreatePatient && (
-        <PatientModal
-          isOpen={isNewPatientModalOpen}
-          onClose={() => setIsNewPatientModalOpen(false)}
-          onSave={handleCreateNewPatient}
-        />
-      )}
+      <PatientModal
+        isOpen={isNewPatientModalOpen}
+        onClose={() => setIsNewPatientModalOpen(false)}
+        onSave={handleCreateNewPatient}
+      />
     </div>
   );
 };

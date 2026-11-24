@@ -10,6 +10,7 @@ import {
   ShortcutDefinition,
   AUTHORITATIVE_SHORTCUTS,
   isActionAllowedForRole,
+  isActionAllowedForActor,
 } from '../services/shortcutRegistry';
 
 export function runShortcutRegistryTests(): { success: boolean; passed: number; failed: number; logs: string[] } {
@@ -271,6 +272,54 @@ export function runShortcutRegistryTests(): { success: boolean; passed: number; 
   assert(!isActionAllowedForRole('nav.users', 'DOCTOR'), 'Doctor without Admin rights is blocked from user management');
   assert(isActionAllowedForRole('action.new_prescription', 'DOCTOR'), 'Doctor is authorized to prescribe medications');
   assert(isActionAllowedForRole('nav.users', 'ADMIN'), 'Admin has full access to user management');
+
+  // Test 8: Granular Actor-Based RBAC with Custom Permission Overrides
+  assert(
+    !isActionAllowedForActor('nav.prescriptions', { role: 'SECRETARY' }),
+    'Plain secretary is blocked from prescriptions navigation'
+  );
+  assert(
+    isActionAllowedForActor('nav.prescriptions', {
+      role: 'SECRETARY',
+      customPermissions: { 'prescriptions.view': true },
+    }),
+    'Secretary granted prescriptions.view can access nav.prescriptions'
+  );
+  assert(
+    isActionAllowedForActor('action.new_prescription', {
+      role: 'SECRETARY',
+      customPermissions: { 'prescriptions.create': true, 'prescriptions.view': true },
+    }),
+    'Secretary granted prescriptions.create can use action.new_prescription'
+  );
+  assert(
+    !isActionAllowedForActor('nav.consultations', {
+      role: 'DOCTOR',
+      customPermissions: { 'consultations.view': false, 'consultations.create': false },
+    }),
+    'Doctor with consultations revoked is denied nav.consultations'
+  );
+  assert(
+    !isActionAllowedForActor('action.new_consultation', {
+      role: 'DOCTOR',
+      customPermissions: { 'consultations.create': false },
+    }),
+    'Doctor with consultations.create revoked is denied action.new_consultation'
+  );
+  assert(
+    isActionAllowedForActor('nav.users', {
+      role: 'DOCTOR',
+      customPermissions: { 'users.view': true },
+    }),
+    'Doctor granted users.view can access nav.users'
+  );
+  assert(
+    !isActionAllowedForActor('action.new_patient', {
+      role: 'DOCTOR',
+      customPermissions: { 'patients.create': false },
+    }),
+    'Doctor with patients.create revoked is denied action.new_patient'
+  );
 
   logs.push(`--- Test Summary: ${passed} Passed, ${failed} Failed ---`);
   return { success: failed === 0, passed, failed, logs };

@@ -2,7 +2,7 @@ import React from 'react';
 import { Printer, X, CheckCircle2, Ticket } from 'lucide-react';
 import { WaitingQueueEntry, ClinicSettings } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
-import { useAuth } from '../../context/AuthContext';
+import { StorageRepository } from '../../services/storage';
 
 interface WaitingTicketPreviewModalProps {
   isOpen: boolean;
@@ -18,13 +18,10 @@ export const WaitingTicketPreviewModal: React.FC<WaitingTicketPreviewModalProps>
   settings,
 }) => {
   const { t, language, dir } = useTranslation();
-  const { hasAnyPermission } = useAuth();
-  const canPrintTicket = hasAnyPermission(['waiting_queue.view', 'waiting_queue.create']);
 
   if (!isOpen || !entry) return null;
 
   const handlePrint = async () => {
-    if (!canPrintTicket) return;
     if (typeof window !== 'undefined' && (window as any).electronAPI?.printReceiptDirect) {
       try {
         const ticketHtml = `
@@ -152,16 +149,14 @@ export const WaitingTicketPreviewModal: React.FC<WaitingTicketPreviewModalProps>
           >
             {t('common.close', 'Fermer')}
           </button>
-          {canPrintTicket && (
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
-            >
-              <Printer className="w-4 h-4" />
-              <span>{t('wait.printTicketBtn', 'Imprimer le ticket')}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
+          >
+            <Printer className="w-4 h-4" />
+            <span>{t('wait.printTicketBtn', 'Imprimer le ticket')}</span>
+          </button>
         </div>
       </div>
     </div>

@@ -2,31 +2,6 @@
  * MediFlow DZ — Centralized Brand & Application Configuration
  */
 
-import type { ProductEdition } from '../types';
-
-export const EDITION_COMMERCIAL_NAMES: Record<ProductEdition, string> = {
-  SINGLE_USER: 'MediFlow DZ SOLO',
-  MULTI_USER: 'MediFlow DZ CLINIC',
-};
-
-export function normalizeProductEdition(value: unknown): ProductEdition {
-  if (typeof value === 'string') {
-    const clean = value.trim().toUpperCase();
-    if (clean === 'SINGLE_USER' || clean === 'SOLO' || clean === 'SINGLE') {
-      return 'SINGLE_USER';
-    }
-  }
-  return 'MULTI_USER';
-}
-
-export function getEditionCommercialName(edition: unknown): string {
-  return EDITION_COMMERCIAL_NAMES[normalizeProductEdition(edition)];
-}
-
-export function isSoloEdition(edition: unknown): boolean {
-  return normalizeProductEdition(edition) === 'SINGLE_USER';
-}
-
 export const BRAND_CONFIG = {
   name: 'MediFlow DZ',
   shortName: 'MediFlow',

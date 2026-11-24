@@ -26,7 +26,6 @@ import {
 } from '../../constants/medicalSpecialties';
 import { WaitingQueueEntry, Patient, ClinicSettings } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
-import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../utils/formatters';
 import { playClinicChime, playPatientCallSound } from '../../utils/audio';
 import logoImg from '../../assets/logo.webp';
@@ -98,8 +97,6 @@ export const WaitingTvModal: React.FC<WaitingTvModalProps> = ({
   onClose,
 }) => {
   const { language, t } = useTranslation();
-  const { hasPermission } = useAuth();
-  const canEditCabinetSettings = hasPermission('settings.update');
   const isRtl = language === 'ar';
 
   const [now, setNow] = useState<Date>(() => new Date());
@@ -322,13 +319,12 @@ export const WaitingTvModal: React.FC<WaitingTvModalProps> = ({
   }, [locationLabel, phoneLabel, emailLabel]);
 
   const openCabinetEditor = useCallback(() => {
-    if (!canEditCabinetSettings) return;
     setDraftSettings(readEffectiveClinicSettings());
     setIsEditingCabinetInfo(true);
-  }, [canEditCabinetSettings]);
+  }, []);
 
   useEffect(() => {
-    if (!isOpen || !canEditCabinetSettings) return;
+    if (!isOpen) return;
     const current = readEffectiveClinicSettings();
     const isCompletelyUnconfigured =
       !current.clinicName?.trim() &&
@@ -341,11 +337,10 @@ export const WaitingTvModal: React.FC<WaitingTvModalProps> = ({
       setDraftSettings(current);
       setIsEditingCabinetInfo(true);
     }
-  }, [isOpen, canEditCabinetSettings]);
+  }, [isOpen]);
 
   const handleSaveCabinetInfo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEditCabinetSettings) return;
     const current = StorageRepository.getSettings();
     const updated: ClinicSettings = {
       ...current,
@@ -555,7 +550,7 @@ export const WaitingTvModal: React.FC<WaitingTvModalProps> = ({
               ))}
             </div>
           ) : (
-            !doctorDisplayName && canEditCabinetSettings && (
+            !doctorDisplayName && (
               <div className="mt-2 pt-2 border-t border-[#00C8FF]/30">
                 <button
                   type="button"
@@ -580,25 +575,23 @@ export const WaitingTvModal: React.FC<WaitingTvModalProps> = ({
           <div className="flex items-center justify-end gap-2 w-full">
             {/* Discreet TV Operator Controls */}
             <div className="flex items-center gap-0.5 bg-[#031A36]/75 border border-[#087EFF]/35 rounded-full px-1.5 py-0.5 opacity-45 hover:opacity-100 focus-within:opacity-100 transition-opacity">
-              {canEditCabinetSettings && (
-                <button
-                  type="button"
-                  onClick={openCabinetEditor}
-                  title={
-                    isRtl
-                      ? 'تعديل معلومات العيادة'
-                      : 'Coordonnées du cabinet'
-                  }
-                  aria-label={
-                    isRtl
-                      ? 'تعديل معلومات العيادة'
-                      : 'Coordonnées du cabinet'
-                  }
-                  className="p-1 rounded-full text-[#B9D5F5] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={openCabinetEditor}
+                title={
+                  isRtl
+                    ? 'تعديل معلومات العيادة'
+                    : 'Coordonnées du cabinet'
+                }
+                aria-label={
+                  isRtl
+                    ? 'تعديل معلومات العيادة'
+                    : 'Coordonnées du cabinet'
+                }
+                className="p-1 rounded-full text-[#B9D5F5] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
 
               <button
                 type="button"
@@ -1055,7 +1048,7 @@ export const WaitingTvModal: React.FC<WaitingTvModalProps> = ({
         </div>
       </footer>
 
-      {isEditingCabinetInfo && canEditCabinetSettings && (
+      {isEditingCabinetInfo && (
         <div className="fixed inset-0 z-50 bg-[#021024]/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div
             dir={isRtl ? 'rtl' : 'ltr'}

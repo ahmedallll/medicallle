@@ -1,25 +1,21 @@
 -- ============================================================================
--- MediFlow DZ — Granular RBAC Permissions, Secretary PHI Privacy Hardening,
--- Lightweight Sync State Channel, & Atomic Employee Access TX RPCs
+-- MediFlow DZ — Granular Role-Based Access Control (RBAC), Custom Member
+-- Permissions, and Access Audit Trail
 --
--- IMPORTANT: New additive migration only. Never modifies deployed migrations.
--- Preserves existing accounts, roles (ADMIN, DOCTOR, SECRETARY), and license model.
+-- IMPORTANT: New migration only. Never modifies previously applied migrations.
+-- Preserves existing clinic & license semantics:
+--   ONE COMMERCIAL LICENCE = ONE CLINIC = MULTIPLE EMPLOYEES = MULTIPLE DEVICES
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
--- 1. Extend public.clinic_members with Authoritative Per-User Permissions JSONB
+-- 1. Extend public.clinic_members with per-member permissions_json overrides
 -- ----------------------------------------------------------------------------
 
 ALTER TABLE public.clinic_members
-  ADD COLUMN IF NOT EXISTS permissions_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+  ADD COLUMN IF NOT EXISTS permissions_json JSONB DEFAULT NULL;
 
--- Preserve any pre-existing per-user overrides stored in data_json->permissions
-UPDATE public.clinic_members
-SET permissions_json = COALESCE(data_json->'permissions', '{}'::jsonb)
-WHERE jsonb_typeof(data_json->'permissions') = 'object'
-  AND permissions_json = '{}'::jsonb;
-
--- Re-affirm column-level read permissions on public.clinic_members (adding permissions_json)
+-- Re-affirm column-level read restrictions so authenticated users can read
+-- permissions_json while internal auth/password/cleanup columns stay protected
 REVOKE SELECT ON public.clinic_members FROM authenticated;
 GRANT SELECT (
   id, clinic_id, auth_user_id, username, display_name, role, permissions_json,
@@ -27,90 +23,282 @@ GRANT SELECT (
 ) ON public.clinic_members TO authenticated;
 
 -- ----------------------------------------------------------------------------
--- 2. SQL Role Default Permissions & Authoritative Permission Evaluators
+-- 2. Canonical Role Defaults & Effective Permission Resolver Functions
+--    Mirrors src/utils/rbac.ts, electron/rbac.cjs & _shared/rbac.ts exactly
 -- ----------------------------------------------------------------------------
 
-CREATE OR REPLACE FUNCTION public.resolve_role_default_permissions(p_role TEXT)
-RETURNS TEXT[]
+CREATE OR REPLACE FUNCTION public.default_role_permissions_jsonb(p_role TEXT)
+RETURNS JSONB
 LANGUAGE plpgsql
 IMMUTABLE
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_role TEXT := UPPER(TRIM(COALESCE(p_role, '')));
+  v_role TEXT := UPPER(TRIM(COALESCE(p_role, 'SECRETARY')));
 BEGIN
   IF v_role = 'ADMIN' THEN
-    RETURN ARRAY[
-      'dashboard.view',
-      'patients.view','patients.create','patients.update_basic','patients.view_medical','patients.update_medical','patients.archive','patients.delete_permanent',
-      'appointments.view','appointments.create','appointments.update','appointments.archive','appointments.delete_permanent',
-      'waiting_queue.view','waiting_queue.create','waiting_queue.update','waiting_queue.call','waiting_queue.archive','waiting_queue.delete_permanent',
-      'consultations.view','consultations.create','consultations.update','consultations.finalize','consultations.archive','consultations.delete_permanent',
-      'prescriptions.view','prescriptions.create','prescriptions.update','prescriptions.print','prescriptions.archive','prescriptions.delete_permanent',
-      'medical_history.view','medical_history.create','medical_history.update',
-      'vitals.view','vitals.create','vitals.update',
-      'medical_documents.view','medical_documents.create','medical_documents.update','medical_documents.print','medical_documents.archive','medical_documents.delete_permanent',
-      'medical_attachments.view','medical_attachments.upload','medical_attachments.update','medical_attachments.delete',
-      'clinical_templates.view','clinical_templates.manage',
-      'medications.view','medications.create','medications.update','medications.archive','medications.delete_permanent',
-      'medical_acts.view','medical_acts.manage',
-      'billing.view','billing.create','billing.update','billing.record_payment','billing.print_receipt','billing.archive','billing.delete_permanent',
-      'reports.view_basic','reports.view_medical','reports.view_financial','reports.export',
-      'messages.view','messages.send','messages.archive',
-      'archive.view','archive.restore','archive.delete_permanent',
-      'ai_assistant.use','ai_assistant.vision_import',
-      'users.view','users.create','users.change_role','users.manage_permissions','users.toggle_active','users.reset_password','users.delete',
-      'devices.view','devices.revoke',
-      'settings.view','settings.update','security.manage',
-      'license.view','license.manage',
-      'backups.export','backups.restore',
-      'audit.view'
-    ]::TEXT[];
+    RETURN jsonb_build_object(
+      'patients.view', true,
+      'patients.create', true,
+      'patients.edit', true,
+      'patients.archive', true,
+      'patients.delete', true,
+      'appointments.view', true,
+      'appointments.create', true,
+      'appointments.edit', true,
+      'appointments.delete', true,
+      'waiting_room.view', true,
+      'waiting_room.manage', true,
+      'consultations.view', true,
+      'consultations.create', true,
+      'consultations.edit', true,
+      'consultations.finalize', true,
+      'consultations.delete', true,
+      'prescriptions.view', true,
+      'prescriptions.create', true,
+      'prescriptions.edit', true,
+      'prescriptions.delete', true,
+      'medical_history.view', true,
+      'medical_history.edit', true,
+      'vitals.view', true,
+      'vitals.edit', true,
+      'medical_documents.view', true,
+      'medical_documents.create', true,
+      'medical_documents.delete', true,
+      'clinical_templates.view', true,
+      'clinical_templates.manage', true,
+      'medications.view', true,
+      'medications.manage', true,
+      'billing.view', true,
+      'billing.create', true,
+      'billing.collect_payment', true,
+      'billing.delete', true,
+      'messages.view', true,
+      'messages.send', true,
+      'statistics.view', true,
+      'archives.view', true,
+      'archives.restore', true,
+      'archives.permanent_delete', true,
+      'users.view', true,
+      'users.create', true,
+      'users.manage_status', true,
+      'users.manage_permissions', true,
+      'users.reset_password', true,
+      'users.delete', true,
+      'devices.view', true,
+      'devices.revoke', true,
+      'audit_logs.view', true,
+      'settings.view', true,
+      'settings.edit', true,
+      'settings.backup', true,
+      'settings.restore', true,
+      'license.manage', true,
+      'device.reset', true
+    );
   ELSIF v_role = 'DOCTOR' THEN
-    RETURN ARRAY[
-      'dashboard.view',
-      'patients.view','patients.create','patients.update_basic','patients.view_medical','patients.update_medical','patients.archive',
-      'appointments.view','appointments.create','appointments.update','appointments.archive',
-      'waiting_queue.view','waiting_queue.create','waiting_queue.update','waiting_queue.call','waiting_queue.archive',
-      'consultations.view','consultations.create','consultations.update','consultations.finalize','consultations.archive',
-      'prescriptions.view','prescriptions.create','prescriptions.update','prescriptions.print','prescriptions.archive',
-      'medical_history.view','medical_history.create','medical_history.update',
-      'vitals.view','vitals.create','vitals.update',
-      'medical_documents.view','medical_documents.create','medical_documents.update','medical_documents.print','medical_documents.archive',
-      'medical_attachments.view','medical_attachments.upload','medical_attachments.update',
-      'clinical_templates.view','clinical_templates.manage',
-      'medications.view','medications.create','medications.update','medications.archive',
-      'medical_acts.view',
-      'billing.view','billing.create','billing.update','billing.record_payment','billing.print_receipt',
-      'reports.view_basic','reports.view_medical','reports.export',
-      'messages.view','messages.send','messages.archive',
-      'archive.view','archive.restore',
-      'ai_assistant.use','ai_assistant.vision_import',
-      'license.view'
-    ]::TEXT[];
-  ELSIF v_role = 'SECRETARY' THEN
-    RETURN ARRAY[
-      'dashboard.view',
-      'patients.view','patients.create','patients.update_basic',
-      'appointments.view','appointments.create','appointments.update','appointments.archive',
-      'waiting_queue.view','waiting_queue.create','waiting_queue.update','waiting_queue.call','waiting_queue.archive',
-      'medical_acts.view',
-      'billing.view','billing.create','billing.update','billing.record_payment','billing.print_receipt',
-      'reports.view_basic',
-      'messages.view','messages.send',
-      'ai_assistant.use','ai_assistant.vision_import',
-      'license.view'
-    ]::TEXT[];
+    RETURN jsonb_build_object(
+      'patients.view', true,
+      'patients.create', true,
+      'patients.edit', true,
+      'patients.archive', true,
+      'patients.delete', false,
+      'appointments.view', true,
+      'appointments.create', true,
+      'appointments.edit', true,
+      'appointments.delete', false,
+      'waiting_room.view', true,
+      'waiting_room.manage', true,
+      'consultations.view', true,
+      'consultations.create', true,
+      'consultations.edit', true,
+      'consultations.finalize', true,
+      'consultations.delete', false,
+      'prescriptions.view', true,
+      'prescriptions.create', true,
+      'prescriptions.edit', true,
+      'prescriptions.delete', false,
+      'medical_history.view', true,
+      'medical_history.edit', true,
+      'vitals.view', true,
+      'vitals.edit', true,
+      'medical_documents.view', true,
+      'medical_documents.create', true,
+      'medical_documents.delete', false,
+      'clinical_templates.view', true,
+      'clinical_templates.manage', true,
+      'medications.view', true,
+      'medications.manage', true,
+      'billing.view', true,
+      'billing.create', true,
+      'billing.collect_payment', true,
+      'billing.delete', false,
+      'messages.view', true,
+      'messages.send', true,
+      'statistics.view', true,
+      'archives.view', true,
+      'archives.restore', true,
+      'archives.permanent_delete', false,
+      'users.view', false,
+      'users.create', false,
+      'users.manage_status', false,
+      'users.manage_permissions', false,
+      'users.reset_password', false,
+      'users.delete', false,
+      'devices.view', false,
+      'devices.revoke', false,
+      'audit_logs.view', false,
+      'settings.view', false,
+      'settings.edit', false,
+      'settings.backup', false,
+      'settings.restore', false,
+      'license.manage', false,
+      'device.reset', false
+    );
+  ELSE
+    -- SECRETARY (default safe least-privilege fallback)
+    RETURN jsonb_build_object(
+      'patients.view', true,
+      'patients.create', true,
+      'patients.edit', true,
+      'patients.archive', false,
+      'patients.delete', false,
+      'appointments.view', true,
+      'appointments.create', true,
+      'appointments.edit', true,
+      'appointments.delete', false,
+      'waiting_room.view', true,
+      'waiting_room.manage', true,
+      'consultations.view', false,
+      'consultations.create', false,
+      'consultations.edit', false,
+      'consultations.finalize', false,
+      'consultations.delete', false,
+      'prescriptions.view', false,
+      'prescriptions.create', false,
+      'prescriptions.edit', false,
+      'prescriptions.delete', false,
+      'medical_history.view', false,
+      'medical_history.edit', false,
+      'vitals.view', false,
+      'vitals.edit', false,
+      'medical_documents.view', false,
+      'medical_documents.create', false,
+      'medical_documents.delete', false,
+      'clinical_templates.view', false,
+      'clinical_templates.manage', false,
+      'medications.view', false,
+      'medications.manage', false,
+      'billing.view', true,
+      'billing.create', true,
+      'billing.collect_payment', true,
+      'billing.delete', false,
+      'messages.view', true,
+      'messages.send', true,
+      'statistics.view', false,
+      'archives.view', false,
+      'archives.restore', false,
+      'archives.permanent_delete', false,
+      'users.view', false,
+      'users.create', false,
+      'users.manage_status', false,
+      'users.manage_permissions', false,
+      'users.reset_password', false,
+      'users.delete', false,
+      'devices.view', false,
+      'devices.revoke', false,
+      'audit_logs.view', false,
+      'settings.view', false,
+      'settings.edit', false,
+      'settings.backup', false,
+      'settings.restore', false,
+      'license.manage', false,
+      'device.reset', false
+    );
+  END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.normalize_custom_permissions_jsonb(
+  p_role TEXT,
+  p_custom_json JSONB DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_defaults JSONB := public.default_role_permissions_jsonb(p_role);
+  v_out JSONB := '{}'::jsonb;
+  v_key TEXT;
+  v_val JSONB;
+BEGIN
+  IF p_custom_json IS NULL OR jsonb_typeof(p_custom_json) <> 'object' THEN
+    RETURN NULL;
   END IF;
 
-  RETURN ARRAY[]::TEXT[];
+  FOR v_key, v_val IN SELECT key, value FROM jsonb_each(p_custom_json)
+  LOOP
+    IF v_defaults ? v_key AND jsonb_typeof(v_val) = 'boolean' THEN
+      IF (v_val)::boolean IS DISTINCT FROM (v_defaults -> v_key)::boolean THEN
+        v_out := v_out || jsonb_build_object(v_key, v_val);
+      END IF;
+    END IF;
+  END LOOP;
+
+  IF v_out = '{}'::jsonb THEN
+    RETURN NULL;
+  END IF;
+  RETURN v_out;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.resolve_member_permissions_jsonb(
+  p_role TEXT,
+  p_custom_json JSONB DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_base JSONB := public.default_role_permissions_jsonb(p_role);
+  v_key TEXT;
+  v_val JSONB;
+BEGIN
+  IF p_custom_json IS NOT NULL AND jsonb_typeof(p_custom_json) = 'object' THEN
+    FOR v_key, v_val IN SELECT key, value FROM jsonb_each(p_custom_json)
+    LOOP
+      IF v_base ? v_key AND jsonb_typeof(v_val) = 'boolean' THEN
+        v_base := jsonb_set(v_base, ARRAY[v_key], v_val, true);
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN v_base;
 END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.member_has_permission(
   p_role TEXT,
-  p_permissions_json JSONB,
+  p_custom_json JSONB,
   p_permission TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (public.resolve_member_permissions_jsonb(p_role, p_custom_json) ->> p_permission)::boolean,
+    false
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.member_has_any_permission(
+  p_role TEXT,
+  p_custom_json JSONB,
+  p_permissions TEXT[]
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -118,205 +306,24 @@ IMMUTABLE
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_role TEXT := UPPER(TRIM(COALESCE(p_role, '')));
-  v_perm TEXT := TRIM(COALESCE(p_permission, ''));
-  v_override_type TEXT;
+  v_resolved JSONB := public.resolve_member_permissions_jsonb(p_role, p_custom_json);
+  v_perm TEXT;
 BEGIN
-  IF v_perm = '' THEN
-    RETURN FALSE;
+  IF p_permissions IS NULL THEN
+    RETURN false;
   END IF;
-
-  -- Safety locks: ADMIN always retains user-governance and settings read access
-  IF v_role = 'ADMIN' AND v_perm IN ('users.view', 'users.change_role', 'users.manage_permissions', 'settings.view') THEN
-    RETURN TRUE;
-  END IF;
-
-  IF p_permissions_json IS NOT NULL AND jsonb_typeof(p_permissions_json) = 'object' AND p_permissions_json ? v_perm THEN
-    v_override_type := jsonb_typeof(p_permissions_json->v_perm);
-    IF v_override_type = 'boolean' THEN
-      RETURN (p_permissions_json->>v_perm)::BOOLEAN;
+  FOREACH v_perm IN ARRAY p_permissions
+  LOOP
+    IF COALESCE((v_resolved ->> v_perm)::boolean, false) THEN
+      RETURN true;
     END IF;
-  END IF;
-
-  RETURN v_perm = ANY(public.resolve_role_default_permissions(v_role));
+  END LOOP;
+  RETURN false;
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.current_member_has_permission(p_permission TEXT)
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT COALESCE(
-    (
-      SELECT public.member_has_permission(m.role, m.permissions_json, p_permission)
-      FROM public.clinic_members m
-      JOIN public.clinic_member_sessions s
-        ON s.session_id = NULLIF(TRIM(COALESCE(auth.jwt() ->> 'session_id', '')), '')
-       AND s.auth_user_id = m.auth_user_id
-       AND s.clinic_id = m.clinic_id
-       AND s.member_id = m.id
-      JOIN public.clinic_devices d
-        ON d.clinic_id = s.clinic_id
-       AND d.device_id = s.device_id
-       AND d.member_id = m.id
-      WHERE m.auth_user_id = auth.uid()
-        AND m.is_active = true
-        AND m.pending_deletion = false
-        AND d.status = 'active'
-        AND s.revoked_at IS NULL
-        AND (m.session_revoked_at IS NULL OR s.issued_at > m.session_revoked_at)
-      LIMIT 1
-    ),
-    FALSE
-  );
-$$;
-
-CREATE OR REPLACE FUNCTION public.is_clinic_member_clinical()
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT (
-    public.current_member_has_permission('patients.view_medical')
-    OR public.current_member_has_permission('consultations.view')
-  );
-$$;
-
-REVOKE ALL ON FUNCTION public.current_member_has_permission(TEXT) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.current_member_has_permission(TEXT) TO authenticated, service_role;
-
-REVOKE ALL ON FUNCTION public.is_clinic_member_clinical() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.is_clinic_member_clinical() TO authenticated, service_role;
-
 -- ----------------------------------------------------------------------------
--- 3. Lightweight Sync State Channel (Replaces Raw clinic_data in Realtime)
---    Prevents non-clinical members (SECRETARY) from reading raw clinical JSONB
---    over direct PostgREST SELECT or Supabase Realtime postgres_changes.
--- ----------------------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.clinic_sync_state (
-  clinic_id TEXT PRIMARY KEY REFERENCES public.clinics(id) ON DELETE CASCADE,
-  version BIGINT NOT NULL DEFAULT 1,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
-  updated_by TEXT
-);
-
-INSERT INTO public.clinic_sync_state (clinic_id, version, updated_at, updated_by)
-SELECT clinic_id, version, updated_at, updated_by
-FROM public.clinic_data
-ON CONFLICT (clinic_id) DO UPDATE SET
-  version = EXCLUDED.version,
-  updated_at = EXCLUDED.updated_at,
-  updated_by = EXCLUDED.updated_by;
-
-ALTER TABLE public.clinic_sync_state ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.clinic_sync_state FORCE ROW LEVEL SECURITY;
-
-REVOKE ALL ON public.clinic_sync_state FROM anon;
-REVOKE INSERT, UPDATE, DELETE ON public.clinic_sync_state FROM authenticated;
-GRANT SELECT ON public.clinic_sync_state TO authenticated;
-GRANT ALL ON public.clinic_sync_state TO service_role;
-
-DROP POLICY IF EXISTS clinic_sync_state_select_own_clinic ON public.clinic_sync_state;
-CREATE POLICY clinic_sync_state_select_own_clinic
-  ON public.clinic_sync_state
-  FOR SELECT
-  TO authenticated
-  USING (
-    public.is_active_clinic_member()
-    AND clinic_id = public.current_clinic_id()
-  );
-
-CREATE OR REPLACE FUNCTION public.sync_clinic_sync_state_from_data()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-BEGIN
-  INSERT INTO public.clinic_sync_state (clinic_id, version, updated_at, updated_by)
-  VALUES (NEW.clinic_id, COALESCE(NEW.version, 1), COALESCE(NEW.updated_at, timezone('utc', now())), NEW.updated_by)
-  ON CONFLICT (clinic_id) DO UPDATE SET
-    version = EXCLUDED.version,
-    updated_at = EXCLUDED.updated_at,
-    updated_by = EXCLUDED.updated_by;
-  RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS trg_clinic_data_sync_state ON public.clinic_data;
-CREATE TRIGGER trg_clinic_data_sync_state
-  AFTER INSERT OR UPDATE ON public.clinic_data
-  FOR EACH ROW
-  EXECUTE FUNCTION public.sync_clinic_sync_state_from_data();
-
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    BEGIN
-      ALTER PUBLICATION supabase_realtime DROP TABLE public.clinic_data;
-    EXCEPTION WHEN undefined_object OR others THEN NULL;
-    END;
-    BEGIN
-      ALTER PUBLICATION supabase_realtime ADD TABLE public.clinic_sync_state;
-    EXCEPTION WHEN duplicate_object THEN NULL;
-    END;
-  END IF;
-END $$;
-
--- Restrict direct SELECT on clinic_data strictly to members authorized for clinical records
--- (Non-clinical employees fetch redacted clinic data exclusively through Edge Function /clinic-api/data)
-DROP POLICY IF EXISTS clinic_data_select_own_clinic ON public.clinic_data;
-CREATE POLICY clinic_data_select_own_clinic
-  ON public.clinic_data
-  FOR SELECT
-  TO authenticated
-  USING (
-    public.is_clinic_member_clinical()
-    AND clinic_id = public.current_clinic_id()
-  );
-
--- Restrict Storage policies on clinic-attachments using granular attachment permissions
-DROP POLICY IF EXISTS clinic_attachments_select_own ON storage.objects;
-CREATE POLICY clinic_attachments_select_own
-  ON storage.objects
-  FOR SELECT
-  TO authenticated
-  USING (
-    bucket_id = 'clinic-attachments'
-    AND public.current_member_has_permission('medical_attachments.view')
-    AND (storage.foldername(name))[1] = public.current_clinic_id()
-  );
-
-DROP POLICY IF EXISTS clinic_attachments_insert_own ON storage.objects;
-CREATE POLICY clinic_attachments_insert_own
-  ON storage.objects
-  FOR INSERT
-  TO authenticated
-  WITH CHECK (
-    bucket_id = 'clinic-attachments'
-    AND public.current_member_has_permission('medical_attachments.upload')
-    AND (storage.foldername(name))[1] = public.current_clinic_id()
-  );
-
-DROP POLICY IF EXISTS clinic_attachments_delete_own ON storage.objects;
-CREATE POLICY clinic_attachments_delete_own
-  ON storage.objects
-  FOR DELETE
-  TO authenticated
-  USING (
-    bucket_id = 'clinic-attachments'
-    AND public.current_member_has_permission('medical_attachments.delete')
-    AND (storage.foldername(name))[1] = public.current_clinic_id()
-  );
-
--- ----------------------------------------------------------------------------
--- 4. Upgrade Canonical Users Projection to Expose permissions & isClinicOwner
+-- 3. Update build_clinic_users_projection to include customPermissions & permissions
 -- ----------------------------------------------------------------------------
 
 CREATE OR REPLACE FUNCTION public.build_clinic_users_projection(p_clinic_id TEXT)
@@ -336,8 +343,8 @@ AS $$
               'username', m.username,
               'displayName', m.display_name,
               'role', m.role,
-              'permissions', COALESCE(m.permissions_json, '{}'::jsonb),
-              'isClinicOwner', (c.owner_admin_user_id IS NOT NULL AND m.id = c.owner_admin_user_id),
+              'customPermissions', m.permissions_json,
+              'permissions', public.resolve_member_permissions_jsonb(m.role, m.permissions_json),
               'isActive', m.is_active,
               'mustChangePassword', m.requires_password_change,
               'createdAt', COALESCE(
@@ -350,7 +357,6 @@ AS $$
           ORDER BY m.created_at ASC, m.id ASC
         )
         FROM public.clinic_members m
-        LEFT JOIN public.clinics c ON c.id = m.clinic_id
         WHERE m.clinic_id = p_clinic_id
           AND m.pending_deletion = false
       ),
@@ -360,7 +366,7 @@ AS $$
 $$;
 
 -- ----------------------------------------------------------------------------
--- 5. Upgrade Employee Creation TX with Granular Permission Overrides
+-- 4. Update create_clinic_member_tx to accept p_permissions_json & honor RBAC
 -- ----------------------------------------------------------------------------
 
 DROP FUNCTION IF EXISTS public.create_clinic_member_tx(
@@ -378,7 +384,7 @@ CREATE OR REPLACE FUNCTION public.create_clinic_member_tx(
   p_display_name TEXT,
   p_role TEXT,
   p_requires_password_change BOOLEAN DEFAULT FALSE,
-  p_permissions_json JSONB DEFAULT '{}'::jsonb
+  p_permissions_json JSONB DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -397,11 +403,8 @@ DECLARE
   v_clean_new_id TEXT := NULLIF(TRIM(COALESCE(p_new_member_id, '')), '');
   v_clean_email TEXT := NULLIF(TRIM(COALESCE(p_internal_auth_email, '')), '');
   v_req_pwd BOOLEAN := COALESCE(p_requires_password_change, FALSE);
-  v_clean_perms JSONB := CASE
-    WHEN p_permissions_json IS NOT NULL AND jsonb_typeof(p_permissions_json) = 'object'
-    THEN p_permissions_json
-    ELSE '{}'::jsonb
-  END;
+  v_norm_custom JSONB;
+  v_resolved_perms JSONB;
   v_now TIMESTAMPTZ := clock_timestamp();
   v_now_iso TEXT;
   v_user_obj JSONB;
@@ -431,7 +434,11 @@ BEGIN
   FOR UPDATE;
 
   IF NOT FOUND THEN
-    RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Clinique introuvable.');
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 404,
+      'error', 'Clinique introuvable.'
+    );
   END IF;
 
   SELECT *
@@ -447,12 +454,16 @@ BEGIN
     RETURN jsonb_build_object(
       'success', false,
       'statusCode', 403,
-      'error', 'Accès non autorisé. Permission users.create requise.'
+      'error', 'Accès non autorisé. Permission requise : users.create.'
     );
   END IF;
 
   IF v_clean_dev IS NULL THEN
-    RETURN jsonb_build_object('success', false, 'statusCode', 401, 'error', 'Identifiant d''appareil requis.');
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 401,
+      'error', 'Identifiant d''appareil requis.'
+    );
   END IF;
 
   SELECT *
@@ -462,7 +473,11 @@ BEGIN
     AND device_id = v_clean_dev;
 
   IF NOT FOUND OR v_device.status <> 'active' OR v_device.member_id IS DISTINCT FROM v_actor.id THEN
-    RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Appareil non autorisé pour cette opération.');
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 403,
+      'error', 'Appareil non autorisé pour cette opération.'
+    );
   END IF;
 
   IF EXISTS (
@@ -479,14 +494,17 @@ BEGIN
     );
   END IF;
 
+  v_norm_custom := public.normalize_custom_permissions_jsonb(v_clean_role, p_permissions_json);
+  v_resolved_perms := public.resolve_member_permissions_jsonb(v_clean_role, v_norm_custom);
+
   v_now_iso := to_char(v_now AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
   v_user_obj := jsonb_build_object(
     'id', v_clean_new_id,
     'username', v_clean_username,
     'displayName', v_clean_display,
     'role', v_clean_role,
-    'permissions', v_clean_perms,
-    'isClinicOwner', false,
+    'customPermissions', v_norm_custom,
+    'permissions', v_resolved_perms,
     'isActive', true,
     'mustChangePassword', v_req_pwd,
     'createdAt', v_now_iso
@@ -494,11 +512,37 @@ BEGIN
 
   BEGIN
     INSERT INTO public.clinic_members (
-      id, clinic_id, auth_user_id, internal_auth_email, username, display_name, role, permissions_json,
-      is_active, pending_deletion, requires_password_change, password_migrated_at, data_json, created_at, updated_at
+      id,
+      clinic_id,
+      auth_user_id,
+      internal_auth_email,
+      username,
+      display_name,
+      role,
+      permissions_json,
+      is_active,
+      pending_deletion,
+      requires_password_change,
+      password_migrated_at,
+      data_json,
+      created_at,
+      updated_at
     ) VALUES (
-      v_clean_new_id, p_clinic_id, p_auth_user_id, v_clean_email, v_clean_username, v_clean_display, v_clean_role, v_clean_perms,
-      true, false, v_req_pwd, v_now, v_user_obj, v_now, v_now
+      v_clean_new_id,
+      p_clinic_id,
+      p_auth_user_id,
+      v_clean_email,
+      v_clean_username,
+      v_clean_display,
+      v_clean_role,
+      v_norm_custom,
+      true,
+      false,
+      v_req_pwd,
+      v_now,
+      v_user_obj,
+      v_now,
+      v_now
     );
   EXCEPTION WHEN unique_violation THEN
     RETURN jsonb_build_object(
@@ -555,10 +599,7 @@ END;
 $$;
 
 -- ----------------------------------------------------------------------------
--- 6. Atomic Role & Granular Permissions Update TX
---    - Protects Clinic Owner, Self-Demotion, and Last Active ADMIN
---    - Immediately revokes target member active sessions so downgraded/changed
---      permissions take effect securely without waiting for JWT expiration.
+-- 5. New RPC: Atomic Employee Role & Custom Permissions Update TX
 -- ----------------------------------------------------------------------------
 
 CREATE OR REPLACE FUNCTION public.update_clinic_member_access_tx(
@@ -566,7 +607,7 @@ CREATE OR REPLACE FUNCTION public.update_clinic_member_access_tx(
   p_actor_member_id TEXT,
   p_device_id TEXT,
   p_target_member_id TEXT,
-  p_role TEXT DEFAULT NULL,
+  p_role TEXT,
   p_permissions_json JSONB DEFAULT NULL
 )
 RETURNS JSONB
@@ -582,11 +623,9 @@ DECLARE
   v_data_row public.clinic_data%ROWTYPE;
   v_clean_dev TEXT := NULLIF(TRIM(COALESCE(p_device_id, '')), '');
   v_clean_target_id TEXT := NULLIF(TRIM(COALESCE(p_target_member_id, '')), '');
-  v_requested_role TEXT := NULLIF(UPPER(TRIM(COALESCE(p_role, ''))), '');
-  v_next_role TEXT;
-  v_next_perms JSONB;
-  v_role_changed BOOLEAN := FALSE;
-  v_perms_changed BOOLEAN := FALSE;
+  v_clean_role TEXT := UPPER(TRIM(COALESCE(p_role, '')));
+  v_norm_custom JSONB;
+  v_resolved_perms JSONB;
   v_remaining_active_admins BIGINT;
   v_now TIMESTAMPTZ := clock_timestamp();
   v_next_users JSONB;
@@ -597,12 +636,8 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'statusCode', 400, 'error', 'Identifiant utilisateur manquant.');
   END IF;
 
-  IF v_requested_role IS NOT NULL AND v_requested_role NOT IN ('ADMIN', 'DOCTOR', 'SECRETARY') THEN
+  IF v_clean_role NOT IN ('ADMIN', 'DOCTOR', 'SECRETARY') THEN
     RETURN jsonb_build_object('success', false, 'statusCode', 400, 'error', 'Rôle utilisateur invalide.');
-  END IF;
-
-  IF p_permissions_json IS NOT NULL AND jsonb_typeof(p_permissions_json) <> 'object' THEN
-    RETURN jsonb_build_object('success', false, 'statusCode', 400, 'error', 'Format de permissions invalide.');
   END IF;
 
   SELECT *
@@ -629,11 +664,11 @@ BEGIN
     AND is_active = true
     AND pending_deletion = false;
 
-  IF NOT FOUND OR v_actor.role <> 'ADMIN' THEN
+  IF NOT FOUND OR NOT public.member_has_permission(v_actor.role, v_actor.permissions_json, 'users.manage_permissions') THEN
     RETURN jsonb_build_object(
       'success', false,
       'statusCode', 403,
-      'error', 'Accès non autorisé. Seul un administrateur actif peut modifier les rôles et permissions.'
+      'error', 'Accès non autorisé. Permission requise : users.manage_permissions.'
     );
   END IF;
 
@@ -661,41 +696,15 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Utilisateur introuvable.');
   END IF;
 
-  v_next_role := COALESCE(v_requested_role, v_target.role);
-  v_role_changed := (v_next_role IS DISTINCT FROM v_target.role);
-
-  IF v_role_changed AND NOT public.member_has_permission(v_actor.role, v_actor.permissions_json, 'users.change_role') THEN
-    RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Permission users.change_role requise.');
+  IF v_clinic.owner_admin_user_id IS NOT NULL AND v_clean_target_id = v_clinic.owner_admin_user_id AND v_clean_role <> 'ADMIN' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 400,
+      'error', 'Impossible de rétrograder le rôle administrateur du propriétaire principal de la clinique.'
+    );
   END IF;
 
-  IF p_permissions_json IS NOT NULL THEN
-    v_next_perms := p_permissions_json;
-    v_perms_changed := (v_next_perms IS DISTINCT FROM COALESCE(v_target.permissions_json, '{}'::jsonb));
-    IF v_perms_changed AND NOT public.member_has_permission(v_actor.role, v_actor.permissions_json, 'users.manage_permissions') THEN
-      RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Permission users.manage_permissions requise.');
-    END IF;
-  ELSE
-    v_next_perms := COALESCE(v_target.permissions_json, '{}'::jsonb);
-  END IF;
-
-  -- Owner, self-demotion & last-active-ADMIN guards
-  IF v_role_changed AND v_target.role = 'ADMIN' AND v_next_role <> 'ADMIN' THEN
-    IF v_clinic.owner_admin_user_id IS NOT NULL AND v_target.id = v_clinic.owner_admin_user_id THEN
-      RETURN jsonb_build_object(
-        'success', false,
-        'statusCode', 400,
-        'error', 'Impossible de rétrograder le propriétaire principal de la clinique.'
-      );
-    END IF;
-
-    IF v_target.id = v_actor.id THEN
-      RETURN jsonb_build_object(
-        'success', false,
-        'statusCode', 400,
-        'error', 'Vous ne pouvez pas rétrograder votre propre compte administrateur.'
-      );
-    END IF;
-
+  IF v_target.role = 'ADMIN' AND v_target.is_active = true AND v_clean_role <> 'ADMIN' THEN
     SELECT COUNT(*)
     INTO v_remaining_active_admins
     FROM public.clinic_members
@@ -703,7 +712,7 @@ BEGIN
       AND role = 'ADMIN'
       AND is_active = true
       AND pending_deletion = false
-      AND id <> v_target.id;
+      AND id <> v_clean_target_id;
 
     IF COALESCE(v_remaining_active_admins, 0) < 1 THEN
       RETURN jsonb_build_object(
@@ -714,34 +723,241 @@ BEGIN
     END IF;
   END IF;
 
-  -- Protect clinic owner from locking critical admin privileges off
-  IF v_clinic.owner_admin_user_id IS NOT NULL AND v_target.id = v_clinic.owner_admin_user_id THEN
-    v_next_role := 'ADMIN';
+  v_norm_custom := public.normalize_custom_permissions_jsonb(v_clean_role, p_permissions_json);
+  v_resolved_perms := public.resolve_member_permissions_jsonb(v_clean_role, v_norm_custom);
+
+  IF v_clinic.owner_admin_user_id IS NOT NULL AND v_clean_target_id = v_clinic.owner_admin_user_id THEN
+    IF NOT COALESCE((v_resolved_perms ->> 'users.manage_permissions')::boolean, false) THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'statusCode', 400,
+        'error', 'Le propriétaire principal doit conserver la gestion des droits utilisateurs.'
+      );
+    END IF;
   END IF;
 
+  v_updated_user := (COALESCE(v_target.data_json, '{}'::jsonb) || jsonb_build_object(
+    'id', v_target.id,
+    'username', v_target.username,
+    'displayName', v_target.display_name,
+    'role', v_clean_role,
+    'customPermissions', v_norm_custom,
+    'permissions', v_resolved_perms,
+    'isActive', v_target.is_active,
+    'mustChangePassword', v_target.requires_password_change,
+    'updatedAt', to_char(v_now AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  ));
+
   UPDATE public.clinic_members
-  SET role = v_next_role,
-      permissions_json = v_next_perms,
-      session_revoked_at = CASE
-        WHEN (v_role_changed OR v_perms_changed) AND v_target.id <> v_actor.id THEN v_now
-        ELSE session_revoked_at
-      END,
-      data_json = jsonb_set(
-        jsonb_set(COALESCE(data_json, '{}'::jsonb), '{role}', to_jsonb(v_next_role), true),
-        '{permissions}',
-        v_next_perms,
-        true
-      ),
+  SET role = v_clean_role,
+      permissions_json = v_norm_custom,
+      data_json = v_updated_user,
       updated_at = v_now
   WHERE clinic_id = p_clinic_id
     AND id = v_clean_target_id;
 
-  IF (v_role_changed OR v_perms_changed) AND v_target.id <> v_actor.id THEN
+  SELECT *
+  INTO v_data_row
+  FROM public.clinic_data
+  WHERE clinic_id = p_clinic_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Données de clinique introuvables pour %', p_clinic_id;
+  END IF;
+
+  v_next_users := public.build_clinic_users_projection(p_clinic_id);
+  v_new_version := COALESCE(v_data_row.version, 1) + 1;
+
+  UPDATE public.clinic_data
+  SET database_data = jsonb_set(COALESCE(database_data, '{}'::jsonb), '{users}', v_next_users, true),
+      version = v_new_version,
+      updated_at = v_now,
+      updated_by = p_actor_member_id
+  WHERE clinic_id = p_clinic_id;
+
+  INSERT INTO public.clinic_audit_log (
+    id, clinic_id, event_type, member_id, device_id, details, created_at
+  ) VALUES (
+    'aud-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
+    p_clinic_id,
+    'USER_ACCESS_UPDATED',
+    p_actor_member_id,
+    v_clean_dev,
+    'Droits mis à jour pour @' || v_target.username || ' -> ' || v_clean_role,
+    v_now
+  );
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'user', public.strip_sensitive_user_fields(jsonb_build_array(v_updated_user))->0,
+    'version', v_new_version
+  );
+END;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 6. Update toggle_clinic_member_active_tx, begin_clinic_member_deletion_tx,
+--    and finalize_clinic_member_deletion_tx to honor granular permissions +
+--    preserve session revocation & clock_timestamp() from 202611230002
+-- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.toggle_clinic_member_active_tx(
+  p_clinic_id TEXT,
+  p_actor_member_id TEXT,
+  p_device_id TEXT,
+  p_target_member_id TEXT,
+  p_is_active BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_clinic public.clinics%ROWTYPE;
+  v_actor public.clinic_members%ROWTYPE;
+  v_target public.clinic_members%ROWTYPE;
+  v_device public.clinic_devices%ROWTYPE;
+  v_data_row public.clinic_data%ROWTYPE;
+  v_clean_dev TEXT := NULLIF(TRIM(COALESCE(p_device_id, '')), '');
+  v_clean_target_id TEXT := NULLIF(TRIM(COALESCE(p_target_member_id, '')), '');
+  v_next_active BOOLEAN := COALESCE(p_is_active, FALSE);
+  v_remaining_active_admins BIGINT;
+  v_now TIMESTAMPTZ := clock_timestamp();
+  v_next_users JSONB;
+  v_new_version BIGINT;
+BEGIN
+  IF v_clean_target_id IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 400, 'error', 'Identifiant utilisateur manquant.');
+  END IF;
+
+  SELECT *
+  INTO v_clinic
+  FROM public.clinics
+  WHERE id = p_clinic_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Clinique introuvable.');
+  END IF;
+
+  PERFORM 1
+  FROM public.clinic_members
+  WHERE clinic_id = p_clinic_id
+  ORDER BY id
+  FOR UPDATE;
+
+  SELECT *
+  INTO v_actor
+  FROM public.clinic_members
+  WHERE id = p_actor_member_id
+    AND clinic_id = p_clinic_id
+    AND is_active = true
+    AND pending_deletion = false;
+
+  IF NOT FOUND OR NOT public.member_has_permission(v_actor.role, v_actor.permissions_json, 'users.manage_status') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 403,
+      'error', 'Accès non autorisé. Permission requise : users.manage_status.'
+    );
+  END IF;
+
+  IF v_clean_dev IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 401, 'error', 'Identifiant d''appareil requis.');
+  END IF;
+
+  SELECT *
+  INTO v_device
+  FROM public.clinic_devices
+  WHERE clinic_id = p_clinic_id
+    AND device_id = v_clean_dev;
+
+  IF NOT FOUND OR v_device.status <> 'active' OR v_device.member_id IS DISTINCT FROM v_actor.id THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Appareil non autorisé.');
+  END IF;
+
+  SELECT *
+  INTO v_target
+  FROM public.clinic_members
+  WHERE clinic_id = p_clinic_id
+    AND id = v_clean_target_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Utilisateur introuvable.');
+  END IF;
+
+  IF v_target.pending_deletion = true THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 409,
+      'error', 'Ce compte est marqué pour suppression. Veuillez relancer la suppression complète.'
+    );
+  END IF;
+
+  IF v_next_active = false THEN
+    IF v_clinic.owner_admin_user_id IS NOT NULL AND v_clean_target_id = v_clinic.owner_admin_user_id THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'statusCode', 400,
+        'error', 'Impossible de désactiver le propriétaire principal de la clinique.'
+      );
+    END IF;
+
+    IF v_target.role = 'ADMIN' THEN
+      SELECT COUNT(*)
+      INTO v_remaining_active_admins
+      FROM public.clinic_members
+      WHERE clinic_id = p_clinic_id
+        AND role = 'ADMIN'
+        AND is_active = true
+        AND pending_deletion = false
+        AND id <> v_clean_target_id;
+
+      IF COALESCE(v_remaining_active_admins, 0) < 1 THEN
+        RETURN jsonb_build_object(
+          'success', false,
+          'statusCode', 400,
+          'error', 'Impossible de désactiver le dernier administrateur actif de la clinique.'
+        );
+      END IF;
+    END IF;
+  END IF;
+
+  UPDATE public.clinic_members
+  SET is_active = v_next_active,
+      session_revoked_at = CASE
+        WHEN v_next_active = false THEN v_now
+        WHEN v_target.is_active = false THEN GREATEST(COALESCE(session_revoked_at, v_now), v_now)
+        ELSE session_revoked_at
+      END,
+      data_json = jsonb_set(COALESCE(data_json, '{}'::jsonb), '{isActive}', to_jsonb(v_next_active), true),
+      updated_at = v_now
+  WHERE clinic_id = p_clinic_id
+    AND id = v_clean_target_id;
+
+  IF v_next_active = false OR v_target.is_active = false THEN
     UPDATE public.clinic_member_sessions
     SET revoked_at = COALESCE(revoked_at, v_now)
     WHERE clinic_id = p_clinic_id
       AND member_id = v_clean_target_id
       AND revoked_at IS NULL;
+  END IF;
+
+  IF v_next_active = false THEN
+    UPDATE public.clinic_devices
+    SET member_id = NULL
+    WHERE clinic_id = p_clinic_id
+      AND member_id = v_clean_target_id;
+
+    IF v_target.auth_user_id IS NOT NULL THEN
+      BEGIN
+        DELETE FROM auth.sessions WHERE user_id = v_target.auth_user_id;
+      EXCEPTION WHEN insufficient_privilege OR undefined_table THEN
+        NULL;
+      END;
+    END IF;
   END IF;
 
   SELECT *
@@ -764,59 +980,388 @@ BEGIN
       updated_by = p_actor_member_id
   WHERE clinic_id = p_clinic_id;
 
-  IF v_role_changed THEN
-    INSERT INTO public.clinic_audit_log (
-      id, clinic_id, event_type, member_id, device_id, details, created_at
-    ) VALUES (
-      'aud-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
-      p_clinic_id,
-      'USER_ROLE_CHANGED',
-      p_actor_member_id,
-      v_clean_dev,
-      'Rôle de @' || v_target.username || ' modifié: ' || v_target.role || ' -> ' || v_next_role,
-      v_now
-    );
-  END IF;
-
-  IF v_perms_changed THEN
-    INSERT INTO public.clinic_audit_log (
-      id, clinic_id, event_type, member_id, device_id, details, created_at
-    ) VALUES (
-      'aud-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
-      p_clinic_id,
-      'USER_PERMISSIONS_CHANGED',
-      p_actor_member_id,
-      v_clean_dev,
-      'Permissions personnalisées mises à jour pour @' || v_target.username,
-      v_now
-    );
-  END IF;
-
-  SELECT elem
-  INTO v_updated_user
-  FROM jsonb_array_elements(v_next_users) AS elem
-  WHERE elem->>'id' = v_clean_target_id
-  LIMIT 1;
+  INSERT INTO public.clinic_audit_log (
+    id, clinic_id, event_type, member_id, device_id, details, created_at
+  ) VALUES (
+    'aud-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
+    p_clinic_id,
+    CASE WHEN v_next_active THEN 'USER_ACTIVATED' ELSE 'USER_DEACTIVATED' END,
+    p_actor_member_id,
+    v_clean_dev,
+    'Statut de @' || v_target.username || ' modifié: ' || CASE WHEN v_next_active THEN 'Actif' ELSE 'Désactivé' END,
+    v_now
+  );
 
   RETURN jsonb_build_object(
     'success', true,
     'authUserId', v_target.auth_user_id,
     'username', v_target.username,
-    'previousRole', v_target.role,
-    'role', v_next_role,
-    'permissions', v_next_perms,
-    'roleChanged', v_role_changed,
-    'permissionsChanged', v_perms_changed,
-    'user', v_updated_user,
+    'role', v_target.role,
+    'previousIsActive', v_target.is_active,
+    'isActive', v_next_active,
     'version', v_new_version
   );
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.begin_clinic_member_deletion_tx(
+  p_clinic_id TEXT,
+  p_actor_member_id TEXT,
+  p_device_id TEXT,
+  p_target_member_id TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_clinic public.clinics%ROWTYPE;
+  v_actor public.clinic_members%ROWTYPE;
+  v_target public.clinic_members%ROWTYPE;
+  v_device public.clinic_devices%ROWTYPE;
+  v_data_row public.clinic_data%ROWTYPE;
+  v_clean_dev TEXT := NULLIF(TRIM(COALESCE(p_device_id, '')), '');
+  v_clean_target_id TEXT := NULLIF(TRIM(COALESCE(p_target_member_id, '')), '');
+  v_remaining_active_admins BIGINT;
+  v_now TIMESTAMPTZ := clock_timestamp();
+  v_next_users JSONB;
+  v_new_version BIGINT;
+  v_already_pending BOOLEAN := FALSE;
+BEGIN
+  IF v_clean_target_id IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 400, 'error', 'Identifiant utilisateur manquant.');
+  END IF;
+
+  SELECT *
+  INTO v_clinic
+  FROM public.clinics
+  WHERE id = p_clinic_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Clinique introuvable.');
+  END IF;
+
+  PERFORM 1
+  FROM public.clinic_members
+  WHERE clinic_id = p_clinic_id
+  ORDER BY id
+  FOR UPDATE;
+
+  SELECT *
+  INTO v_actor
+  FROM public.clinic_members
+  WHERE id = p_actor_member_id
+    AND clinic_id = p_clinic_id
+    AND is_active = true
+    AND pending_deletion = false;
+
+  IF NOT FOUND OR NOT public.member_has_permission(v_actor.role, v_actor.permissions_json, 'users.delete') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 403,
+      'error', 'Accès non autorisé. Permission requise : users.delete.'
+    );
+  END IF;
+
+  IF v_clean_dev IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 401, 'error', 'Identifiant d''appareil requis.');
+  END IF;
+
+  SELECT *
+  INTO v_device
+  FROM public.clinic_devices
+  WHERE clinic_id = p_clinic_id
+    AND device_id = v_clean_dev;
+
+  IF NOT FOUND OR v_device.status <> 'active' OR v_device.member_id IS DISTINCT FROM v_actor.id THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Appareil non autorisé.');
+  END IF;
+
+  SELECT *
+  INTO v_target
+  FROM public.clinic_members
+  WHERE clinic_id = p_clinic_id
+    AND id = v_clean_target_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Utilisateur introuvable.');
+  END IF;
+
+  IF v_clinic.owner_admin_user_id IS NOT NULL AND v_clean_target_id = v_clinic.owner_admin_user_id THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 400,
+      'error', 'Impossible de supprimer le propriétaire principal de la clinique.'
+    );
+  END IF;
+
+  IF v_target.role = 'ADMIN' THEN
+    SELECT COUNT(*)
+    INTO v_remaining_active_admins
+    FROM public.clinic_members
+    WHERE clinic_id = p_clinic_id
+      AND role = 'ADMIN'
+      AND is_active = true
+      AND pending_deletion = false
+      AND id <> v_clean_target_id;
+
+    IF COALESCE(v_remaining_active_admins, 0) < 1 THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'statusCode', 400,
+        'error', 'Impossible de supprimer le dernier administrateur actif de la clinique.'
+      );
+    END IF;
+  END IF;
+
+  v_already_pending := COALESCE(v_target.pending_deletion, FALSE);
+
+  UPDATE public.clinic_members
+  SET is_active = false,
+      pending_deletion = true,
+      deletion_requested_at = COALESCE(deletion_requested_at, v_now),
+      deletion_requested_by = COALESCE(deletion_requested_by, p_actor_member_id),
+      deletion_last_error = NULL,
+      session_revoked_at = COALESCE(session_revoked_at, v_now),
+      data_json = jsonb_set(COALESCE(data_json, '{}'::jsonb), '{isActive}', 'false'::jsonb, true),
+      updated_at = v_now
+  WHERE clinic_id = p_clinic_id
+    AND id = v_clean_target_id;
+
+  UPDATE public.clinic_member_sessions
+  SET revoked_at = COALESCE(revoked_at, v_now)
+  WHERE clinic_id = p_clinic_id
+    AND member_id = v_clean_target_id
+    AND revoked_at IS NULL;
+
+  UPDATE public.clinic_devices
+  SET member_id = NULL
+  WHERE clinic_id = p_clinic_id
+    AND member_id = v_clean_target_id;
+
+  IF v_target.auth_user_id IS NOT NULL THEN
+    BEGIN
+      DELETE FROM auth.sessions WHERE user_id = v_target.auth_user_id;
+    EXCEPTION WHEN insufficient_privilege OR undefined_table THEN
+      NULL;
+    END;
+  END IF;
+
+  SELECT *
+  INTO v_data_row
+  FROM public.clinic_data
+  WHERE clinic_id = p_clinic_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Données de clinique introuvables pour %', p_clinic_id;
+  END IF;
+
+  INSERT INTO public.clinic_deleted_records (id, clinic_id, table_name, record_id, deleted_at, deleted_by)
+  VALUES (
+    'tomb-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
+    p_clinic_id,
+    'users',
+    v_clean_target_id,
+    v_now,
+    p_actor_member_id
+  )
+  ON CONFLICT (clinic_id, table_name, record_id) DO UPDATE SET
+    deleted_at = EXCLUDED.deleted_at,
+    deleted_by = EXCLUDED.deleted_by;
+
+  v_next_users := public.build_clinic_users_projection(p_clinic_id);
+  v_new_version := COALESCE(v_data_row.version, 1) + 1;
+
+  UPDATE public.clinic_data
+  SET database_data = jsonb_set(COALESCE(database_data, '{}'::jsonb), '{users}', v_next_users, true),
+      version = v_new_version,
+      updated_at = v_now,
+      updated_by = p_actor_member_id
+  WHERE clinic_id = p_clinic_id;
+
+  INSERT INTO public.clinic_audit_log (
+    id, clinic_id, event_type, member_id, device_id, details, created_at
+  ) VALUES (
+    'aud-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
+    p_clinic_id,
+    'USER_DELETION_INITIATED',
+    p_actor_member_id,
+    v_clean_dev,
+    'Suppression engagée pour @' || v_target.username || CASE WHEN v_already_pending THEN ' (nouvelle tentative)' ELSE '' END,
+    v_now
+  );
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'authUserId', v_target.auth_user_id,
+    'username', v_target.username,
+    'alreadyPending', v_already_pending,
+    'version', v_new_version
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.finalize_clinic_member_deletion_tx(
+  p_clinic_id TEXT,
+  p_actor_member_id TEXT,
+  p_device_id TEXT,
+  p_target_member_id TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_clinic public.clinics%ROWTYPE;
+  v_actor public.clinic_members%ROWTYPE;
+  v_target public.clinic_members%ROWTYPE;
+  v_clean_dev TEXT := NULLIF(TRIM(COALESCE(p_device_id, '')), '');
+  v_clean_target_id TEXT := NULLIF(TRIM(COALESCE(p_target_member_id, '')), '');
+  v_now TIMESTAMPTZ := clock_timestamp();
+BEGIN
+  IF v_clean_target_id IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 400, 'error', 'Identifiant utilisateur manquant.');
+  END IF;
+
+  SELECT *
+  INTO v_clinic
+  FROM public.clinics
+  WHERE id = p_clinic_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Clinique introuvable.');
+  END IF;
+
+  PERFORM 1
+  FROM public.clinic_members
+  WHERE clinic_id = p_clinic_id
+  ORDER BY id
+  FOR UPDATE;
+
+  SELECT *
+  INTO v_actor
+  FROM public.clinic_members
+  WHERE id = p_actor_member_id
+    AND clinic_id = p_clinic_id
+    AND is_active = true
+    AND pending_deletion = false;
+
+  IF NOT FOUND OR NOT public.member_has_permission(v_actor.role, v_actor.permissions_json, 'users.delete') THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Accès non autorisé.');
+  END IF;
+
+  SELECT *
+  INTO v_target
+  FROM public.clinic_members
+  WHERE clinic_id = p_clinic_id
+    AND id = v_clean_target_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 404, 'error', 'Utilisateur introuvable.');
+  END IF;
+
+  IF v_target.pending_deletion <> true THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'statusCode', 409,
+      'error', 'Le compte n''est pas dans un état de suppression en attente.'
+    );
+  END IF;
+
+  IF v_clinic.owner_admin_user_id IS NOT NULL AND v_clean_target_id = v_clinic.owner_admin_user_id THEN
+    RETURN jsonb_build_object('success', false, 'statusCode', 400, 'error', 'Propriétaire protégé.');
+  END IF;
+
+  DELETE FROM public.clinic_members
+  WHERE clinic_id = p_clinic_id
+    AND id = v_clean_target_id;
+
+  INSERT INTO public.clinic_audit_log (
+    id, clinic_id, event_type, member_id, device_id, details, created_at
+  ) VALUES (
+    'aud-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
+    p_clinic_id,
+    'USER_DELETED',
+    p_actor_member_id,
+    v_clean_dev,
+    'Utilisateur @' || v_target.username || ' supprimé définitivement',
+    v_now
+  );
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'username', v_target.username
+  );
+END;
+$$;
+
 -- ----------------------------------------------------------------------------
--- 7. Upgrade sync_clinic_data_atomic & delete_clinic_record_atomic to Enforce
---    Granular Role + Override Permissions and Preserve Hidden Patient PHI
+-- 7. Update sync_clinic_data_atomic & delete_clinic_record_atomic to enforce
+--    resolved per-member permissions (default role + custom permissions_json)
 -- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.table_write_permissions(p_table TEXT)
+RETURNS TEXT[]
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  CASE p_table
+    WHEN 'patients' THEN RETURN ARRAY['patients.create', 'patients.edit', 'patients.archive', 'patients.delete', 'archives.restore'];
+    WHEN 'appointments' THEN RETURN ARRAY['appointments.create', 'appointments.edit', 'appointments.delete', 'archives.restore'];
+    WHEN 'waitingQueue' THEN RETURN ARRAY['waiting_room.manage', 'archives.restore'];
+    WHEN 'consultations' THEN RETURN ARRAY['consultations.create', 'consultations.edit', 'consultations.finalize', 'consultations.delete', 'archives.restore'];
+    WHEN 'prescriptions' THEN RETURN ARRAY['prescriptions.create', 'prescriptions.edit', 'prescriptions.delete', 'archives.restore'];
+    WHEN 'medications' THEN RETURN ARRAY['medications.manage', 'archives.restore'];
+    WHEN 'medicalActs' THEN RETURN ARRAY['medications.manage', 'archives.restore'];
+    WHEN 'medicalDocuments' THEN RETURN ARRAY['medical_documents.create', 'medical_documents.delete', 'archives.restore'];
+    WHEN 'medicalAttachments' THEN RETURN ARRAY['medical_documents.create', 'medical_documents.delete'];
+    WHEN 'patientMedicalHistories' THEN RETURN ARRAY['medical_history.edit'];
+    WHEN 'patientVitalEntries' THEN RETURN ARRAY['vitals.edit'];
+    WHEN 'clinicalTemplates' THEN RETURN ARRAY['clinical_templates.manage'];
+    WHEN 'labCatalogues' THEN RETURN ARRAY['clinical_templates.manage'];
+    WHEN 'labPanels' THEN RETURN ARRAY['clinical_templates.manage'];
+    WHEN 'billingRecords' THEN RETURN ARRAY['billing.create', 'billing.collect_payment', 'billing.delete', 'archives.restore'];
+    WHEN 'internalMessages' THEN RETURN ARRAY['messages.send', 'messages.view', 'archives.restore'];
+    ELSE RETURN ARRAY[]::TEXT[];
+  END CASE;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.table_delete_permissions(p_table TEXT)
+RETURNS TEXT[]
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  CASE p_table
+    WHEN 'patients' THEN RETURN ARRAY['patients.delete', 'archives.permanent_delete'];
+    WHEN 'appointments' THEN RETURN ARRAY['appointments.delete', 'archives.permanent_delete'];
+    WHEN 'waitingQueue' THEN RETURN ARRAY['waiting_room.manage', 'archives.permanent_delete'];
+    WHEN 'consultations' THEN RETURN ARRAY['consultations.delete', 'archives.permanent_delete'];
+    WHEN 'prescriptions' THEN RETURN ARRAY['prescriptions.delete', 'archives.permanent_delete'];
+    WHEN 'medications' THEN RETURN ARRAY['medications.manage', 'archives.permanent_delete'];
+    WHEN 'medicalActs' THEN RETURN ARRAY['medications.manage', 'archives.permanent_delete'];
+    WHEN 'medicalDocuments' THEN RETURN ARRAY['medical_documents.delete', 'archives.permanent_delete'];
+    WHEN 'medicalAttachments' THEN RETURN ARRAY['medical_documents.delete', 'archives.permanent_delete'];
+    WHEN 'patientMedicalHistories' THEN RETURN ARRAY['medical_history.edit', 'archives.permanent_delete'];
+    WHEN 'patientVitalEntries' THEN RETURN ARRAY['vitals.edit', 'archives.permanent_delete'];
+    WHEN 'clinicalTemplates' THEN RETURN ARRAY['clinical_templates.manage', 'archives.permanent_delete'];
+    WHEN 'labCatalogues' THEN RETURN ARRAY['clinical_templates.manage', 'archives.permanent_delete'];
+    WHEN 'labPanels' THEN RETURN ARRAY['clinical_templates.manage', 'archives.permanent_delete'];
+    WHEN 'billingRecords' THEN RETURN ARRAY['billing.delete', 'archives.permanent_delete'];
+    WHEN 'internalMessages' THEN RETURN ARRAY['messages.send', 'archives.permanent_delete'];
+    ELSE RETURN ARRAY['archives.permanent_delete'];
+  END CASE;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION public.sync_clinic_data_atomic(
   p_clinic_id TEXT,
@@ -838,7 +1383,6 @@ DECLARE
   v_member public.clinic_members%ROWTYPE;
   v_device public.clinic_devices%ROWTYPE;
   v_actor_role TEXT;
-  v_actor_perms JSONB;
   v_owner_admin_id TEXT;
   v_clean_dev TEXT := NULLIF(TRIM(COALESCE(p_device_id, '')), '');
   v_current_version BIGINT;
@@ -869,9 +1413,6 @@ DECLARE
   v_del_elem JSONB;
   v_rec_id TEXT;
   v_tbl TEXT;
-  v_required_perm TEXT;
-  v_can_edit_patient_medical BOOLEAN;
-  v_merged_patients JSONB;
   v_deleted_out JSONB := '[]'::jsonb;
 BEGIN
   SELECT owner_admin_user_id
@@ -897,8 +1438,6 @@ BEGIN
   END IF;
 
   v_actor_role := v_member.role;
-  v_actor_perms := COALESCE(v_member.permissions_json, '{}'::jsonb);
-
   IF NULLIF(UPPER(TRIM(COALESCE(p_role, ''))), '') IS NOT NULL
      AND UPPER(TRIM(p_role)) <> v_actor_role THEN
     RETURN jsonb_build_object('success', false, 'error', 'Incohérence de rôle utilisateur détectée.');
@@ -962,7 +1501,6 @@ BEGIN
     END IF;
   END IF;
 
-  -- Validate ALL deletion tombstones using authoritative role + override permissions
   IF jsonb_typeof(p_deleted_records) = 'array' THEN
     FOR v_del_elem IN SELECT * FROM jsonb_array_elements(p_deleted_records)
     LOOP
@@ -974,44 +1512,20 @@ BEGIN
       END IF;
 
       IF v_tbl = 'users' THEN
-        IF NOT public.member_has_permission(v_actor_role, v_actor_perms, 'users.delete') THEN
-          RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Accès refusé : Permission users.delete requise.');
-        END IF;
         RETURN jsonb_build_object(
           'success', false,
           'error', 'La suppression d''un compte employé doit passer exclusivement par le cycle de vie dédié (/users/delete).'
         );
       END IF;
 
-      v_required_perm := CASE v_tbl
-        WHEN 'patients' THEN 'patients.delete_permanent'
-        WHEN 'appointments' THEN 'appointments.delete_permanent'
-        WHEN 'waitingQueue' THEN 'waiting_queue.delete_permanent'
-        WHEN 'consultations' THEN 'consultations.delete_permanent'
-        WHEN 'prescriptions' THEN 'prescriptions.delete_permanent'
-        WHEN 'medicalDocuments' THEN 'medical_documents.delete_permanent'
-        WHEN 'medications' THEN 'medications.delete_permanent'
-        WHEN 'billingRecords' THEN 'billing.delete_permanent'
-        WHEN 'medicalAttachments' THEN 'medical_attachments.delete'
-        WHEN 'clinicalTemplates' THEN 'clinical_templates.manage'
-        WHEN 'medicalActs' THEN 'medical_acts.manage'
-        WHEN 'internalMessages' THEN 'messages.archive'
-        WHEN 'patientMedicalHistories' THEN 'medical_history.update'
-        WHEN 'patientVitalEntries' THEN 'vitals.update'
-        ELSE 'archive.delete_permanent'
-      END;
-
-      IF NOT (
-        public.member_has_permission(v_actor_role, v_actor_perms, v_required_perm)
-        OR (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'archive.delete_permanent')
-          AND v_tbl NOT IN ('consultations', 'prescriptions', 'clinicalTemplates', 'medicalAttachments')
-        )
-      ) THEN
+      IF NOT public.member_has_any_permission(v_member.role, v_member.permissions_json, public.table_delete_permissions(v_tbl)) THEN
         RETURN jsonb_build_object(
           'success', false,
           'statusCode', 403,
-          'error', 'Accès refusé : Permission insuffisante pour supprimer définitivement des données dans ' || v_tbl || '.'
+          'error', CASE WHEN v_actor_role = 'SECRETARY'
+            THEN 'Accès refusé (Secrétaire) : autorisation insuffisante pour supprimer ces enregistrements.'
+            ELSE 'Accès refusé : autorisation insuffisante pour supprimer ces enregistrements.'
+          END
         );
       END IF;
     END LOOP;
@@ -1035,55 +1549,13 @@ BEGIN
     END LOOP;
   END IF;
 
-  -- Merge arrays with permission enforcement
   v_merged := COALESCE(v_current_db, '{}'::jsonb);
 
   FOREACH v_key IN ARRAY v_keys
   LOOP
-    IF (v_key = 'consultations' AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'consultations.create')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'consultations.update')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'consultations.finalize')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'consultations.archive')
-        ))
-       OR (v_key = 'prescriptions' AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'prescriptions.create')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'prescriptions.update')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'prescriptions.archive')
-        ))
-       OR (v_key = 'clinicalTemplates' AND NOT public.member_has_permission(v_actor_role, v_actor_perms, 'clinical_templates.manage'))
-       OR (v_key = 'medicalDocuments' AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'medical_documents.create')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'medical_documents.update')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'medical_documents.archive')
-        ))
-       OR (v_key = 'medicalAttachments' AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'medical_attachments.upload')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'medical_attachments.update')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'medical_attachments.delete')
-        ))
-       OR (v_key = 'patientMedicalHistories' AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'medical_history.create')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'medical_history.update')
-        ))
-       OR (v_key = 'patientVitalEntries' AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'vitals.create')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'vitals.update')
-        ))
-       OR (v_key = 'medications' AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'medications.create')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'medications.update')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'medications.archive')
-        ))
-       OR (v_key = 'medicalActs' AND NOT public.member_has_permission(v_actor_role, v_actor_perms, 'medical_acts.manage'))
-       OR (v_key IN ('labCatalogues', 'labPanels') AND NOT (
-          public.member_has_permission(v_actor_role, v_actor_perms, 'clinical_templates.manage')
-          OR public.member_has_permission(v_actor_role, v_actor_perms, 'consultations.update')
-        ))
-    THEN
-      IF v_current_db ? v_key THEN
-        v_merged := jsonb_set(v_merged, ARRAY[v_key], COALESCE(v_current_db->v_key, '[]'::jsonb));
-      END IF;
+    IF NOT public.member_has_any_permission(v_member.role, v_member.permissions_json, public.table_write_permissions(v_key))
+       AND (v_current_db ? v_key) THEN
+      v_merged := jsonb_set(v_merged, ARRAY[v_key], COALESCE(v_current_db->v_key, '[]'::jsonb));
     ELSE
       v_merged := jsonb_set(
         v_merged,
@@ -1099,47 +1571,10 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- Preserve existing confidential patient medical fields when actor lacks patients.view_medical / patients.update_medical
-  v_can_edit_patient_medical :=
-    public.member_has_permission(v_actor_role, v_actor_perms, 'patients.view_medical')
-    AND public.member_has_permission(v_actor_role, v_actor_perms, 'patients.update_medical');
-
-  IF NOT v_can_edit_patient_medical AND jsonb_typeof(v_merged->'patients') = 'array' THEN
-    SELECT COALESCE(
-      jsonb_agg(
-        CASE
-          WHEN cur_pat.elem IS NOT NULL THEN
-            (pat.elem - ARRAY['bloodGroup','allergies','chronicDiseases','medicalHistory','surgicalHistory','currentTreatments'])
-            || jsonb_strip_nulls(jsonb_build_object(
-              'bloodGroup', cur_pat.elem->'bloodGroup',
-              'allergies', cur_pat.elem->'allergies',
-              'chronicDiseases', cur_pat.elem->'chronicDiseases',
-              'medicalHistory', cur_pat.elem->'medicalHistory',
-              'surgicalHistory', cur_pat.elem->'surgicalHistory',
-              'currentTreatments', cur_pat.elem->'currentTreatments'
-            ))
-          ELSE
-            pat.elem - ARRAY['bloodGroup','allergies','chronicDiseases','medicalHistory','surgicalHistory','currentTreatments']
-        END
-      ),
-      '[]'::jsonb
-    )
-    INTO v_merged_patients
-    FROM jsonb_array_elements(v_merged->'patients') AS pat(elem)
-    LEFT JOIN LATERAL (
-      SELECT c_elem AS elem
-      FROM jsonb_array_elements(COALESCE(v_current_db->'patients', '[]'::jsonb)) AS c_elem
-      WHERE c_elem->>'id' = pat.elem->>'id'
-      LIMIT 1
-    ) AS cur_pat ON TRUE;
-
-    v_merged := jsonb_set(v_merged, '{patients}', v_merged_patients, true);
-  END IF;
-
-  -- Authoritative canonical users projection
+  -- Always derive sanitized users projection strictly from authoritative clinic_members
   v_merged := jsonb_set(v_merged, '{users}', public.build_clinic_users_projection(p_clinic_id), true);
 
-  IF public.member_has_permission(v_actor_role, v_actor_perms, 'settings.update')
+  IF public.member_has_any_permission(v_member.role, v_member.permissions_json, ARRAY['settings.edit', 'settings.restore'])
      AND p_incoming_db ? 'settings'
      AND jsonb_typeof(p_incoming_db->'settings') = 'object' THEN
     v_merged := jsonb_set(
@@ -1217,9 +1652,6 @@ DECLARE
   v_tbl TEXT := public.normalize_sync_table_name(p_table_name);
   v_rec_id TEXT := TRIM(COALESCE(p_record_id, ''));
   v_clean_dev TEXT := NULLIF(TRIM(COALESCE(p_device_id, '')), '');
-  v_actor_role TEXT;
-  v_actor_perms JSONB;
-  v_required_perm TEXT;
   v_owner_admin_id TEXT;
   v_now TIMESTAMPTZ := clock_timestamp();
   v_new_version BIGINT;
@@ -1228,6 +1660,13 @@ DECLARE
 BEGIN
   IF v_tbl = '' OR v_rec_id = '' OR NOT public.is_allowed_sync_table(v_tbl) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Paramètres ou table de suppression invalides.');
+  END IF;
+
+  IF v_tbl = 'users' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'La suppression d''un compte employé doit passer exclusivement par begin_clinic_member_deletion_tx et finalize_clinic_member_deletion_tx.'
+    );
   END IF;
 
   SELECT owner_admin_user_id
@@ -1252,9 +1691,6 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'Membre de clinique inactif ou introuvable.');
   END IF;
 
-  v_actor_role := v_member.role;
-  v_actor_perms := COALESCE(v_member.permissions_json, '{}'::jsonb);
-
   IF v_clean_dev IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'Identifiant d''appareil requis.');
   END IF;
@@ -1269,43 +1705,14 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'Appareil non autorisé pour cette suppression.');
   END IF;
 
-  IF v_tbl = 'users' THEN
-    IF NOT public.member_has_permission(v_actor_role, v_actor_perms, 'users.delete') THEN
-      RETURN jsonb_build_object('success', false, 'statusCode', 403, 'error', 'Accès refusé : Permission users.delete requise.');
-    END IF;
-    RETURN jsonb_build_object(
-      'success', false,
-      'error', 'La suppression d''un compte employé doit passer exclusivement par begin_clinic_member_deletion_tx et finalize_clinic_member_deletion_tx.'
-    );
-  END IF;
-
-  v_required_perm := CASE v_tbl
-    WHEN 'patients' THEN 'patients.delete_permanent'
-    WHEN 'appointments' THEN 'appointments.delete_permanent'
-    WHEN 'waitingQueue' THEN 'waiting_queue.delete_permanent'
-    WHEN 'consultations' THEN 'consultations.delete_permanent'
-    WHEN 'prescriptions' THEN 'prescriptions.delete_permanent'
-    WHEN 'medicalDocuments' THEN 'medical_documents.delete_permanent'
-    WHEN 'medications' THEN 'medications.delete_permanent'
-    WHEN 'billingRecords' THEN 'billing.delete_permanent'
-    WHEN 'medicalAttachments' THEN 'medical_attachments.delete'
-    WHEN 'clinicalTemplates' THEN 'clinical_templates.manage'
-    WHEN 'medicalActs' THEN 'medical_acts.manage'
-    WHEN 'internalMessages' THEN 'messages.archive'
-    ELSE 'archive.delete_permanent'
-  END;
-
-  IF NOT (
-    public.member_has_permission(v_actor_role, v_actor_perms, v_required_perm)
-    OR (
-      public.member_has_permission(v_actor_role, v_actor_perms, 'archive.delete_permanent')
-      AND v_tbl NOT IN ('consultations', 'prescriptions', 'clinicalTemplates', 'medicalAttachments')
-    )
-  ) THEN
+  IF NOT public.member_has_any_permission(v_member.role, v_member.permissions_json, public.table_delete_permissions(v_tbl)) THEN
     RETURN jsonb_build_object(
       'success', false,
       'statusCode', 403,
-      'error', 'Accès refusé : Permission insuffisante pour supprimer définitivement ' || v_tbl || '.'
+      'error', CASE WHEN v_member.role = 'SECRETARY'
+        THEN 'Accès refusé (Secrétaire) : autorisation insuffisante pour supprimer ces dossiers.'
+        ELSE 'Accès refusé : autorisation insuffisante pour supprimer cet enregistrement.'
+      END
     );
   END IF;
 
@@ -1373,14 +1780,286 @@ END;
 $$;
 
 -- ----------------------------------------------------------------------------
--- 8. Restrict Execution Privileges Strictly to service_role
+-- 8. Preserve customPermissions during migrate_existing_clinic_tx
 -- ----------------------------------------------------------------------------
 
-REVOKE ALL ON FUNCTION public.resolve_role_default_permissions(TEXT) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.resolve_role_default_permissions(TEXT) TO authenticated, service_role;
+CREATE OR REPLACE FUNCTION public.migrate_existing_clinic_tx(
+  p_clinic_id TEXT,
+  p_license_id TEXT,
+  p_license_key TEXT,
+  p_clinic_name TEXT,
+  p_doctor_name TEXT,
+  p_specialty TEXT,
+  p_settings_json JSONB,
+  p_owner_admin_user_id TEXT,
+  p_license_type TEXT,
+  p_license_status TEXT,
+  p_license_expires_at TIMESTAMPTZ,
+  p_members JSONB,
+  p_device_row_id TEXT,
+  p_device_id TEXT,
+  p_device_name TEXT,
+  p_database_data JSONB,
+  p_deleted_records JSONB DEFAULT '[]'::jsonb,
+  p_migration_token TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_auth_row public.clinic_setup_authorizations%ROWTYPE;
+  v_clean_key TEXT := UPPER(TRIM(COALESCE(p_license_key, '')));
+  v_clean_dev TEXT := TRIM(COALESCE(p_device_id, ''));
+  v_clean_token TEXT := TRIM(COALESCE(p_migration_token, ''));
+  v_now TIMESTAMPTZ := clock_timestamp();
+  v_sanitized_db JSONB;
+  v_member JSONB;
+  v_member_id TEXT;
+  v_member_username TEXT;
+  v_member_role TEXT;
+  v_member_custom_perms JSONB;
+  v_member_resolved_perms JSONB;
+  v_member_auth_uid UUID;
+  v_member_email TEXT;
+  v_member_active BOOLEAN;
+  v_req_pwd_change BOOLEAN;
+  v_del JSONB;
+  v_del_tbl TEXT;
+  v_del_id TEXT;
+  v_owner_found BOOLEAN := FALSE;
+BEGIN
+  IF v_clean_key = '' OR v_clean_dev = '' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Clé de licence ou identifiant d''appareil manquant.'
+    );
+  END IF;
 
-REVOKE ALL ON FUNCTION public.member_has_permission(TEXT, JSONB, TEXT) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.member_has_permission(TEXT, JSONB, TEXT) TO authenticated, service_role;
+  IF v_clean_token = '' OR v_clean_token NOT LIKE 'mig-%' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Jeton d''autorisation de migration manquant ou invalide.'
+    );
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.clinics WHERE UPPER(license_key) = v_clean_key) THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'conflict', true,
+      'error', 'Une clinique existe déjà dans Supabase pour cette licence. Migration annulée pour éviter tout écrasement.'
+    );
+  END IF;
+
+  SELECT *
+  INTO v_auth_row
+  FROM public.clinic_setup_authorizations
+  WHERE token = v_clean_token
+    AND UPPER(license_key) = v_clean_key
+    AND used_at IS NULL
+  FOR UPDATE;
+
+  IF NOT FOUND OR v_auth_row.expires_at < v_now THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Jeton d''autorisation de migration invalide, expiré ou déjà utilisé.'
+    );
+  END IF;
+
+  IF v_auth_row.device_id <> v_clean_dev THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Cette autorisation de migration appartient à un autre appareil.'
+    );
+  END IF;
+
+  IF jsonb_typeof(p_deleted_records) = 'array' THEN
+    FOR v_del IN SELECT * FROM jsonb_array_elements(p_deleted_records)
+    LOOP
+      v_del_id := NULLIF(TRIM(COALESCE(v_del->>'recordId', v_del->>'id', '')), '');
+      v_del_tbl := public.normalize_sync_table_name(COALESCE(v_del->>'tableName', v_del->>'module', ''));
+      IF v_del_id IS NULL OR v_del_tbl = '' OR NOT public.is_allowed_sync_table(v_del_tbl) THEN
+        RETURN jsonb_build_object(
+          'success', false,
+          'error', 'Enregistrement supprimé invalide ou table non autorisée lors de la migration.'
+        );
+      END IF;
+    END LOOP;
+  END IF;
+
+  UPDATE public.clinic_setup_authorizations
+  SET used_at = v_now
+  WHERE token = v_auth_row.token;
+
+  INSERT INTO public.clinics (
+    id, license_key, clinic_name, doctor_name, specialty, settings_json, owner_admin_user_id, created_at, updated_at
+  ) VALUES (
+    p_clinic_id,
+    v_clean_key,
+    COALESCE(NULLIF(TRIM(p_clinic_name), ''), 'Cabinet Médical'),
+    COALESCE(NULLIF(TRIM(p_doctor_name), ''), 'Médecin'),
+    COALESCE(NULLIF(TRIM(p_specialty), ''), 'Médecine Générale'),
+    COALESCE(p_settings_json, '{}'::jsonb),
+    p_owner_admin_user_id,
+    v_now,
+    v_now
+  );
+
+  INSERT INTO public.clinic_licenses (
+    id, clinic_id, license_key, license_type, status, activated_at, expires_at, last_verified_at, created_at, updated_at
+  ) VALUES (
+    p_license_id,
+    p_clinic_id,
+    v_clean_key,
+    p_license_type,
+    COALESCE(NULLIF(p_license_status, ''), 'active'),
+    v_now,
+    p_license_expires_at,
+    v_now,
+    v_now,
+    v_now
+  );
+
+  IF jsonb_typeof(p_members) = 'array' THEN
+    FOR v_member IN SELECT * FROM jsonb_array_elements(p_members)
+    LOOP
+      v_member_id := NULLIF(TRIM(COALESCE(v_member->>'id', '')), '');
+      v_member_username := LOWER(TRIM(COALESCE(v_member->>'username', '')));
+      v_member_role := UPPER(TRIM(COALESCE(v_member->>'role', 'SECRETARY')));
+      IF v_member_role NOT IN ('ADMIN', 'DOCTOR', 'SECRETARY') THEN
+        v_member_role := 'SECRETARY';
+      END IF;
+      v_member_active := COALESCE((v_member->>'isActive')::boolean, true);
+      v_req_pwd_change := COALESCE((v_member->>'requiresPasswordChange')::boolean, false);
+      v_member_custom_perms := public.normalize_custom_permissions_jsonb(
+        v_member_role,
+        COALESCE(v_member->'customPermissions', v_member->'permissionsJson')
+      );
+      v_member_resolved_perms := public.resolve_member_permissions_jsonb(v_member_role, v_member_custom_perms);
+      v_member_auth_uid := NULL;
+      IF NULLIF(TRIM(COALESCE(v_member->>'authUserId', '')), '') IS NOT NULL THEN
+        v_member_auth_uid := (v_member->>'authUserId')::uuid;
+      END IF;
+      v_member_email := NULLIF(TRIM(COALESCE(v_member->>'internalAuthEmail', '')), '');
+
+      IF v_member_id IS NOT NULL AND v_member_username <> '' THEN
+        IF v_member_id = p_owner_admin_user_id AND v_member_role = 'ADMIN' THEN
+          v_owner_found := TRUE;
+        END IF;
+
+        INSERT INTO public.clinic_members (
+          id, clinic_id, auth_user_id, internal_auth_email, username, display_name, role, permissions_json,
+          is_active, requires_password_change, legacy_password_hash, legacy_password_salt,
+          password_migrated_at, data_json, created_at, updated_at
+        ) VALUES (
+          v_member_id,
+          p_clinic_id,
+          v_member_auth_uid,
+          v_member_email,
+          v_member_username,
+          COALESCE(NULLIF(TRIM(v_member->>'displayName'), ''), v_member_username),
+          v_member_role,
+          v_member_custom_perms,
+          v_member_active,
+          v_req_pwd_change,
+          NULLIF(TRIM(COALESCE(v_member->>'legacyPasswordHash', '')), ''),
+          NULLIF(TRIM(COALESCE(v_member->>'legacyPasswordSalt', '')), ''),
+          CASE WHEN v_member_auth_uid IS NOT NULL THEN v_now ELSE NULL END,
+          jsonb_build_object(
+            'id', v_member_id,
+            'username', v_member_username,
+            'displayName', COALESCE(NULLIF(TRIM(v_member->>'displayName'), ''), v_member_username),
+            'role', v_member_role,
+            'customPermissions', v_member_custom_perms,
+            'permissions', v_member_resolved_perms,
+            'isActive', v_member_active,
+            'mustChangePassword', v_req_pwd_change,
+            'createdAt', COALESCE(NULLIF(v_member->>'createdAt', ''), v_now::text)
+          ),
+          v_now,
+          v_now
+        )
+        ON CONFLICT (clinic_id, username) DO NOTHING;
+      END IF;
+    END LOOP;
+  END IF;
+
+  IF NOT v_owner_found THEN
+    RAISE EXCEPTION 'Propriétaire administrateur introuvable parmi les membres migrés.';
+  END IF;
+
+  INSERT INTO public.clinic_devices (
+    id, clinic_id, device_id, member_id, last_username, last_user_display_name,
+    device_name, registered_at, last_activity_at, last_verified_at, status, created_at
+  ) VALUES (
+    p_device_row_id,
+    p_clinic_id,
+    v_clean_dev,
+    p_owner_admin_user_id,
+    NULL,
+    NULL,
+    COALESCE(NULLIF(TRIM(p_device_name), ''), 'Poste Administrateur (Migration)'),
+    v_now,
+    v_now,
+    v_now,
+    'active',
+    v_now
+  );
+
+  v_sanitized_db := jsonb_set(
+    COALESCE(p_database_data, '{}'::jsonb),
+    '{users}',
+    public.build_clinic_users_projection(p_clinic_id),
+    true
+  );
+
+  INSERT INTO public.clinic_data (clinic_id, database_data, version, updated_at, updated_by)
+  VALUES (p_clinic_id, v_sanitized_db, 1, v_now, p_owner_admin_user_id);
+
+  IF jsonb_typeof(p_deleted_records) = 'array' THEN
+    FOR v_del IN SELECT * FROM jsonb_array_elements(p_deleted_records)
+    LOOP
+      v_del_id := NULLIF(TRIM(COALESCE(v_del->>'recordId', v_del->>'id', '')), '');
+      v_del_tbl := public.normalize_sync_table_name(COALESCE(v_del->>'tableName', v_del->>'module', ''));
+      IF v_del_id IS NOT NULL AND v_del_tbl <> '' THEN
+        INSERT INTO public.clinic_deleted_records (id, clinic_id, table_name, record_id, deleted_at, deleted_by)
+        VALUES (
+          'tomb-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
+          p_clinic_id,
+          v_del_tbl,
+          v_del_id,
+          v_now,
+          p_owner_admin_user_id
+        )
+        ON CONFLICT (clinic_id, table_name, record_id) DO NOTHING;
+      END IF;
+    END LOOP;
+  END IF;
+
+  INSERT INTO public.clinic_audit_log (id, clinic_id, event_type, member_id, device_id, details, created_at)
+  VALUES (
+    'aud-' || extract(epoch from v_now)::bigint::text || '-' || encode(gen_random_bytes(4), 'hex'),
+    p_clinic_id,
+    'LOCAL_MIGRATION_COMPLETED',
+    p_owner_admin_user_id,
+    v_clean_dev,
+    'Migration initiale depuis base locale vers Supabase (' || COALESCE(jsonb_array_length(p_members), 0)::text || ' utilisateurs)',
+    v_now
+  );
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'clinicId', p_clinic_id,
+    'version', 1,
+    'databaseData', v_sanitized_db
+  );
+END;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 9. Strict Execution Grants: service_role ONLY for RBAC & TX Helpers
+-- ----------------------------------------------------------------------------
 
 REVOKE ALL ON FUNCTION public.create_clinic_member_tx(
   TEXT, TEXT, TEXT, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, BOOLEAN, JSONB
@@ -1396,6 +2075,27 @@ GRANT EXECUTE ON FUNCTION public.update_clinic_member_access_tx(
   TEXT, TEXT, TEXT, TEXT, TEXT, JSONB
 ) TO service_role;
 
+REVOKE ALL ON FUNCTION public.toggle_clinic_member_active_tx(
+  TEXT, TEXT, TEXT, TEXT, BOOLEAN
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.toggle_clinic_member_active_tx(
+  TEXT, TEXT, TEXT, TEXT, BOOLEAN
+) TO service_role;
+
+REVOKE ALL ON FUNCTION public.begin_clinic_member_deletion_tx(
+  TEXT, TEXT, TEXT, TEXT
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.begin_clinic_member_deletion_tx(
+  TEXT, TEXT, TEXT, TEXT
+) TO service_role;
+
+REVOKE ALL ON FUNCTION public.finalize_clinic_member_deletion_tx(
+  TEXT, TEXT, TEXT, TEXT
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.finalize_clinic_member_deletion_tx(
+  TEXT, TEXT, TEXT, TEXT
+) TO service_role;
+
 REVOKE ALL ON FUNCTION public.sync_clinic_data_atomic(
   TEXT, TEXT, TEXT, TEXT, BIGINT, BOOLEAN, JSONB, JSONB
 ) FROM PUBLIC, anon, authenticated;
@@ -1408,4 +2108,18 @@ REVOKE ALL ON FUNCTION public.delete_clinic_record_atomic(
 ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_clinic_record_atomic(
   TEXT, TEXT, TEXT, TEXT, TEXT
+) TO service_role;
+
+REVOKE ALL ON FUNCTION public.build_clinic_users_projection(
+  TEXT
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.build_clinic_users_projection(
+  TEXT
+) TO service_role;
+
+REVOKE ALL ON FUNCTION public.migrate_existing_clinic_tx(
+  TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT, TEXT, TIMESTAMPTZ, JSONB, TEXT, TEXT, TEXT, JSONB, JSONB, TEXT
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.migrate_existing_clinic_tx(
+  TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT, TEXT, TIMESTAMPTZ, JSONB, TEXT, TEXT, TEXT, JSONB, JSONB, TEXT
 ) TO service_role;

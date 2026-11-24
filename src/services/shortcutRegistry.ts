@@ -7,7 +7,12 @@
  * Designed with the ergonomics of TechDesk DZ adapted cleanly for MediFlow DZ medical workflows.
  */
 
-import { canAccessModule, hasPermission, type PermissionActorLike, type Permission } from './permissions';
+import {
+  RbacActor,
+  PermissionKey,
+  hasAnyPermission,
+  canAccessModule,
+} from '../utils/rbac';
 
 export type ShortcutCategory = 'navigation' | 'actions' | 'general';
 
@@ -59,6 +64,7 @@ export interface AuthoritativeShortcut {
   labelEn?: string;
   allowInInput?: boolean;
   requiredRole?: 'ADMIN' | 'DOCTOR' | 'SECRETARY';
+  requiredPermissions?: PermissionKey[];
 }
 
 /**
@@ -351,6 +357,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     descAr: 'فتح استمارة تسجيل مريض جديد في العيادة',
     labelEn: 'New Patient',
     allowInInput: false,
+    requiredPermissions: ['patients.create'],
   },
   {
     id: 'action.new_consultation',
@@ -365,6 +372,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     descAr: 'بدء فحص طبي جديد وتسجيل الفحوصات والتشخيص',
     labelEn: 'New Consultation',
     allowInInput: false,
+    requiredPermissions: ['consultations.create'],
   },
   {
     id: 'action.new_appointment',
@@ -379,6 +387,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     descAr: 'إضافة موعد جديد في جدول مواعيد العيادة',
     labelEn: 'New Appointment',
     allowInInput: false,
+    requiredPermissions: ['appointments.create'],
   },
   {
     id: 'action.new_prescription',
@@ -394,6 +403,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     labelEn: 'New Prescription',
     allowInInput: false,
     requiredRole: 'DOCTOR',
+    requiredPermissions: ['prescriptions.create'],
   },
   {
     id: 'action.new_document',
@@ -408,6 +418,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     descAr: 'إنشاء شهادة طبية أو عطل مرضي أو وثيقة رسمية',
     labelEn: 'New Document',
     allowInInput: false,
+    requiredPermissions: ['medical_documents.create'],
   },
   {
     id: 'action.new_invoice',
@@ -422,6 +433,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     descAr: 'تسجيل عملية دفع أتعاب طبية أو فحص في الصندوق',
     labelEn: 'New Invoice / Payment',
     allowInInput: false,
+    requiredPermissions: ['billing.create'],
   },
   {
     id: 'action.new_message',
@@ -436,6 +448,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     descAr: 'إرسال رسالة تواصل داخلية لأعضاء العيادة',
     labelEn: 'New Message',
     allowInInput: false,
+    requiredPermissions: ['messages.send'],
   },
   {
     id: 'action.call_next',
@@ -450,6 +463,7 @@ export const AUTHORITATIVE_SHORTCUTS: AuthoritativeShortcut[] = [
     descAr: 'استدعاء المريض صاحب الدور التالي في قاعة الانتظار',
     labelEn: 'Call Next Patient',
     allowInInput: false,
+    requiredPermissions: ['waiting_room.manage'],
   },
 ];
 
@@ -480,62 +494,40 @@ const BROWSER_RESERVED_KEYS = new Set([
   'META+Z',
 ]);
 
-const SHORTCUT_PERMISSION_MAP: Record<string, { module?: string; permission?: Permission }> = {
-  'general.search_patients': { permission: 'patients.view' },
-  'general.tv_mode': { permission: 'waiting_queue.view' },
-  'general.ai_assistant': { permission: 'ai_assistant.use' },
-
-  'nav.dashboard': { module: 'dashboard' },
-  'nav.patients': { module: 'patients' },
-  'nav.consultations': { module: 'consultations' },
-  'nav.appointments': { module: 'appointments' },
-  'nav.waiting_room': { module: 'waiting_room' },
-  'nav.prescriptions': { module: 'prescriptions' },
-  'nav.medications': { module: 'medications' },
-  'nav.documents': { module: 'documents' },
-  'nav.billing': { module: 'billing' },
-  'nav.statistics': { module: 'statistics' },
-  'nav.messages': { module: 'messages' },
-  'nav.archives': { module: 'archives' },
-  'nav.settings': { module: 'settings' },
-  'nav.users': { module: 'users' },
-
-  'action.new_patient': { permission: 'patients.create' },
-  'action.new_consultation': { permission: 'consultations.create' },
-  'action.new_appointment': { permission: 'appointments.create' },
-  'action.new_prescription': { permission: 'prescriptions.create' },
-  'action.new_document': { permission: 'medical_documents.create' },
-  'action.new_invoice': { permission: 'billing.create' },
-  'action.new_message': { permission: 'messages.send' },
-  'action.call_next': { permission: 'waiting_queue.call' },
-};
-
-export function isActionAllowedForRole(
+export function isActionAllowedForActor(
   shortcutId: string,
-  roleOrActor?: string | PermissionActorLike | null
+  actor?: RbacActor | string | null
 ): boolean {
-  if (!roleOrActor) return false;
-  const actor: PermissionActorLike =
-    typeof roleOrActor === 'string' ? { role: roleOrActor } : roleOrActor;
-
-  const rule = SHORTCUT_PERMISSION_MAP[shortcutId];
-  if (rule) {
-    if (rule.module) return canAccessModule(actor, rule.module);
-    if (rule.permission) return hasPermission(actor, rule.permission);
+  if (!actor) return true;
+  if (shortcutId === 'general.search_patients') {
+    return typeof actor === 'string'
+      ? hasAnyPermission(actor, ['patients.view'])
+      : hasAnyPermission(actor, ['patients.view']);
   }
-
+  if (shortcutId.startsWith('nav.')) {
+    const mod = shortcutId.slice(4);
+    return canAccessModule(actor, mod);
+  }
   const def = AUTHORITATIVE_SHORTCUTS.find((s) => s.id === shortcutId);
+  if (def?.requiredPermissions && def.requiredPermissions.length > 0) {
+    return hasAnyPermission(actor, def.requiredPermissions);
+  }
   if (!def || !def.requiredRole) return true;
-  if (def.requiredRole === 'ADMIN') return actor.role === 'ADMIN';
-  if (def.requiredRole === 'DOCTOR') return actor.role === 'DOCTOR' || actor.role === 'ADMIN';
+
+  const role = typeof actor === 'string' ? actor : actor.role;
+  if (role === 'ADMIN') return true;
+  if (def.requiredRole === 'ADMIN' && role !== 'ADMIN') {
+    return false;
+  }
+  if (def.requiredRole === 'DOCTOR' && role !== 'DOCTOR' && role !== 'ADMIN') {
+    return false;
+  }
   return true;
 }
 
-export function isShortcutAllowedForActor(
-  shortcutId: string,
-  actor?: PermissionActorLike | null
-): boolean {
-  return isActionAllowedForRole(shortcutId, actor);
+export function isActionAllowedForRole(shortcutId: string, role?: string | null): boolean {
+  if (!role) return true;
+  return isActionAllowedForActor(shortcutId, role);
 }
 
 class ShortcutRegistry {

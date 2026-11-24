@@ -243,13 +243,9 @@ class ClinicSyncClient {
       return;
     }
     try {
-      const permissions = require('./permissions.cjs');
-      const edition = permissions.normalizeProductEdition(clinic.edition || clinic.clinicEdition);
       this.localDatabase.saveClinicRecord({
         id: clinic.id,
         licenseKey: clinic.licenseKey || licenseKeyFallback || '',
-        edition,
-        editionName: permissions.getEditionCommercialName(edition),
         clinicName: clinic.clinicName || clinic.clinic_name || '',
         doctorName: clinic.doctorName || clinic.doctor_name || '',
         specialty: clinic.specialty || '',
@@ -353,8 +349,6 @@ class ClinicSyncClient {
           return this.inProcessBackend.toggleUserActiveStatus(token, body?.userId, body?.isActive);
         case '/users/delete':
           return this.inProcessBackend.deleteUserAccount(token, body?.userId);
-        case '/users/update-access':
-          return this.inProcessBackend.updateUserAccess(token, body);
         case '/users/change-password':
           return this.inProcessBackend.changeUserPassword(token, body);
         case '/users/admin-reset-password':
@@ -505,14 +499,6 @@ class ClinicSyncClient {
       this.pendingSetupAuthorizationToken = null;
       this.localDatabase.saveDatabase(res.databaseData);
       this.persistLocalClinicRecord(res.clinic, payload.licenseKey || payload?.clinic?.licenseKey);
-      const dbInst = this.localDatabase?.getDbInstance?.();
-      if (dbInst) {
-        try {
-          dbInst
-            .prepare("INSERT INTO settings (key, value) VALUES ('pending_remote_setup', '1') ON CONFLICT(key) DO UPDATE SET value = '1'")
-            .run();
-        } catch {}
-      }
       this.currentSession = { token: res.sessionToken, user: res.user, clinic: res.clinic };
       if (Number.isInteger(res.version)) {
         this.setCentralSyncVersion(res.version);
@@ -658,8 +644,7 @@ class ClinicSyncClient {
 
       // Server explicitly rejected request (revoked device, invalid session, RBAC violation)
       const isRevoked = Boolean(res?.isRevoked);
-      const isForbidden = Boolean(res?.forbidden);
-      const isAuthFailure = !isForbidden && (isRevoked || /session|expir|révoqu|invalide/i.test(String(res?.error || '')));
+      const isAuthFailure = isRevoked || /session|expir|révoqu|invalide/i.test(String(res?.error || ''));
       if (!isRevoked && !isAuthFailure) {
         // E.g. RBAC violation: restore authoritative central snapshot to prevent silent local divergence
         try {
@@ -670,7 +655,6 @@ class ClinicSyncClient {
         success: false,
         synced: false,
         rejected: true,
-        forbidden: isForbidden,
         isRevoked,
         authExpired: isAuthFailure,
         error: res?.error || 'Synchronisation refusée par le serveur central.',
@@ -873,20 +857,6 @@ class ClinicSyncClient {
   async deleteUser(token, userId) {
     const effectiveToken = token || this.currentSession?.token;
     const res = await this.makeRequest('/users/delete', 'POST', { userId }, effectiveToken);
-    if (res.success) {
-      await this.syncDown(effectiveToken);
-    }
-    return res;
-  }
-
-  async updateUserAccess(token, userId, payload) {
-    const effectiveToken = token || this.currentSession?.token;
-    const res = await this.makeRequest(
-      '/users/update-access',
-      'POST',
-      { userId, ...(payload || {}) },
-      effectiveToken
-    );
     if (res.success) {
       await this.syncDown(effectiveToken);
     }

@@ -9,7 +9,6 @@ import {
   Bell,
   Trash2,
   Archive,
-  ShieldAlert,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -21,26 +20,19 @@ import { formatDateTime } from '../../utils/formatters';
 
 export const InternalMessagesView: React.FC = () => {
   const { t, dir } = useTranslation();
-  const { hasPermission, hasAnyPermission, role, currentUser } = useAuth();
+  const { hasPermission } = useAuth();
+  const canSendMessages = hasPermission('messages.send');
   const db = StorageRepository.getDatabase();
   const settings = db.settings;
-
-  const canView = hasPermission('messages.view');
-  const canSend = hasPermission('messages.send');
-  const canArchive = hasPermission('messages.archive');
-  const canDeletePermanent = hasAnyPermission(['messages.archive', 'archive.delete_permanent']);
 
   const [messages, setMessages] = useState<InternalMessage[]>(() =>
     StorageRepository.getInternalMessages().sort((a, b) => (b.createdAt || b.date).localeCompare(a.createdAt || a.date))
   );
 
-  const [senderRole, setSenderRole] = useState<'DOCTOR' | 'SECRETARY'>(() =>
-    role === 'SECRETARY' ? 'SECRETARY' : 'DOCTOR'
-  );
+  const [senderRole, setSenderRole] = useState<'DOCTOR' | 'SECRETARY'>('SECRETARY');
   const [content, setContent] = useState('');
   const [urgency, setUrgency] = useState<'LOW' | 'NORMAL' | 'URGENT'>('NORMAL');
   const [msgToArchive, setMsgToArchive] = useState<InternalMessage | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
 
   const refreshList = () => {
     setMessages(
@@ -48,85 +40,43 @@ export const InternalMessagesView: React.FC = () => {
     );
   };
 
-  const effectiveSenderRole: 'DOCTOR' | 'SECRETARY' =
-    role === 'ADMIN' ? senderRole : role === 'SECRETARY' ? 'SECRETARY' : 'DOCTOR';
-
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSend || !content.trim()) return;
-    setActionError(null);
+    if (!canSendMessages) return;
+    if (!content.trim()) return;
 
-    try {
-      StorageRepository.saveInternalMessage({
-        senderName:
-          currentUser?.fullName ||
-          currentUser?.displayName ||
-          (effectiveSenderRole === 'DOCTOR'
-            ? `${t('common.doctorPrefix', 'Dr.')} ${settings.doctorName}`
-            : t('users.roleSecretary', 'Secrétariat')),
-        senderRole: effectiveSenderRole,
-        content: content.trim(),
-        urgency,
-        isRead: false,
-      });
-      setContent('');
-      setUrgency('NORMAL');
-      refreshList();
-    } catch (err: any) {
-      setActionError(err?.message || t('messages.sendError', "Erreur lors de l'envoi du message."));
-    }
+    StorageRepository.saveInternalMessage({
+      senderName:
+        senderRole === 'DOCTOR'
+          ? `${t('common.doctorPrefix', 'Dr.')} ${settings.doctorName}`
+          : t('users.roleSecretary', 'Secrétariat'),
+      senderRole,
+      content: content.trim(),
+      urgency,
+      isRead: false,
+    });
+
+    setContent('');
+    setUrgency('NORMAL');
+    refreshList();
   };
 
   const handleToggleRead = (msg: InternalMessage) => {
-    if (!canSend && !canView) return;
-    setActionError(null);
-    try {
-      StorageRepository.saveInternalMessage({
-        ...msg,
-        isRead: !msg.isRead,
-      });
-      refreshList();
-    } catch (err: any) {
-      setActionError(err?.message || t('messages.updateError', 'Erreur lors de la mise à jour du message.'));
-    }
+    StorageRepository.saveInternalMessage({
+      ...msg,
+      isRead: !msg.isRead,
+    });
+    refreshList();
   };
 
   const handleDelete = (id: string) => {
-    if (!canDeletePermanent) return;
-    setActionError(null);
-    try {
-      StorageRepository.deleteInternalMessage(id);
-      refreshList();
-    } catch (err: any) {
-      setActionError(err?.message || t('messages.deleteError', 'Erreur lors de la suppression du message.'));
-    }
+    if (!canSendMessages) return;
+    StorageRepository.deleteInternalMessage(id);
+    refreshList();
   };
-
-  if (!canView) {
-    return (
-      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
-        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          {t('common.accessDenied', 'Accès non autorisé')}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t('messages.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter la messagerie interne.')}
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div dir={dir} className="space-y-6">
-      {actionError && (
-        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
-          <span>{actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} className="underline cursor-pointer">
-            {t('common.close', 'Fermer')}
-          </button>
-        </div>
-      )}
-
       {/* Top Header */}
       <div>
         <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -140,7 +90,7 @@ export const InternalMessagesView: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Message Composer Panel */}
-        {canSend && (
+        {canSendMessages && (
           <div className="lg:col-span-1 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4">
             <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
               <Send className="w-4 h-4 text-blue-600" />
@@ -157,10 +107,9 @@ export const InternalMessagesView: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={role !== 'ADMIN' && effectiveSenderRole !== 'SECRETARY'}
                     onClick={() => setSenderRole('SECRETARY')}
-                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                      effectiveSenderRole === 'SECRETARY'
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                      senderRole === 'SECRETARY'
                         ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-500 text-blue-700 dark:text-blue-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
                     }`}
@@ -169,10 +118,9 @@ export const InternalMessagesView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    disabled={role !== 'ADMIN' && effectiveSenderRole !== 'DOCTOR'}
                     onClick={() => setSenderRole('DOCTOR')}
-                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                      effectiveSenderRole === 'DOCTOR'
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                      senderRole === 'DOCTOR'
                         ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-500 text-blue-700 dark:text-blue-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
                     }`}
@@ -223,7 +171,7 @@ export const InternalMessagesView: React.FC = () => {
         )}
 
         {/* Message Feed */}
-        <div className={`${canSend ? 'lg:col-span-2' : 'lg:col-span-3'} bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs flex flex-col`}>
+        <div className={`${canSendMessages ? 'lg:col-span-2' : 'lg:col-span-3'} bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs flex flex-col`}>
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 mb-4">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
               {t('messages.historyTitle', 'Historique des échanges')} ({messages.length})
@@ -286,8 +234,8 @@ export const InternalMessagesView: React.FC = () => {
                       {msg.isRead ? t('messages.markUnread', 'Marquer non lu') : t('messages.markRead', 'Considérer comme lu')}
                     </button>
 
-                    <div className="flex items-center gap-2">
-                      {canArchive && (
+                    {canSendMessages && (
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setMsgToArchive(msg)}
@@ -296,9 +244,7 @@ export const InternalMessagesView: React.FC = () => {
                         >
                           <Archive className="w-3.5 h-3.5" />
                         </button>
-                      )}
 
-                      {canDeletePermanent && (
                         <button
                           type="button"
                           onClick={() => handleDelete(msg.id)}
@@ -307,8 +253,8 @@ export const InternalMessagesView: React.FC = () => {
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))
@@ -317,7 +263,7 @@ export const InternalMessagesView: React.FC = () => {
         </div>
       </div>
 
-      {canArchive && msgToArchive && (
+      {msgToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(msgToArchive)}
           onClose={() => setMsgToArchive(null)}
@@ -325,12 +271,7 @@ export const InternalMessagesView: React.FC = () => {
           itemName={`${t('messages.messageFromPrefix', 'Message de')} ${msgToArchive.senderName || msgToArchive.fromUser || t('common.user', 'Utilisateur')}`}
           itemReference={msgToArchive.content.slice(0, 30)}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord(
-              'messages',
-              msgToArchive.id,
-              reason,
-              currentUser?.username || currentUser?.displayName || 'admin'
-            );
+            const res = await ArchiveService.archiveRecord('messages', msgToArchive.id, reason);
             if (res.success) {
               refreshList();
             }

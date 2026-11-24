@@ -23,15 +23,15 @@ import {
   AUTHORITATIVE_SHORTCUTS,
   shortcutRegistry,
   ShortcutCategory,
-  isShortcutAllowedForActor,
+  isActionAllowedForActor,
 } from '../../services/shortcutRegistry';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 
 export const ShortcutsSettingsCard: React.FC = () => {
   const { t, language, dir } = useTranslation();
-  const { actor, hasPermission } = useAuth();
-  const canEditShortcuts = hasPermission('settings.update');
+  const { role, permissions, hasPermission } = useAuth();
+  const canEditSettings = hasPermission('settings.edit');
   const isAr = language === 'ar';
 
   const [searchFilter, setSearchFilter] = useState('');
@@ -73,7 +73,8 @@ export const ShortcutsSettingsCard: React.FC = () => {
   }, [isAr]);
 
   const shortcutsList = useMemo(() => {
-    return AUTHORITATIVE_SHORTCUTS.filter((auth) => isShortcutAllowedForActor(auth.id, actor)).map((auth) => {
+    const actor = { role, permissions };
+    return AUTHORITATIVE_SHORTCUTS.filter((auth) => isActionAllowedForActor(auth.id, actor)).map((auth) => {
       const effectiveKey = shortcutRegistry.getEffectiveKey(auth.id);
       const isCustomized = effectiveKey !== auth.defaultKey;
       const isDisabled = shortcutRegistry.isShortcutDisabled(auth.id);
@@ -87,7 +88,7 @@ export const ShortcutsSettingsCard: React.FC = () => {
         desc: isAr && auth.descAr ? auth.descAr : t(auth.descKey, auth.defaultDesc),
       };
     });
-  }, [t, isAr, actor]);
+  }, [t, isAr, role, permissions]);
 
   const filteredShortcuts = useMemo(() => {
     let list = shortcutsList;
@@ -227,7 +228,7 @@ export const ShortcutsSettingsCard: React.FC = () => {
           </p>
         </div>
 
-        {canEditShortcuts && (
+        {canEditSettings && (
           <button
             type="button"
             onClick={handleRestoreAllDefaults}
@@ -350,7 +351,7 @@ export const ShortcutsSettingsCard: React.FC = () => {
                   )}
 
                   {/* Edit Button */}
-                  {!isEditing && canEditShortcuts ? (
+                  {!isEditing && canEditSettings ? (
                     <>
                       <button
                         type="button"

@@ -32,12 +32,10 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 }) => {
   const { t, language, dir } = useTranslation();
   const { hasPermission } = useAuth();
-  const canView = hasPermission('medical_attachments.view');
-  const canUpload = hasPermission('medical_attachments.upload');
-  const canDelete = hasPermission('medical_attachments.delete');
-
+  const canCreateDoc = hasPermission('medical_documents.create');
+  const canDeleteDoc = hasPermission('medical_documents.delete');
   const [attachments, setAttachments] = useState<MedicalAttachment[]>(() =>
-    canView ? StorageRepository.getMedicalAttachments(patient.id, consultationId) : []
+    StorageRepository.getMedicalAttachments(patient.id, consultationId)
   );
   const [thumbnailUrls, setThumbnailUrls] = useState<Record<string, string>>({});
 
@@ -64,17 +62,16 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   );
 
   const refreshList = () => {
-    setAttachments(canView ? StorageRepository.getMedicalAttachments(patient.id, consultationId) : []);
+    setAttachments(StorageRepository.getMedicalAttachments(patient.id, consultationId));
     onRefresh?.();
   };
 
   useEffect(() => {
-    setAttachments(canView ? StorageRepository.getMedicalAttachments(patient.id, consultationId) : []);
-  }, [patient.id, consultationId, canView]);
+    setAttachments(StorageRepository.getMedicalAttachments(patient.id, consultationId));
+  }, [patient.id, consultationId]);
 
   // Lazily resolve signed URLs for cloud-stored image thumbnails
   useEffect(() => {
-    if (!canView) return;
     let cancelled = false;
     const cloudImages = attachments.filter(
       (att) =>
@@ -103,10 +100,9 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [attachments, thumbnailUrls, canView]);
+  }, [attachments, thumbnailUrls]);
 
   const handleOpenPreview = async (att: MedicalAttachment) => {
-    if (!canView) return;
     setPreviewAttachment(att);
     setPreviewError(null);
     if (att.dataUrl) {
@@ -162,7 +158,8 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
 
   const handleSaveUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isUploading || !canUpload) return;
+    if (!canCreateDoc) return;
+    if (isUploading) return;
     setError(null);
 
     if (!selectedFile || !fileBase64) {
@@ -210,9 +207,11 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    if (!canDelete) return;
-    await StorageRepository.deleteMedicalAttachment(id);
-    refreshList();
+    if (!canDeleteDoc) return;
+    if (window.confirm(t('imaging.deleteConfirm', "Voulez-vous supprimer ce document d'imagerie ?"))) {
+      await StorageRepository.deleteMedicalAttachment(id);
+      refreshList();
+    }
   };
 
   const modalityLabels: Record<ImagingModality, string> = {
@@ -224,14 +223,6 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
     ECG_TRACÉ: 'ECG',
     AUTRE: t('imaging.modalities.AUTRE', 'Autre document'),
   };
-
-  if (!canView) {
-    return (
-      <div className="p-8 text-center text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl">
-        Accès à l'imagerie médicale et aux pièces jointes restreint.
-      </div>
-    );
-  }
 
   return (
     <div dir={dir} className="space-y-6">
@@ -247,7 +238,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
           </p>
         </div>
 
-        {canUpload && (
+        {canCreateDoc && (
           <button
             type="button"
             onClick={() => {
@@ -371,7 +362,7 @@ export const PatientImagingSection: React.FC<PatientImagingSectionProps> = ({
                       <span>{t('common.view', 'Consulter')}</span>
                     </button>
 
-                    {canDelete && (
+                    {canDeleteDoc && (
                       <button
                         type="button"
                         onClick={() => handleDelete(att.id)}

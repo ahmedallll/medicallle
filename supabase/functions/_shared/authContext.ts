@@ -1,12 +1,10 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import {
-  type Permission,
+  normalizeCustomPermissions,
+  resolvePermissions,
+  type CustomPermissionsOverride,
   type PermissionMap,
-  type UserRole,
-  parsePermissionsJson,
-  resolveEffectivePermissions,
-} from './permissions.ts';
-import { type ProductEdition, normalizeProductEdition } from './licenseWorker.ts';
+} from './rbac.ts';
 
 export interface AuthenticatedClinicContext {
   jwt: string;
@@ -14,13 +12,11 @@ export interface AuthenticatedClinicContext {
   authUserId: string;
   memberId: string;
   clinicId: string;
-  clinicEdition: ProductEdition;
   username: string;
   displayName: string;
-  role: UserRole;
+  role: 'ADMIN' | 'DOCTOR' | 'SECRETARY';
+  customPermissions: CustomPermissionsOverride | null;
   permissions: PermissionMap;
-  effectivePermissions: Record<Permission, boolean>;
-  isClinicOwner: boolean;
   requiresPasswordChange: boolean;
   deviceId: string;
 }
@@ -132,7 +128,7 @@ export async function resolveAuthenticatedContext(
   const { data: member, error: memberErr } = await supabaseAdmin
     .from('clinic_members')
     .select(
-      'id, clinic_id, auth_user_id, username, display_name, role, permissions_json, data_json, is_active, pending_deletion, requires_password_change, session_revoked_at'
+      'id, clinic_id, auth_user_id, username, display_name, role, permissions_json, is_active, pending_deletion, requires_password_change, session_revoked_at'
     )
     .eq('auth_user_id', authUserId)
     .maybeSingle();
@@ -358,69 +354,8 @@ export async function resolveAuthenticatedContext(
     };
   }
 
-  let isClinicOwner = false;
-  let clinicEdition: ProductEdition = 'MULTI_USER';
-  let ownerAdminUserId: string | null = null;
-  try {
-    const { data: clinicRow, error: clinicErr } = await supabaseAdmin
-      .from('clinics')
-      .select('owner_admin_user_id, edition')
-      .eq('id', member.clinic_id)
-      .maybeSingle();
-    if (clinicErr) {
-      return {
-        valid: false,
-        statusCode: 503,
-        error: "Impossible de vérifier l'édition commerciale de la clinique.",
-      };
-    }
-    if (clinicRow) {
-      clinicEdition = normalizeProductEdition((clinicRow as Record<string, unknown>).edition);
-      ownerAdminUserId = clinicRow.owner_admin_user_id
-        ? String(clinicRow.owner_admin_user_id)
-        : null;
-      if (ownerAdminUserId) {
-        isClinicOwner = ownerAdminUserId === member.id;
-      }
-    }
-  } catch {
-    return {
-      valid: false,
-      statusCode: 503,
-      error: "Impossible de vérifier l'édition commerciale de la clinique.",
-    };
-  }
-
-  const rawPerms =
-    (member as Record<string, unknown>).permissions_json ??
-    ((member as Record<string, unknown>).data_json as Record<string, unknown> | undefined)
-      ?.permissions ??
-    {};
-  const permissions = parsePermissionsJson(rawPerms);
-  const role: UserRole =
-    member.role === 'ADMIN' || member.role === 'DOCTOR' || member.role === 'SECRETARY'
-      ? member.role
-      : 'SECRETARY';
-
-  if (clinicEdition === 'SINGLE_USER') {
-    const isAllowedSoloOwner = ownerAdminUserId
-      ? member.id === ownerAdminUserId
-      : role === 'ADMIN';
-    if (!isAllowedSoloOwner) {
-      return {
-        valid: false,
-        statusCode: 403,
-        error:
-          'Cette licence MediFlow DZ SOLO (mono-utilisateur) autorise uniquement le compte propriétaire principal.',
-      };
-    }
-  }
-
-  const effectivePermissions = resolveEffectivePermissions({
-    role,
-    permissions,
-    clinicEdition,
-  });
+  const customPermissions = normalizeCustomPermissions(member.role, member.permissions_json);
+  const permissions = resolvePermissions(member.role, customPermissions);
 
   return {
     valid: true,
@@ -430,13 +365,11 @@ export async function resolveAuthenticatedContext(
       authUserId,
       memberId: member.id,
       clinicId: member.clinic_id,
-      clinicEdition,
       username: member.username,
       displayName: member.display_name,
-      role,
+      role: member.role,
+      customPermissions,
       permissions,
-      effectivePermissions,
-      isClinicOwner,
       requiresPasswordChange: Boolean(member.requires_password_change),
       deviceId,
     },

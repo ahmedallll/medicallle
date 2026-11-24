@@ -80,8 +80,6 @@ export interface DynamicPrintCssOptions {
   documentSelector?: string;
   /** Isolate a portal wrapper during print so background app UI does not print */
   isolatePortal?: boolean;
-  /** Optional override for @page margin (e.g. '0mm' for full-bleed custom PDF ordonnance templates) */
-  pageMarginCss?: string;
 }
 
 /**
@@ -92,8 +90,7 @@ export function buildDynamicPrintCss(
   options: DynamicPrintCssOptions = {}
 ): string {
   const spec = getPaperFormatSpec(size);
-  const { documentSelector, isolatePortal = true, pageMarginCss } = options;
-  const resolvedMargin = pageMarginCss ?? spec.printMarginCss;
+  const { documentSelector, isolatePortal = true } = options;
 
   const portalIsolationCss = isolatePortal
     ? `
@@ -129,7 +126,7 @@ export function buildDynamicPrintCss(
   return `
 @page {
   size: ${spec.size} portrait;
-  margin: ${resolvedMargin};
+  margin: ${spec.printMarginCss};
 }
 @media print {
   html, body {

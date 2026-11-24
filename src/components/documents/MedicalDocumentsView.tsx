@@ -9,7 +9,6 @@ import {
   Eye,
   Filter,
   Archive,
-  ShieldAlert,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -23,7 +22,10 @@ import { getMedicalDocumentPaperSize } from '../../utils/printLayout';
 
 export const MedicalDocumentsView: React.FC = () => {
   const { t, language, dir } = useTranslation();
-  const { hasPermission, hasAnyPermission, currentUser } = useAuth();
+  const { hasPermission } = useAuth();
+  const canViewDoc = hasPermission('medical_documents.view');
+  const canCreateDoc = hasPermission('medical_documents.create');
+  const canDeleteDoc = hasPermission('medical_documents.delete');
   const db = StorageRepository.getDatabase();
   const patients = db.patients;
   const [docPaperSize, setDocPaperSize] = useState(() =>
@@ -51,14 +53,6 @@ export const MedicalDocumentsView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedDoc, setSelectedDoc] = useState<MedicalDocument | null>(null);
   const [docToArchive, setDocToArchive] = useState<MedicalDocument | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  const canView = hasPermission('medical_documents.view');
-  const canCreate = hasPermission('medical_documents.create');
-  const canOpenExisting = hasAnyPermission(['medical_documents.print', 'medical_documents.update']);
-  const canArchive = hasPermission('medical_documents.archive');
-  const canDeletePermanent = hasPermission('medical_documents.delete_permanent');
 
   const refreshList = () => {
     setDocuments(
@@ -66,16 +60,12 @@ export const MedicalDocumentsView: React.FC = () => {
     );
   };
 
-  const handleDelete = async (id: string) => {
-    if (!canDeletePermanent) return;
-    setDeleteError(null);
-    const res = await StorageRepository.deleteMedicalDocument(id);
-    if (!res.success) {
-      setDeleteError(res.error || t('documents.deleteError', 'Erreur lors de la suppression du document.'));
-      return;
+  const handleDelete = (id: string) => {
+    if (!canDeleteDoc) return;
+    if (window.confirm(t('documents.confirmDelete'))) {
+      StorageRepository.deleteMedicalDocument(id);
+      refreshList();
     }
-    setConfirmDeleteId(null);
-    refreshList();
   };
 
   const filteredDocs = documents.filter((doc) => {
@@ -95,30 +85,8 @@ export const MedicalDocumentsView: React.FC = () => {
     return matchesSearch && matchesType;
   });
 
-  if (!canView) {
-    return (
-      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
-        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          {t('common.accessDenied', 'Accès non autorisé')}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t('documents.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter les documents médicaux.')}
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div dir={dir} className="space-y-6">
-      {deleteError && (
-        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center justify-between">
-          <span>{deleteError}</span>
-          <button type="button" onClick={() => setDeleteError(null)} className="underline cursor-pointer">
-            {t('common.close', 'Fermer')}
-          </button>
-        </div>
-      )}
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -131,7 +99,7 @@ export const MedicalDocumentsView: React.FC = () => {
           </p>
         </div>
 
-        {canCreate && (
+        {canCreateDoc && (
           <button
             type="button"
             onClick={() => {
@@ -234,7 +202,7 @@ export const MedicalDocumentsView: React.FC = () => {
                       </td>
                       <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1">
-                          {canOpenExisting && (
+                          {(canViewDoc || canCreateDoc) && (
                             <button
                               type="button"
                               title={`${t('printFormat.previewAndPrintTip', 'Aperçu & Impression')} (${docPaperSize})`}
@@ -247,44 +215,25 @@ export const MedicalDocumentsView: React.FC = () => {
                               <Printer className="w-4 h-4" />
                             </button>
                           )}
-                          {canArchive && (
-                            <button
-                              type="button"
-                              title={t('common.archive', 'Archiver')}
-                              onClick={() => setDocToArchive(doc)}
-                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Archive className="w-4 h-4" />
-                            </button>
-                          )}
-                          {canDeletePermanent && (
-                            confirmDeleteId === doc.id ? (
-                              <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-1.5 py-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(doc.id)}
-                                  className="text-[11px] font-bold text-rose-700 dark:text-rose-300 cursor-pointer"
-                                >
-                                  {t('common.confirm', 'Confirmer')}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer"
-                                >
-                                  {t('common.cancel', 'Annuler')}
-                                </button>
-                              </div>
-                            ) : (
+                          {canDeleteDoc && (
+                            <>
+                              <button
+                                type="button"
+                                title={t('common.archive', 'Archiver')}
+                                onClick={() => setDocToArchive(doc)}
+                                className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Archive className="w-4 h-4" />
+                              </button>
                               <button
                                 type="button"
                                 title={t('common.delete', 'Supprimer')}
-                                onClick={() => setConfirmDeleteId(doc.id)}
+                                onClick={() => handleDelete(doc.id)}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
-                            )
+                            </>
                           )}
                         </div>
                       </td>
@@ -307,7 +256,7 @@ export const MedicalDocumentsView: React.FC = () => {
         onSaved={refreshList}
       />
 
-      {docToArchive && canArchive && (
+      {docToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(docToArchive)}
           onClose={() => setDocToArchive(null)}
@@ -315,12 +264,7 @@ export const MedicalDocumentsView: React.FC = () => {
           itemName={docToArchive.title || docToArchive.type}
           itemReference={docToArchive.reference}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord(
-              'medical_documents',
-              docToArchive.id,
-              reason,
-              currentUser?.username || currentUser?.fullName || 'admin'
-            );
+            const res = await ArchiveService.archiveRecord('medical_documents', docToArchive.id, reason);
             if (res.success) {
               refreshList();
             }

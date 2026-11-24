@@ -15,8 +15,7 @@ import { CabinetLogoService } from '../../services/cabinetLogoService';
 import { StorageRepository } from '../../services/storage';
 import { useLicense } from '../../context/LicenseContext';
 import { PaperSizeSelector } from '../common/PaperSizeSelector';
-import { PaperSize, ProductEdition } from '../../types';
-import { getEditionCommercialName, isSoloEdition as checkIsSoloEdition, normalizeProductEdition } from '../../config/brand';
+import { PaperSize } from '../../types';
 import {
   DEFAULT_MEDICAL_DOCUMENT_PAPER_SIZE,
   DEFAULT_PRESCRIPTION_PAPER_SIZE,
@@ -53,12 +52,10 @@ import {
 } from 'lucide-react';
 
 interface FirstRunSetupWizardProps {
-  onSetupCompleted: () => Promise<boolean | void> | boolean | void;
+  onSetupCompleted: () => void;
   licenseKey?: string;
   deviceId?: string;
   setupAuthorizationToken?: string;
-  edition?: ProductEdition;
-  maxDevices?: number | null;
 }
 
 const ALGERIAN_WILAYAS = [
@@ -81,21 +78,14 @@ export function FirstRunSetupWizard({
   licenseKey: propLicenseKey,
   deviceId: propDeviceId,
   setupAuthorizationToken: propSetupToken,
-  edition: propEdition,
-  maxDevices: propMaxDevices,
 }: FirstRunSetupWizardProps) {
   const { t, language, dir } = useTranslation();
-  const { licenseData, edition: contextEdition, maxDevices: contextMaxDevices, deviceId: contextDeviceId, pendingSetupToken } = useLicense();
+  const { licenseData, deviceId: contextDeviceId, pendingSetupToken } = useLicense();
   const effectiveLicenseKey = propLicenseKey || licenseData?.licenseKey || '';
   const effectiveDeviceId = propDeviceId || contextDeviceId || '';
   const effectiveSetupToken = propSetupToken || pendingSetupToken || undefined;
-  const effectiveEdition = normalizeProductEdition(propEdition ?? licenseData?.edition ?? contextEdition);
-  const effectiveEditionName = getEditionCommercialName(effectiveEdition);
-  const isSolo = checkIsSoloEdition(effectiveEdition);
-  const effectiveMaxDevices = typeof propMaxDevices === 'number' ? propMaxDevices : contextMaxDevices;
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [error, setError] = useState<string | null>(null);
-  const [partialRemoteSuccess, setPartialRemoteSuccess] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [emergencyRecoveryCode, setEmergencyRecoveryCode] = useState<string | null>(null);
   const [isAcknowledged, setIsAcknowledged] = useState(false);
@@ -209,7 +199,6 @@ export function FirstRunSetupWizard({
   };
 
   const handleFinalSubmit = async () => {
-    if (isSubmitting) return;
     setError(null);
     setIsSubmitting(true);
 
@@ -246,25 +235,12 @@ export function FirstRunSetupWizard({
         deviceId: effectiveDeviceId,
         deviceName: language === 'ar' ? 'الجهاز الرئيسي (المشرف)' : 'Poste Principal (Admin)',
         setupAuthorizationToken: effectiveSetupToken,
-        resumePendingRemoteSetup: partialRemoteSuccess,
       });
 
       if (res.success) {
-        setPartialRemoteSuccess(false);
-
-        const initRes = await StorageRepository.init();
-        if (initRes && initRes.success === false) {
-          setError(
-            initRes.error ||
-              (language === 'ar'
-                ? 'تعذر قراءة قاعدة البيانات المحلية SQLite بعد التهيئة.'
-                : 'Impossible de charger la base SQLite locale après la configuration.')
-          );
-          return;
-        }
-
+        await StorageRepository.init();
         const existingSettings = StorageRepository.getSettings();
-        const saveSettingsRes = await StorageRepository.saveSettings({
+        await StorageRepository.saveSettings({
           ...existingSettings,
           clinicName: clinicName.trim(),
           doctorName: doctorName.trim(),
@@ -278,87 +254,22 @@ export function FirstRunSetupWizard({
           medicalDocumentPaperSize,
           ...(savedLogoPath ? { logo: savedLogoPath } : {}),
         });
-
-        if (!saveSettingsRes.success) {
-          setError(
-            saveSettingsRes.error ||
-              (language === 'ar'
-                ? 'تم إنشاء العيادة ولكن فشل حفظ الإعدادات محلياً.'
-                : "La clinique a été créée mais la sauvegarde locale des paramètres a échoué.")
-          );
-          return;
-        }
-
         if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
           window.dispatchEvent(new CustomEvent('mediflow_settings_changed', { detail: StorageRepository.getSettings() }));
         }
-
-        const setupVerification = await AuthService.checkSetupStatus();
-        if (!setupVerification.isInitialized || !setupVerification.isSetupComplete) {
-          setError(
-            setupVerification.error ||
-              (language === 'ar'
-                ? 'لم تكتمل تهيئة قاعدة البيانات المحلية بعد. يرجى إعادة المحاولة.'
-                : "La vérification finale de la base locale a échoué. Le cabinet n'est pas encore complètement initialisé.")
-          );
-          return;
-        }
-
         if (res.emergencyRecoveryCode) {
           setEmergencyRecoveryCode(res.emergencyRecoveryCode);
           setStep(5);
         } else {
-          const completed = await onSetupCompleted();
-          if (completed === false) {
-            setError(
-              language === 'ar'
-                ? 'تعذر تأكيد حالة التهيئة المحلية. يرجى المحاولة مرة أخرى.'
-                : "Impossible de confirmer l'état d'initialisation locale. Veuillez réessayer."
-            );
-          }
+          onSetupCompleted();
         }
       } else {
-        if (res.partialRemoteSuccess || res.remoteClinicCreated) {
-          setPartialRemoteSuccess(true);
-        }
-        setError(
-          res.error ||
-            (language === 'ar'
-              ? 'فشل الإعداد الأولي للعيادة.'
-              : 'Échec de la configuration initiale du cabinet.')
-        );
+        setError(res.error || (language === 'ar' ? 'فشل الإعداد الأولي.' : 'Échec de la configuration initiale.'));
       }
     } catch (err: any) {
-      setError(
-        err?.message ||
-          (language === 'ar'
-            ? 'حدث خطأ غير متوقع أثناء إنشاء العيادة.'
-            : 'Erreur inattendue lors de la création du cabinet.')
-      );
+      setError(err?.message || (language === 'ar' ? 'حدث خطأ غير متوقع أثناء إنشاء العيادة.' : 'Erreur inattendue lors de la création du cabinet.'));
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleCompleteWizard = async () => {
-    setError(null);
-    const setupVerification = await AuthService.checkSetupStatus();
-    if (!setupVerification.isInitialized || !setupVerification.isSetupComplete) {
-      setError(
-        setupVerification.error ||
-          (language === 'ar'
-            ? 'العيادة غير مهيأة بالكامل بعد في قاعدة البيانات المحلية.'
-            : "La base locale n'est pas encore complètement initialisée.")
-      );
-      return;
-    }
-    const completed = await onSetupCompleted();
-    if (completed === false) {
-      setError(
-        language === 'ar'
-          ? 'تعذر إكمال التحقق من التهيئة المحلية.'
-          : "Impossible de valider la finalisation de la configuration."
-      );
     }
   };
 
@@ -425,24 +336,9 @@ export function FirstRunSetupWizard({
         <div className="flex items-center gap-3">
           <MediFlowLogo className="h-10 w-auto text-blue-600" />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            data-testid="setup-edition-badge"
-            className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full border ${
-              isSolo
-                ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-            }`}
-          >
-            <span>{effectiveEditionName}</span>
-            {typeof effectiveMaxDevices === 'number' && effectiveMaxDevices > 0 && (
-              <span className="font-mono text-[10px] opacity-80">({effectiveMaxDevices} PC)</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-            <BadgeCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <span>{language === 'ar' ? 'التثبيت لأول مرة' : 'Première Installation'}</span>
-          </div>
+        <div className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+          <BadgeCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          <span>{language === 'ar' ? 'التثبيت لأول مرة' : 'Première Installation'}</span>
         </div>
       </header>
 
@@ -523,34 +419,9 @@ export function FirstRunSetupWizard({
           </div>
         </div>
 
-        {/* Partial Remote Success / Recovery Banner */}
-        {partialRemoteSuccess && step === 4 && (
-          <div
-            data-testid="setup-partial-remote-banner"
-            className="mb-4 p-4 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 rounded-xl text-amber-900 dark:text-amber-200 text-xs flex items-start gap-3 animate-fade-in"
-          >
-            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-            <div className="space-y-1">
-              <div className="font-bold">
-                {language === 'ar'
-                  ? 'تم تسجيل العيادة على الخادم، وتبقى إكمال التهيئة المحلية'
-                  : 'Clinique enregistrée sur le serveur central — finalisation locale requise'}
-              </div>
-              <p>
-                {language === 'ar'
-                  ? 'تم إنشاء ملف عيادتك وحساب المشرف بنجاح على الخادم. تعذر إكمال تهيئة قاعدة البيانات المحلية SQLite. اضغط على إعادة المحاولة لاستكمال التهيئة المحلية دون إنشاء عيادة مكررة أو استهلاك تفعيل جديد للترخيص.'
-                  : "Votre cabinet et votre compte administrateur ont bien été créés sur le serveur central, mais l'initialisation SQLite locale a échoué. Cliquez sur le bouton ci-dessous pour reprendre uniquement la finalisation locale sans recréer le cabinet ni consommer une autre activation."}
-              </p>
-            </div>
-          </div>
-        )}
-
         {/* Error Alert Display */}
         {error && (
-          <div
-            data-testid="setup-error-banner"
-            className="mb-6 p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/80 rounded-xl text-rose-700 dark:text-rose-300 text-sm flex items-start gap-3 animate-fade-in"
-          >
+          <div className="mb-6 p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/80 rounded-xl text-rose-700 dark:text-rose-300 text-sm flex items-start gap-3 animate-fade-in">
             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
@@ -942,24 +813,10 @@ export function FirstRunSetupWizard({
                     {language === 'ar' ? 'المرحلة 3 : إنشاء حساب المشرف' : 'Étape 3 : Création du Compte Administrateur'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {isSolo
-                      ? (language === 'ar'
-                        ? 'في إصدار MediFlow DZ SOLO، هذا الحساب هو الحساب الوحيد للطبيب / المالك.'
-                        : "Dans l'édition MediFlow DZ SOLO, ce compte est l'unique compte propriétaire du cabinet.")
-                      : (language === 'ar'
-                        ? 'حدد بيانات الدخول لتأمين الوصول إلى التطبيق.'
-                        : "Définissez vos identifiants pour sécuriser l'accès à l'application.")}
+                    {language === 'ar' ? 'حدد بيانات الدخول لتأمين الوصول إلى التطبيق.' : "Définissez vos identifiants pour sécuriser l'accès à l'application."}
                   </p>
                 </div>
               </div>
-
-              {isSolo && (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
-                  {language === 'ar'
-                    ? 'إصدار SOLO: لا يشمل حسابات إضافية للموظفين. يمكن ترقيته لاحقاً إلى CLINIC دون فقدان أي بيانات.'
-                    : 'Édition SOLO : compte unique sans comptes employés. Une mise à niveau vers CLINIC reste possible à tout moment sans perte de données.'}
-                </div>
-              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                 <div>
@@ -1085,7 +942,6 @@ export function FirstRunSetupWizard({
                     <ShieldCheck className="w-4 h-4 text-emerald-600" />
                     <span>{language === 'ar' ? 'حساب المشرف' : 'Compte Administrateur'}</span>
                   </div>
-                  <div><span className="text-slate-500">{t('edition.commercialEditionLabel', 'Édition commerciale')}:</span> <strong className="text-slate-800 dark:text-slate-200">{effectiveEditionName}</strong></div>
                   <div><span className="text-slate-500">{t('setup.adminUsername')}:</span> <strong dir="ltr" className="text-slate-800 dark:text-slate-200">{username}</strong></div>
                   <div><span className="text-slate-500">{t('setup.adminFullName')}:</span> <span className="text-slate-800 dark:text-slate-200">{adminFullName}</span></div>
                   <div><span className="text-slate-500">{language === 'ar' ? 'الدور الممنوح:' : 'Rôle attribué:'}</span> <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold text-[10px]">ADMIN</span></div>
@@ -1174,7 +1030,7 @@ export function FirstRunSetupWizard({
               <div className="pt-2">
                 <button
                   type="button"
-                  onClick={handleCompleteWizard}
+                  onClick={() => onSetupCompleted()}
                   disabled={!isAcknowledged}
                   className="w-full py-3 text-xs font-bold text-white btn-brand-primary rounded-xl disabled:opacity-40 transition-all cursor-pointer shadow-lg shadow-blue-500/20"
                 >
@@ -1238,20 +1094,10 @@ export function FirstRunSetupWizard({
                   type="button"
                   onClick={handleFinalSubmit}
                   disabled={isSubmitting}
-                  data-testid="setup-final-submit-btn"
                   className="px-8 py-2.5 text-xs font-bold text-white btn-brand-primary disabled:opacity-50 rounded-xl flex items-center gap-2 transition-all shadow-md shadow-emerald-500/20 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <span>{language === 'ar' ? 'جاري التهيئة...' : 'Initialisation en cours...'}</span>
-                  ) : partialRemoteSuccess ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>
-                        {language === 'ar'
-                          ? 'إعادة محاولة التهيئة المحلية'
-                          : 'Réessayer la finalisation locale'}
-                      </span>
-                    </>
                   ) : (
                     <>
                       <CheckCircle2 className="w-4 h-4" />

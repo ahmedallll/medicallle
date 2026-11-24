@@ -17,18 +17,18 @@ import {
   ArrowRightLeft,
   Info,
   X,
+  RotateCcw,
+  Loader2,
+  ShieldAlert,
 } from 'lucide-react';
-import {
-  BRAND,
-  getEditionCommercialName,
-  isSoloEdition as checkIsSoloEdition,
-  normalizeProductEdition,
-} from '../../config/brand';
+import { BRAND } from '../../config/brand';
 import { MediFlowLogo } from '../common/MediFlowLogo';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useLicense } from '../../context/LicenseContext';
 import { useAuth } from '../../context/AuthContext';
 import { LicenseService } from '../../services/licenseService';
+import { AuthService } from '../../services/authService';
+import { StorageRepository } from '../../services/storage';
 import { LicenseData } from '../../types/electron';
 
 export function maskLicenseKey(key?: string | null): string {
@@ -55,23 +55,30 @@ export const AboutLicenseView: React.FC = () => {
   const {
     isValid,
     licenseData,
-    edition,
-    editionName,
-    maxDevices,
+    deviceId,
     verifyError,
     checkLicense,
     clearLicense,
+    clearLocalLicenseState,
     isVerifying,
   } = useLicense();
-  const { hasPermission } = useAuth();
+  const { session, role, hasPermission, clearLocalAuthState } = useAuth();
+  const isAdmin = role === 'ADMIN';
   const canManageLicense = hasPermission('license.manage');
+  const canResetDevice = isAdmin && hasPermission('device.reset');
 
   const [storedLicense, setStoredLicense] = useState<LicenseData | null>(licenseData || null);
   const [isKeyRevealed, setIsKeyRevealed] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
   const [checking, setChecking] = useState(false);
   const [isChangeModalOpen, setIsChangeModalOpen] = useState(false);
   const [isSwitchingLicense, setIsSwitchingLicense] = useState(false);
+
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [resetConfirmInput, setResetConfirmInput] = useState('');
+  const [isResettingDevice, setIsResettingDevice] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   const loadStoredLicense = useCallback(async () => {
     try {
@@ -100,12 +107,7 @@ export const AboutLicenseView: React.FC = () => {
       : licenseData;
 
   const fullLicenseKey = effectiveLicense?.licenseKey || '';
-  const effectiveEdition = normalizeProductEdition(effectiveLicense?.edition ?? edition);
-  const effectiveEditionName =
-    effectiveLicense?.editionName || editionName || getEditionCommercialName(effectiveEdition);
-  const effectiveIsSolo = checkIsSoloEdition(effectiveEdition);
-  const effectiveMaxDevices =
-    typeof effectiveLicense?.maxDevices === 'number' ? effectiveLicense.maxDevices : maxDevices;
+  const effectiveDeviceId = deviceId || effectiveLicense?.deviceId || '';
 
   const handleCopyLicenseKey = async () => {
     if (!fullLicenseKey) return;
@@ -118,6 +120,16 @@ export const AboutLicenseView: React.FC = () => {
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
+  const handleCopyId = async () => {
+    if (!effectiveDeviceId) return;
+    try {
+      await navigator.clipboard.writeText(effectiveDeviceId);
+    } catch {
+      // Fallback copy
+    }
+    setCopiedId(true);
+    setTimeout(() => setCopiedId(false), 2000);
+  };
 
   const handleRefreshLicense = async () => {
     setChecking(true);
@@ -127,6 +139,7 @@ export const AboutLicenseView: React.FC = () => {
   };
 
   const handleConfirmChangeLicense = async () => {
+    if (!canManageLicense) return;
     setIsSwitchingLicense(true);
     try {
       await clearLicense();
@@ -135,6 +148,56 @@ export const AboutLicenseView: React.FC = () => {
       setIsChangeModalOpen(false);
     } finally {
       setIsSwitchingLicense(false);
+    }
+  };
+
+  const handleOpenResetModal = () => {
+    if (!canResetDevice) return;
+    setResetConfirmInput('');
+    setResetError(null);
+    setIsResetModalOpen(true);
+  };
+
+  const handleConfirmDeviceReset = async () => {
+    if (!canResetDevice || resetConfirmInput !== 'RESET' || isResettingDevice) return;
+    if (!session?.token) {
+      setResetError(
+        language === 'ar'
+          ? 'الجلسة غير متوفرة. يرجى تسجيل الدخول مجدداً.'
+          : 'Session active introuvable. Veuillez vous reconnecter.'
+      );
+      return;
+    }
+
+    setIsResettingDevice(true);
+    setResetError(null);
+
+    try {
+      const res = await AuthService.resetCurrentDevice(session.token, resetConfirmInput);
+      if (!res.success) {
+        setResetError(
+          res.error ||
+            (language === 'ar'
+              ? 'فشلت عملية إعادة تعيين الجهاز.'
+              : "La réinitialisation de l'appareil a échoué.")
+        );
+        return;
+      }
+
+      setIsResetModalOpen(false);
+      setStoredLicense(null);
+      setIsKeyRevealed(false);
+      StorageRepository.clearClinicLocalState();
+      clearLocalAuthState();
+      clearLocalLicenseState();
+
+      if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+        window.location.reload();
+      }
+    } catch (err: any) {
+      setResetError(err?.message || String(err));
+    } finally {
+      setIsResettingDevice(false);
     }
   };
 
@@ -160,18 +223,8 @@ export const AboutLicenseView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center gap-6 relative z-10">
           <MediFlowLogo size={72} />
           <div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <h1 className="text-2xl font-black tracking-tight">{BRAND.name}</h1>
-              <span
-                data-testid="license-edition-hero-badge"
-                className={`px-2.5 py-0.5 rounded-full text-2xs font-bold border ${
-                  effectiveIsSolo
-                    ? 'bg-amber-500/20 border-amber-300 text-amber-100'
-                    : 'bg-emerald-500/20 border-emerald-300 text-emerald-100'
-                }`}
-              >
-                {effectiveEditionName}
-              </span>
               <span className="px-2.5 py-0.5 rounded-full bg-blue-500/30 border border-blue-400 text-blue-200 text-2xs font-mono font-bold">
                 v{BRAND.version}
               </span>
@@ -252,7 +305,7 @@ export const AboutLicenseView: React.FC = () => {
               </span>
             </div>
 
-            {fullLicenseKey && canManageLicense && (
+            {fullLicenseKey && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -301,33 +354,15 @@ export const AboutLicenseView: React.FC = () => {
             className="font-mono font-bold text-sm sm:text-base tracking-widest text-slate-900 dark:text-white bg-white dark:bg-slate-900 px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 select-all break-all"
           >
             {fullLicenseKey
-              ? canManageLicense && isKeyRevealed
+              ? isKeyRevealed
                 ? fullLicenseKey
                 : maskLicenseKey(fullLicenseKey)
               : t('license.notAvailable', 'Non disponible')}
           </div>
         </div>
 
-        {/* Metadata Grid: Commercial Edition, Licence Type, Licence Status, Max Devices, Dates, Device ID */}
+        {/* Metadata Grid: Licence Type, Licence Status, Activation Date, Expiration Date, Device ID */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-          {/* Commercial Edition */}
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
-            <span className="text-slate-500 text-2xs font-semibold uppercase block">
-              {t('edition.commercialEditionLabel', 'Édition commerciale')}
-            </span>
-            <p
-              data-testid="license-commercial-edition"
-              className="font-bold text-slate-900 dark:text-white mt-1"
-            >
-              {effectiveEditionName}
-            </p>
-            <span className="text-3xs text-slate-500 dark:text-slate-400 block mt-1">
-              {effectiveIsSolo
-                ? t('edition.soloSummaryShort', 'Mono-utilisateur (propriétaire unique)')
-                : t('edition.clinicSummaryShort', 'Multi-utilisateurs (rôles & équipe)')}
-            </span>
-          </div>
-
           {/* Licence Type */}
           <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
             <span className="text-slate-500 text-2xs font-semibold uppercase block">
@@ -353,12 +388,6 @@ export const AboutLicenseView: React.FC = () => {
             <p className="font-bold text-slate-900 dark:text-white mt-1 uppercase font-mono">
               {effectiveLicense?.status || (isValid ? 'active' : 'inactive')}
             </p>
-            <span className="text-3xs text-slate-500 dark:text-slate-400 block mt-1 font-mono">
-              {t('edition.maxDevicesLabel', 'Appareils max')}:{' '}
-              {typeof effectiveMaxDevices === 'number' && effectiveMaxDevices > 0
-                ? effectiveMaxDevices
-                : t('license.notAvailable', 'Non disponible')}
-            </span>
           </div>
 
           {/* Activation Date */}
@@ -387,7 +416,31 @@ export const AboutLicenseView: React.FC = () => {
             </p>
           </div>
 
-
+          {/* Current Device ID */}
+          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 sm:col-span-2">
+            <span className="text-slate-500 text-2xs font-semibold uppercase block">
+              {t('license.hardwareIdLabel', 'Identifiant Machine (Hardware ID)')}
+            </span>
+            <div className="flex items-center justify-between mt-1 gap-2">
+              <span
+                dir="ltr"
+                data-testid="displayed-device-id"
+                className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate"
+              >
+                {effectiveDeviceId || t('common.loading', 'Chargement...')}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyId}
+                className="text-blue-600 hover:text-blue-700 p-1 text-2xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
+              >
+                {copiedId ? t('license.copied', 'Copié !') : <Copy className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+            <span className="text-3xs text-slate-400">
+              {t('license.hardwareIdHelp', "Nécessaire pour l'activation et le support technique")}
+            </span>
+          </div>
         </div>
 
         {/* Explanatory Notice on Local Licence Switching vs Server Release */}
@@ -536,6 +589,202 @@ export const AboutLicenseView: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer"
               >
                 {t('license.confirmChangeBtn', 'Confirmer le changement')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADMIN-only Dangerous Zone Card */}
+      {isAdmin && (
+        canResetDevice ? (
+          <div
+            data-testid="danger-zone-card"
+            className="bg-rose-50/60 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/70 p-6 shadow-xs space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-rose-200/80 dark:border-rose-900/60 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-black text-rose-900 dark:text-rose-200 uppercase tracking-wider">
+                    {t('license.dangerZoneTitle', 'Zone dangereuse')}
+                  </h2>
+                  <p className="text-2xs text-rose-700/90 dark:text-rose-300/80">
+                    {t(
+                      'license.dangerZoneSubtitle',
+                      'Réinitialiser cet ordinateur comme une nouvelle installation MediFlow DZ sans affecter la clinique dans le cloud.'
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white/80 dark:bg-slate-900/70 p-4 rounded-xl border border-rose-200/70 dark:border-rose-900/50">
+              <div className="space-y-1 max-w-xl">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                  {t('license.dangerZoneActionTitle', 'Réinitialiser cet appareil')}
+                </h3>
+                <p className="text-2xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {t(
+                    'license.dangerZoneActionDesc',
+                    'Supprime uniquement la copie locale (base SQLite, cache, logos, session et clé locale) et vous renvoie vers l’écran d’activation de licence. Aucune donnée partagée sur le serveur central ni la licence commerciale ne seront supprimées.'
+                  )}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                data-testid="device-reset-open-btn"
+                onClick={handleOpenResetModal}
+                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{t('license.dangerZoneBtn', 'Réinitialiser cet appareil')}</span>
+              </button>
+            </div>
+          </div>
+        ) : null
+      )}
+
+      {/* Dangerous Device Reset Confirmation Modal (ADMIN only) */}
+      {isAdmin && canResetDevice && isResetModalOpen && (
+        <div
+          dir={dir}
+          role="dialog"
+          aria-modal="true"
+          data-testid="device-reset-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+        >
+          <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {t('license.resetModalTitle', 'Réinitialiser cet appareil ?')}
+                  </h3>
+                  <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">
+                    {t('license.resetModalSubtitle', 'Action locale irréversible sur cet ordinateur uniquement')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isResettingDevice}
+                onClick={() => setIsResetModalOpen(false)}
+                aria-label={t('common.close', 'Fermer')}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {effectiveDeviceId && (
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-2xs">
+                <span className="font-semibold text-slate-500 dark:text-slate-400">
+                  {t('license.resetDeviceIdLabel', 'Identifiant machine conservé (Device ID)')}
+                </span>
+                <span dir="ltr" className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate">
+                  {effectiveDeviceId}
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-2xs">
+              <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 space-y-2">
+                <p className="font-bold text-rose-800 dark:text-rose-300">
+                  {t('license.resetRemovedTitle', 'Supprimé sur cet ordinateur uniquement :')}
+                </p>
+                <ul className="list-disc ps-4 space-y-1 text-rose-900/85 dark:text-rose-200/85">
+                  <li>{t('license.resetRemovedItem1', 'Session utilisateur active et état de configuration local')}</li>
+                  <li>{t('license.resetRemovedItem2', 'Base de données SQLite locale et caches d’images/logos')}</li>
+                  <li>{t('license.resetRemovedItem3', 'Enregistrement local de la clé de licence sur ce poste')}</li>
+                </ul>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 space-y-2">
+                <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                  {t('license.resetPreservedTitle', 'Strictement conservé :')}
+                </p>
+                <ul className="list-disc ps-4 space-y-1 text-emerald-900/85 dark:text-emerald-200/85">
+                  <li>{t('license.resetPreservedItem1', 'Clinique, patients, dossiers médicaux et comptes employés sur le serveur central')}</li>
+                  <li>{t('license.resetPreservedItem2', 'Licence commerciale et identifiant permanent du poste (Device ID)')}</li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-2xs text-amber-900 dark:text-amber-200 leading-relaxed flex items-start gap-2">
+              <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <p>
+                {t(
+                  'license.resetSyncWarning',
+                  'Les modifications locales en attente seront d’abord synchronisées vers le serveur central. En cas d’échec de synchronisation, la réinitialisation sera annulée sans perte de données. Pour simplement changer d’utilisateur, utilisez la déconnexion normale.'
+                )}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="device-reset-confirm-input"
+                className="block text-xs font-bold text-slate-800 dark:text-slate-200"
+              >
+                {t('license.resetTypeConfirmLabel', 'Tapez RESET en majuscules pour confirmer :')}
+              </label>
+              <input
+                id="device-reset-confirm-input"
+                type="text"
+                dir="ltr"
+                data-testid="device-reset-confirm-input"
+                value={resetConfirmInput}
+                disabled={isResettingDevice}
+                onChange={(e) => setResetConfirmInput(e.target.value)}
+                placeholder="RESET"
+                autoComplete="off"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-500"
+              />
+            </div>
+
+            {resetError && (
+              <div
+                data-testid="device-reset-error"
+                className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium"
+              >
+                {resetError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                data-testid="device-reset-cancel-btn"
+                disabled={isResettingDevice}
+                onClick={() => setIsResetModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {t('license.cancelBtn', 'Annuler')}
+              </button>
+              <button
+                type="button"
+                data-testid="device-reset-confirm-btn"
+                disabled={isResettingDevice || resetConfirmInput !== 'RESET'}
+                onClick={handleConfirmDeviceReset}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                {isResettingDevice ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{t('license.resetRunningBtn', 'Synchronisation et réinitialisation...')}</span>
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw className="w-4 h-4" />
+                    <span>{t('license.resetConfirmBtn', 'Confirmer la réinitialisation locale')}</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

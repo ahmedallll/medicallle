@@ -37,7 +37,6 @@ import {
   getPrescriptionPaperSize,
   printWithPaperSize,
 } from '../../utils/printLayout';
-import { getActiveOrdonnanceModel } from '../../services/ordonnanceModelService';
 
 interface PrescriptionModalProps {
   isOpen: boolean;
@@ -58,11 +57,9 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 }) => {
   const { t, language, dir } = useTranslation();
   const { hasPermission } = useAuth();
-  const { pushModalContext } = useShortcutContext();
-
+  const canSave = prescriptionToEdit ? hasPermission('prescriptions.edit') : hasPermission('prescriptions.create');
   const canCreatePatient = hasPermission('patients.create');
-  const canSave = hasPermission(prescriptionToEdit?.id ? 'prescriptions.update' : 'prescriptions.create');
-  const canPrint = hasPermission('prescriptions.print');
+  const { pushModalContext } = useShortcutContext();
 
   const [currentSettings, setCurrentSettings] = useState(() => StorageRepository.getSettings());
   const [currentLogo, setCurrentLogo] = useState<string | undefined>(() => {
@@ -71,7 +68,6 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
   const settings = currentSettings;
   const prescriptionPaperSize = getPrescriptionPaperSize(currentSettings);
   const paperSpec = getPaperFormatSpec(prescriptionPaperSize);
-  const activeOrdonnanceModel = getActiveOrdonnanceModel(currentSettings, prescriptionPaperSize);
 
   // React to logo, settings, or backup import changes without reload
   useEffect(() => {
@@ -203,10 +199,10 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
     }
 
     setError(null);
-    setShowPreview(false);
+    setShowPreview(!canSave && Boolean(prescriptionToEdit));
     setShowQuickPatientForm(false);
     setQuickPatientError(null);
-  }, [prescriptionToEdit, initialPatientId, initialConsultationId, isOpen]);
+  }, [prescriptionToEdit, initialPatientId, initialConsultationId, isOpen, canSave]);
 
   // Dedicated Escape Key Listener for Dropdown, Quick Patient Form, or Modal Close
   useEffect(() => {
@@ -395,10 +391,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
 
   const handleSaveQuickPatient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canCreatePatient) {
-      setQuickPatientError(t('common.accessDenied', 'Permission insuffisante pour créer un patient.'));
-      return;
-    }
+    if (!canCreatePatient) return;
     if (!newLastName.trim() || !newFirstName.trim()) {
       setQuickPatientError(t('prescriptions.quickPatientNameRequired', 'Le nom et le prénom du patient sont obligatoires.'));
       return;
@@ -449,10 +442,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
   };
 
   const handleSave = async () => {
-    if (!canSave) {
-      setError(t('common.accessDenied', "Permission insuffisante pour enregistrer l'ordonnance."));
-      return;
-    }
+    if (!canSave) return;
     if (!patientId) {
       setError(t('prescriptions.patientRequired', 'Veuillez sélectionner un patient.'));
       return;
@@ -503,11 +493,9 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
   };
 
   const handlePrint = () => {
-    if (!canPrint) return;
     printWithPaperSize(prescriptionPaperSize, {
       documentSelector: '#printable-ordonnance-card',
       isolatePortal: true,
-      pageMarginCss: activeOrdonnanceModel ? '0mm' : undefined,
     });
   };
 
@@ -548,16 +536,18 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowPreview(!showPreview)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <Eye className="w-4 h-4 text-slate-500" />
-              {showPreview
-                ? t('common.edit', 'Édition')
-                : `${t('printFormat.previewPrefix', 'Aperçu')} ${prescriptionPaperSize}`}
-            </button>
+            {canSave && (
+              <button
+                type="button"
+                onClick={() => setShowPreview(!showPreview)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Eye className="w-4 h-4 text-slate-500" />
+                {showPreview
+                  ? t('common.edit', 'Édition')
+                  : `${t('printFormat.previewPrefix', 'Aperçu')} ${prescriptionPaperSize}`}
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -638,7 +628,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 )}
 
                 {/* Inline Quick Patient Form */}
-                {showQuickPatientForm && canCreatePatient && (
+                {showQuickPatientForm && (
                   <div className="p-4 bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/80 rounded-xl space-y-3 animate-in fade-in duration-150">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
@@ -1032,9 +1022,8 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                   <div className="flex items-end">
                     <button
                       type="button"
-                      disabled={!canSave}
                       onClick={handleAddItem}
-                      className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors shadow-xs"
+                      className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors shadow-xs"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       {t('prescriptions.addMedication', "Ajouter à l'ordonnance")}
@@ -1092,15 +1081,13 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                           </div>
                         </div>
 
-                        {canSave && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveItem(item.id)}
-                            className="text-slate-400 hover:text-rose-600 p-1 rounded-lg"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(item.id)}
+                          className="text-slate-400 hover:text-rose-600 p-1 rounded-lg"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -1143,7 +1130,7 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
           ) : (
             /* Printable Algerian Ordonnance Preview (A4 / A5 Configured) */
             <div className="flex flex-col items-center w-full">
-              <div className="mb-3 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400 print:hidden">
+              <div className="mb-3 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 print:hidden">
                 <span>{t('printFormat.activePaperLabel', 'Format configuré :')}</span>
                 <span className="font-bold text-slate-800 dark:text-slate-200">
                   {prescriptionPaperSize}
@@ -1151,11 +1138,6 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 <span className="font-mono text-[11px]" dir="ltr">
                   ({paperSpec.dimensionsLabel})
                 </span>
-                {activeOrdonnanceModel && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
-                    {t('ordonnanceModel.activeBadge', 'Modèle PDF du cabinet actif')}
-                  </span>
-                )}
               </div>
 
               <OrdonnanceDocument
@@ -1170,18 +1152,16 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
                 paperSize={prescriptionPaperSize}
               />
 
-              {canPrint && (
-                <div className="mt-4 flex gap-2 print:hidden">
-                  <button
-                    type="button"
-                    onClick={handlePrint}
-                    className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4" />
-                    {`${t('printFormat.printPrescriptionBase', "Imprimer l'ordonnance")} (${prescriptionPaperSize})`}
-                  </button>
-                </div>
-              )}
+              <div className="mt-4 flex gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-slate-800 transition-colors shadow-sm cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  {`${t('printFormat.printPrescriptionBase', "Imprimer l'ordonnance")} (${prescriptionPaperSize})`}
+                </button>
+              </div>
             </div>
           )}
         </div>

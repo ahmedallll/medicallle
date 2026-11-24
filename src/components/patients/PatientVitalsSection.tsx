@@ -27,12 +27,9 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
 }) => {
   const { t, language, dir } = useTranslation();
   const { hasPermission } = useAuth();
-  const canView = hasPermission('vitals.view');
-  const canCreate = hasPermission('vitals.create');
-  const canUpdate = hasPermission('vitals.update');
-
+  const canEditVitals = hasPermission('vitals.edit');
   const [vitals, setVitals] = useState<PatientVitalEntry[]>(() =>
-    canView ? StorageRepository.getPatientVitals(patient.id) : []
+    StorageRepository.getPatientVitals(patient.id)
   );
 
   const [dateRangeFilter, setDateRangeFilter] = useState<'ALL' | '30D' | '6M' | '1Y'>('ALL');
@@ -56,7 +53,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const refreshVitals = () => {
-    setVitals(canView ? StorageRepository.getPatientVitals(patient.id) : []);
+    setVitals(StorageRepository.getPatientVitals(patient.id));
     onRefresh?.();
   };
 
@@ -89,7 +86,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
 
   const handleAddMeasurement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canCreate) return;
+    if (!canEditVitals) return;
     setError(null);
 
     const sBp = systolicBp ? parseFloat(systolicBp) : undefined;
@@ -147,9 +144,11 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
   };
 
   const handleDeleteStandalone = async (id: string) => {
-    if (!canUpdate) return;
-    await StorageRepository.deletePatientVitalEntry(id);
-    refreshVitals();
+    if (!canEditVitals) return;
+    if (window.confirm(t('vitals.deleteConfirm', 'Supprimer cette mesure isolée ?'))) {
+      await StorageRepository.deletePatientVitalEntry(id);
+      refreshVitals();
+    }
   };
 
   // Prepare chronological data points for historical graph (oldest to newest)
@@ -171,14 +170,6 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
     });
   }, [filteredVitals]);
 
-  if (!canView) {
-    return (
-      <div className="p-8 text-center text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl">
-        Accès aux constantes vitales restreint.
-      </div>
-    );
-  }
-
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Header */}
@@ -193,7 +184,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
           </p>
         </div>
 
-        {canCreate && (
+        {canEditVitals && (
           <button
             type="button"
             onClick={() => {
@@ -564,7 +555,7 @@ export const PatientVitalsSection: React.FC<PatientVitalsSectionProps> = ({
                     {v.spO2 ? ` / ${v.spO2}%` : ''}
                   </td>
                   <td className="py-2.5 px-3 text-end">
-                    {canUpdate && v.source === 'STANDALONE' && (
+                    {v.source === 'STANDALONE' && canEditVitals && (
                       <button
                         type="button"
                         onClick={() => handleDeleteStandalone(v.id)}

@@ -9,11 +9,6 @@
 import { StorageRepository } from './storage';
 import { ASSISTANT_CONFIG } from '../config/assistant';
 import type { Patient, DatabaseSchema } from '../types';
-import {
-  getAllowedVisionCategoriesForActor,
-  hasPermission,
-  PermissionActorLike,
-} from './permissions';
 
 export type ListCategory =
   | 'patients'
@@ -119,7 +114,7 @@ export const CATEGORY_DEFINITIONS: Record<ListCategory, CategoryDefinition> = {
       { key: 'date', labelFr: 'Date', labelAr: 'التاريخ', type: 'date', required: true },
       { key: 'medicationName', labelFr: 'Médicament', labelAr: 'الدواء', type: 'text', required: true },
       { key: 'dci', labelFr: 'DCI', labelAr: 'الاسم العلمي', type: 'text' },
-      { key: 'dosage', labelFr: 'Dosage', labelAr: 'الجرعة', type: 'text', required: true },
+      { key: 'dosage', labelFr: 'Dosage', labelAr: 'الجرعة', type: 'text' },
       { key: 'form', labelFr: 'Forme', labelAr: 'الشكل الصيدلاني', type: 'text' },
       { key: 'quantity', labelFr: 'Quantité', labelAr: 'الكمية', type: 'text' },
       { key: 'posology', labelFr: 'Posologie', labelAr: 'طريقة الاستعمال', type: 'text' },
@@ -210,12 +205,10 @@ export interface ExtractedRecordRow {
   _rowId: string;
   _selected: boolean;
   _uncertainFields: string[];
-  _deterministicUncertainFields?: string[];
   _aiUncertainFields?: string[];
   _ocrUncertainFields?: string[];
   _editedFields?: string[];
   _uncertainSnapshot?: Record<string, string>;
-  _confirmedByUser?: boolean;
   _sourcePage?: number;
   _sourceRowNumber?: number;
   _isDuplicate?: boolean;
@@ -599,8 +592,7 @@ export class VisionExtractionService {
   public static async analyzeImage(
     categoryInput: ListCategory | 'auto' | null | undefined,
     files: File[],
-    userMessage?: string,
-    actor?: PermissionActorLike | null
+    userMessage?: string
   ): Promise<ExtractionResult> {
     const isAr = this.isAr();
     if (!files || files.length === 0) {
@@ -612,25 +604,6 @@ export class VisionExtractionService {
 
     if (explicitCategory && !CATEGORY_DEFINITIONS[explicitCategory]) {
       throw new Error(isAr ? `فئة غير معروفة: ${explicitCategory}` : `Catégorie non reconnue: ${explicitCategory}`);
-    }
-
-    const allowedCategories = actor ? getAllowedVisionCategoriesForActor(actor) : null;
-    if (actor && !hasPermission(actor, 'ai_assistant.vision_import')) {
-      throw new Error(
-        isAr
-          ? 'عذراً، دورك الحالي لا يسمح باستيراد البيانات عبر الصور.'
-          : "Accès refusé : votre rôle n'est pas autorisé à utiliser l'importation par image."
-      );
-    }
-    if (explicitCategory && allowedCategories && !allowedCategories.has(explicitCategory)) {
-      const catLabel = isAr
-        ? CATEGORY_DEFINITIONS[explicitCategory].labelAr
-        : CATEGORY_DEFINITIONS[explicitCategory].labelFr;
-      throw new Error(
-        isAr
-          ? `عذراً، دورك الحالي لا يملك صلاحية استيراد فئة "${catLabel}".`
-          : `Accès refusé : votre rôle n'est pas autorisé à importer dans la catégorie « ${catLabel} ».`
-      );
     }
 
     // Preprocess all files cleanly
@@ -665,11 +638,6 @@ export class VisionExtractionService {
       if (response.ok) {
         const data = await response.json().catch(() => null);
         if (data && data.success) {
-          const filterCandidates = (cands: any[]): ListCategory[] =>
-            (Array.isArray(cands) ? cands : []).filter(
-              (c) => !allowedCategories || allowedCategories.has(String(c))
-            ) as ListCategory[];
-
           // Case A: Explicit no-table rejection — NEVER fabricate rows or force OCR guesses
           if (data.tableFound === false) {
             const targetCat = explicitCategory || data.detectedCategory || 'patients';
@@ -687,7 +655,7 @@ export class VisionExtractionService {
                   ? 'لم يتم العثور على أي جدول طبي منظم في هذه الصورة.'
                   : "Aucun tableau médical structuré n'a été détecté dans cette image."),
               categoryDetected: data.detectedCategory || null,
-              candidateCategories: filterCandidates(data.candidateCategories),
+              candidateCategories: data.candidateCategories || [],
               detectedHeaders: data.detectedHeaders || [],
               verificationSummary: data.verificationSummary,
               extractionSource: 'remote_ai',
@@ -721,7 +689,7 @@ export class VisionExtractionService {
               categoryDetected: data.detectedCategory || null,
               categoryAmbiguous: Boolean(data.categoryAmbiguous),
               multipleTablesAmbiguous: Boolean(data.multipleTablesAmbiguous),
-              candidateCategories: filterCandidates(data.candidateCategories),
+              candidateCategories: data.candidateCategories || [],
               detectedHeaders: data.detectedHeaders || [],
               verificationSummary: data.verificationSummary,
               extractionSource: 'remote_ai',
@@ -740,31 +708,6 @@ export class VisionExtractionService {
                 ? (data.detectedCategory as ListCategory)
                 : explicitCategory || 'patients';
 
-            if (allowedCategories && !allowedCategories.has(resolvedCategory)) {
-              const catLabel = isAr
-                ? CATEGORY_DEFINITIONS[resolvedCategory].labelAr
-                : CATEGORY_DEFINITIONS[resolvedCategory].labelFr;
-              const deniedReason = isAr
-                ? `تم رفض الاستخراج: تم التعرف على جدول "${catLabel}" لكن دورك لا يملك صلاحية استيراد هذه البيانات.`
-                : `Accès refusé : le tableau détecté concerne « ${catLabel} », qui n'est pas autorisé pour votre rôle.`;
-              return {
-                category: resolvedCategory,
-                totalDetected: 0,
-                validCount: 0,
-                uncertainCount: 0,
-                duplicateCount: 0,
-                rows: [],
-                tableFound: false,
-                noTableReason: deniedReason,
-                categoryDetected: resolvedCategory,
-                candidateCategories: [],
-                detectedHeaders: data.detectedHeaders || [],
-                verificationSummary: data.verificationSummary,
-                extractionSource: 'remote_ai',
-                summaryMessage: deniedReason,
-              };
-            }
-
             const result = this.formatAndValidateRows(resolvedCategory, data.rows);
             return {
               ...result,
@@ -773,7 +716,7 @@ export class VisionExtractionService {
               categoryMatchesHint:
                 typeof data.categoryMatchesHint === 'boolean' ? data.categoryMatchesHint : true,
               categoryAmbiguous: Boolean(data.categoryAmbiguous),
-              candidateCategories: filterCandidates(data.candidateCategories),
+              candidateCategories: data.candidateCategories || [],
               detectedHeaders: data.detectedHeaders || [],
               verificationSummary: data.verificationSummary,
               extractionSource: 'remote_ai',
@@ -792,11 +735,6 @@ export class VisionExtractionService {
         preprocessed.map((p, idx) => p.ocrInput || files[idx])
       );
 
-      const filterCandidates = (cands: any[]): ListCategory[] =>
-        (Array.isArray(cands) ? cands : []).filter(
-          (c) => !allowedCategories || allowedCategories.has(String(c))
-        ) as ListCategory[];
-
       if (!localOutcome.tableFound) {
         const fallbackCat = explicitCategory || localOutcome.detectedCategory || 'patients';
         return {
@@ -814,7 +752,7 @@ export class VisionExtractionService {
               : "Aucun tableau médical structuré n'a été reconnu dans cette image."),
           categoryDetected: localOutcome.detectedCategory,
           categoryAmbiguous: localOutcome.categoryAmbiguous,
-          candidateCategories: filterCandidates(localOutcome.candidateCategories),
+          candidateCategories: localOutcome.candidateCategories,
           multipleTablesAmbiguous: localOutcome.multipleTablesAmbiguous,
           detectedHeaders: localOutcome.detectedHeaders,
           extractionSource: 'local_ocr',
@@ -840,7 +778,7 @@ export class VisionExtractionService {
           categoryDetected: localOutcome.detectedCategory,
           categoryAmbiguous: localOutcome.categoryAmbiguous,
           multipleTablesAmbiguous: localOutcome.multipleTablesAmbiguous,
-          candidateCategories: filterCandidates(localOutcome.candidateCategories),
+          candidateCategories: localOutcome.candidateCategories,
           detectedHeaders: localOutcome.detectedHeaders,
           extractionSource: 'local_ocr',
           summaryMessage: localOutcome.noTableReason,
@@ -848,29 +786,6 @@ export class VisionExtractionService {
       }
 
       if (localOutcome.rows.length > 0 && localOutcome.detectedCategory) {
-        if (allowedCategories && !allowedCategories.has(localOutcome.detectedCategory)) {
-          const catLabel = isAr
-            ? CATEGORY_DEFINITIONS[localOutcome.detectedCategory].labelAr
-            : CATEGORY_DEFINITIONS[localOutcome.detectedCategory].labelFr;
-          const deniedReason = isAr
-            ? `تم رفض الاستخراج: تم التعرف على جدول "${catLabel}" لكن دورك لا يملك صلاحية استيراد هذه البيانات.`
-            : `Accès refusé : le tableau détecté concerne « ${catLabel} », qui n'est pas autorisé pour votre rôle.`;
-          return {
-            category: localOutcome.detectedCategory,
-            totalDetected: 0,
-            validCount: 0,
-            uncertainCount: 0,
-            duplicateCount: 0,
-            rows: [],
-            tableFound: false,
-            noTableReason: deniedReason,
-            categoryDetected: localOutcome.detectedCategory,
-            candidateCategories: [],
-            detectedHeaders: localOutcome.detectedHeaders,
-            extractionSource: 'local_ocr',
-            summaryMessage: deniedReason,
-          };
-        }
         const validated = this.formatAndValidateRows(localOutcome.detectedCategory, localOutcome.rows);
         return {
           ...validated,
@@ -2187,7 +2102,7 @@ export class VisionExtractionService {
       return { normalized: '', valid: false };
     }
     const clean = normalizeArabicDigits(rawInput).trim().replace(/[hH]/, ':');
-    const match = clean.match(/^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+    const match = clean.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
     if (!match) {
       return { normalized: clean, valid: false };
     }
@@ -3092,14 +3007,12 @@ export class VisionExtractionService {
     category: ListCategory,
     rowsInput: any[],
     existingDbInput?: DatabaseSchema,
-    isInitialExtraction = false,
-    options?: { preserveInputText?: boolean }
+    isInitialExtraction = false
   ): ExtractionResult {
     const schema = CATEGORY_DEFINITIONS[category];
     const existingDb = existingDbInput || StorageRepository.getDatabase();
     const existingPatients = (existingDb.patients || []).filter((p) => !p.archived);
     const schemaKeys = new Set(schema.fields.map((f) => f.key));
-    const textFieldKeys = new Set(schema.fields.filter((f) => f.type === 'text').map((f) => f.key));
 
     const seenBatchSignatures = new Set<string>();
     const seenBatchRefs = new Set<string>();
@@ -3119,23 +3032,6 @@ export class VisionExtractionService {
       const editedFields = new Set<string>(Array.isArray(raw._editedFields) ? raw._editedFields : []);
       const prevSnapshot: Record<string, string> =
         raw._uncertainSnapshot && typeof raw._uncertainSnapshot === 'object' ? { ...raw._uncertainSnapshot } : {};
-
-      // When user explicitly fixes either patientName or patientReference and patient resolves cleanly,
-      // clear AI/OCR doubt on the partner field and fill missing patientName when matched by reference.
-      if (patientMatch?.status === 'matched' && patientMatch.patient) {
-        if (editedFields.has('patientName')) {
-          editedFields.add('patientReference');
-          if (!editedFields.has('patientReference') || !rowData.patientReference) {
-            rowData.patientReference = patientMatch.patient.reference;
-          }
-        }
-        if (editedFields.has('patientReference')) {
-          editedFields.add('patientName');
-          if (!rowData.patientName) {
-            rowData.patientName = `${patientMatch.patient.lastName} ${patientMatch.patient.firstName}`.trim();
-          }
-        }
-      }
 
       const initialAiUncertain: string[] = isInitialExtraction
         ? Array.isArray(raw._aiUncertainFields)
@@ -3168,7 +3064,6 @@ export class VisionExtractionService {
           .filter((k) => schemaKeys.has(k))
           .filter((k) => {
             if (isInitialExtraction) return true;
-            if (raw._confirmedByUser === true) return false;
             if (editedFields.has(k)) return false;
             // Also detect direct value edits even if caller did not maintain _editedFields
             const currentVal = String(rowData[k] ?? '');
@@ -3227,16 +3122,6 @@ export class VisionExtractionService {
         if (phoneNorm) seenBatchPhones.add(phoneNorm);
       }
 
-      // Preserve raw typing buffer (e.g., trailing spaces while typing multi-word names/descriptions)
-      const displayRowData: Record<string, any> = { ...rowData };
-      if (!isInitialExtraction && options?.preserveInputText) {
-        for (const k of textFieldKeys) {
-          if (typeof raw[k] === 'string' && editedFields.has(k) && raw[k].trim() === String(rowData[k] ?? '')) {
-            displayRowData[k] = raw[k];
-          }
-        }
-      }
-
       // Incomplete / AI-flagged uncertain rows are ALWAYS unchecked (_selected: false)
       let selected = true;
       if (mergedUncertainFields.length > 0) {
@@ -3259,12 +3144,10 @@ export class VisionExtractionService {
         _rowId: raw._rowId || `row-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
         _selected: selected,
         _uncertainFields: mergedUncertainFields,
-        _deterministicUncertainFields: deterministicUncertain,
         _aiUncertainFields: remainingAiUncertain,
         _ocrUncertainFields: remainingOcrUncertain,
         _editedFields: Array.from(editedFields),
         _uncertainSnapshot: prevSnapshot,
-        _confirmedByUser: Boolean(raw._confirmedByUser),
         _sourcePage: raw._sourcePage,
         _sourceRowNumber: raw._sourceRowNumber,
         _isDuplicate: isDuplicate,
@@ -3272,7 +3155,7 @@ export class VisionExtractionService {
         _patientMatchStatus: patientMatch?.status,
         _patientMatchReason: patientMatch?.reason,
         _matchedPatientId: patientMatch?.patient?.id,
-        ...displayRowData,
+        ...rowData,
       };
     });
 
@@ -3300,100 +3183,13 @@ export class VisionExtractionService {
   }
 
   /**
-   * Marks a specific AI/OCR-doubted field on a row as verified by the user without requiring
-   * text modification when the extracted value is already accurate. Deterministic rules still apply.
-   */
-  public static confirmFieldAsVerified(
-    category: ListCategory,
-    rowsInput: ExtractedRecordRow[],
-    rowId: string,
-    fieldKey: string,
-    existingDbInput?: DatabaseSchema
-  ): ExtractionResult {
-    const updatedRows = rowsInput.map((row) => {
-      if (row._rowId !== rowId) return row;
-      const nextEdited = Array.from(new Set([...(row._editedFields || []), fieldKey]));
-      return {
-        ...row,
-        _editedFields: nextEdited,
-      };
-    });
-    return this.recalculateRowValidationAndDuplicates(category, updatedRows, existingDbInput, false);
-  }
-
-  /**
-   * Confirms all AI/OCR-doubted fields on a row as visually verified by the user (for example when
-   * the user inspects an uncertain row and sees the extracted values are already correct).
-   * Rows with remaining deterministic errors (missing required fields, invalid format, unresolved patient)
-   * stay flagged until those fields are corrected.
-   */
-  public static confirmRowAsVerified(
-    category: ListCategory,
-    rowsInput: ExtractedRecordRow[],
-    rowId: string,
-    existingDbInput?: DatabaseSchema
-  ): ExtractionResult {
-    const schemaFields = CATEGORY_DEFINITIONS[category]?.fields.map((f) => f.key) || [];
-    const updatedRows = rowsInput.map((row) => {
-      if (row._rowId !== rowId) return row;
-      const nextEdited = Array.from(
-        new Set([
-          ...(row._editedFields || []),
-          ...(row._aiUncertainFields || []),
-          ...(row._ocrUncertainFields || []),
-          ...(row._uncertainFields || []),
-          ...schemaFields,
-        ])
-      );
-      return {
-        ...row,
-        _confirmedByUser: true,
-        _editedFields: nextEdited,
-      };
-    });
-    return this.recalculateRowValidationAndDuplicates(category, updatedRows, existingDbInput, false);
-  }
-
-  /**
-   * Batch-confirms all doubted rows whose fields already satisfy every deterministic validation rule.
-   */
-  public static confirmAllValidDoubtedRows(
-    category: ListCategory,
-    rowsInput: ExtractedRecordRow[],
-    existingDbInput?: DatabaseSchema
-  ): ExtractionResult {
-    const schemaFields = CATEGORY_DEFINITIONS[category]?.fields.map((f) => f.key) || [];
-    const updatedRows = rowsInput.map((row) => {
-      const hasDoubts = Array.isArray(row._uncertainFields) && row._uncertainFields.length > 0;
-      const detErrors = Array.isArray(row._deterministicUncertainFields) ? row._deterministicUncertainFields : [];
-      if (!hasDoubts || detErrors.length > 0) return row;
-      const nextEdited = Array.from(
-        new Set([
-          ...(row._editedFields || []),
-          ...(row._aiUncertainFields || []),
-          ...(row._ocrUncertainFields || []),
-          ...(row._uncertainFields || []),
-          ...schemaFields,
-        ])
-      );
-      return {
-        ...row,
-        _confirmedByUser: true,
-        _editedFields: nextEdited,
-      };
-    });
-    return this.recalculateRowValidationAndDuplicates(category, updatedRows, existingDbInput, false);
-  }
-
-  /**
    * Persists approved extracted records to the appropriate database module.
    * Re-validates every selected row and refuses to fabricate missing medical/financial values
    * or link records to arbitrary/placeholder patients.
    */
   public static async importApprovedRecords(
     category: ListCategory,
-    rows: ExtractedRecordRow[],
-    actor?: PermissionActorLike | null
+    rows: ExtractedRecordRow[]
   ): Promise<{
     importedCount: number;
     skippedCount: number;
@@ -3401,17 +3197,6 @@ export class VisionExtractionService {
     errors: string[];
     importedItems: any[];
   }> {
-    if (actor) {
-      const allowedCats = getAllowedVisionCategoriesForActor(actor);
-      if (!hasPermission(actor, 'ai_assistant.vision_import') || !allowedCats.has(category)) {
-        throw new Error(
-          this.isAr()
-            ? 'عذراً، دورك الحالي لا يملك صلاحية استيراد هذه البيانات.'
-            : "Accès refusé : votre rôle n'est pas autorisé à importer des enregistrements dans cette catégorie."
-        );
-      }
-    }
-
     const selectedRows = rows.filter((r) => r._selected);
     const unselectedCount = rows.length - selectedRows.length;
     let importedCount = 0;

@@ -40,7 +40,6 @@ import {
   DEFAULT_LAB_CATALOGUE,
   DEFAULT_LAB_PANELS,
 } from './mockData';
-import { sanitizeOrdonnanceModel } from './ordonnanceModelService';
 
 const STORAGE_KEY = 'mediflow_dz_database_v1';
 const RAW_BACKUP_KEY = 'mediflow_dz_database_raw_backup';
@@ -604,7 +603,6 @@ export class StorageRepository {
         raw?.medicalDocumentPaperSize === 'A4' || raw?.medicalDocumentPaperSize === 'A5'
           ? raw.medicalDocumentPaperSize
           : 'A4',
-      ordonnanceModel: sanitizeOrdonnanceModel(raw?.ordonnanceModel),
     };
   }
 
@@ -621,7 +619,6 @@ export class StorageRepository {
           settings?.medicalDocumentPaperSize === 'A4' || settings?.medicalDocumentPaperSize === 'A5'
             ? settings.medicalDocumentPaperSize
             : 'A4',
-        ordonnanceModel: sanitizeOrdonnanceModel(settings?.ordonnanceModel),
       };
       db.settings = normalizedSettings;
       const res = await this.saveDatabase(db);
@@ -1789,7 +1786,6 @@ export class StorageRepository {
           parsed.settings.medicalDocumentPaperSize === 'A4' || parsed.settings.medicalDocumentPaperSize === 'A5'
             ? parsed.settings.medicalDocumentPaperSize
             : 'A4',
-        ordonnanceModel: sanitizeOrdonnanceModel(parsed.settings.ordonnanceModel),
       };
     }
     if (Array.isArray(parsed.prescriptions)) {

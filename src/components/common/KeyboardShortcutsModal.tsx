@@ -20,7 +20,11 @@ import {
 import { Modal } from './Modal';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
-import { AUTHORITATIVE_SHORTCUTS, shortcutRegistry, isShortcutAllowedForActor } from '../../services/shortcutRegistry';
+import {
+  AUTHORITATIVE_SHORTCUTS,
+  shortcutRegistry,
+  isActionAllowedForActor,
+} from '../../services/shortcutRegistry';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
@@ -34,9 +38,8 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
   onOpenSettingsShortcuts,
 }) => {
   const { t, language, dir } = useTranslation();
-  const { actor, hasPermission } = useAuth();
+  const { role, permissions } = useAuth();
   const isAr = language === 'ar';
-  const canOpenSettings = hasPermission('settings.view');
 
   const [searchFilter, setSearchFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'all' | 'navigation' | 'actions' | 'general'>('all');
@@ -65,7 +68,8 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
   }, [isAr]);
 
   const allItems = useMemo(() => {
-    return AUTHORITATIVE_SHORTCUTS.filter((s) => isShortcutAllowedForActor(s.id, actor)).map((s) => {
+    const actor = { role, permissions };
+    return AUTHORITATIVE_SHORTCUTS.filter((s) => isActionAllowedForActor(s.id, actor)).map((s) => {
       const effectiveKey = shortcutRegistry.getEffectiveKey(s.id);
       const isDisabled = shortcutRegistry.isShortcutDisabled(s.id);
 
@@ -80,7 +84,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
         isDisabled,
       };
     });
-  }, [t, isAr, actor]);
+  }, [t, isAr, role, permissions]);
 
   const filteredItems = useMemo(() => {
     let result = allItems;
@@ -245,7 +249,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
 
         {/* Modal Footer */}
         <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
-          {onOpenSettingsShortcuts && canOpenSettings ? (
+          {onOpenSettingsShortcuts ? (
             <button
               type="button"
               onClick={() => {

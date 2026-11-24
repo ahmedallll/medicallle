@@ -8,56 +8,12 @@
  */
 
 import { LicenseData, LicenseVerifyResult } from '../types/electron';
-import { ProductEdition } from '../types';
-import { normalizeProductEdition, getEditionCommercialName } from '../config/brand';
 import { parseExpiryTimestamp, maskLicenseKey } from '../utils/licenseUtils';
 
 export { maskLicenseKey };
 
 const WORKER_LICENSE_API = 'https://techdesk-license-api.ahmedmeraimi685.workers.dev';
 const OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000; // 24-hour offline grace period
-
-function evaluateWebLicenseValidity(
-  data: {
-    licenseType?: string | null;
-    type?: string | null;
-    status?: string | null;
-    expiresAt?: string | null;
-    expiryDate?: string | null;
-    expirationDate?: string | null;
-  } | null | undefined
-): { valid: boolean; isRevoked?: boolean; isExpired?: boolean; error?: string } {
-  if (!data || typeof data !== 'object') return { valid: true };
-  const statusLower = String(data.status || '').trim().toLowerCase();
-  if (statusLower === 'revoked') {
-    return { valid: false, isRevoked: true, error: 'Cette licence a été révoquée.' };
-  }
-  if (statusLower === 'expired') {
-    return {
-      valid: false,
-      isExpired: true,
-      error: "Votre période d'essai a expiré. Veuillez saisir une nouvelle clé valide.",
-    };
-  }
-  const typeLower = String(data.licenseType || data.type || '').trim().toLowerCase();
-  const rawExpiresAt =
-    data.expiresAt !== undefined
-      ? data.expiresAt
-      : data.expiryDate !== undefined
-      ? data.expiryDate
-      : data.expirationDate;
-  if (typeLower !== 'lifetime' && rawExpiresAt) {
-    const expiryMs = parseExpiryTimestamp(rawExpiresAt);
-    if (expiryMs !== null && Date.now() >= expiryMs) {
-      return {
-        valid: false,
-        isExpired: true,
-        error: "Votre période d'essai a expiré. Veuillez saisir une nouvelle clé valide.",
-      };
-    }
-  }
-  return { valid: true };
-}
 
 export class LicenseService {
   private static isElectron(): boolean {
@@ -140,34 +96,19 @@ export class LicenseService {
     } catch {}
 
     let json: any = null;
-    let httpStatus = 200;
     try {
       const res = await fetch(`${WORKER_LICENSE_API}/activate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ licenseKey: cleanKey, deviceId }),
       });
-      httpStatus = res.status;
       json = await res.json().catch(() => null);
     } catch {
       // Network error
     }
 
-    if (json && json.valid === false) {
-      return {
-        valid: false,
-        isDeviceLimitReached: Boolean(json.isDeviceLimitReached),
-        maxDevices: typeof json.maxDevices === 'number' ? json.maxDevices : undefined,
-        activeDevices: typeof json.activeDevices === 'number' ? json.activeDevices : undefined,
-        error: json.error || json.message || 'Clé de licence invalide, expirée ou révoquée.',
-      };
-    }
-
-    if (httpStatus >= 400 && httpStatus < 500) {
-      return {
-        valid: false,
-        error: json?.error || json?.message || 'Clé de licence invalide, expirée ou révoquée.',
-      };
+    if (json && json.valid === false && !existingClinic) {
+      return { valid: false, error: json.error || json.message || 'Clé de licence invalide, déjà utilisée ou révoquée.' };
     }
 
     if (
@@ -178,62 +119,23 @@ export class LicenseService {
       return { valid: false, error: 'Clé de licence invalide ou serveur de licences inaccessible.' };
     }
 
-    if (!json && existingClinic) {
-      const offlineExistingCheck = evaluateWebLicenseValidity(existingClinic);
-      if (!offlineExistingCheck.valid) {
-        return {
-          valid: false,
-          isRevoked: offlineExistingCheck.isRevoked,
-          error: offlineExistingCheck.error,
-        };
-      }
-    }
-
     const actualType = json?.licenseType || json?.type || existingClinic?.licenseType || null;
-    const actualEdition: ProductEdition = normalizeProductEdition(
-      json?.edition ?? json?.license?.edition ?? existingClinic?.edition
-    );
-    const actualEditionName = json?.editionName || getEditionCommercialName(actualEdition);
-    const actualMaxDevices =
-      typeof json?.maxDevices === 'number'
-        ? json.maxDevices
-        : typeof existingClinic?.maxDevices === 'number'
-        ? existingClinic.maxDevices
-        : null;
     const actualExpiresAt =
       json?.expiresAt !== undefined
         ? json.expiresAt
         : json?.expirationDate !== undefined
         ? json.expirationDate
-        : json?.expiryDate !== undefined
-        ? json.expiryDate
-        : actualType === 'lifetime'
-        ? null
         : existingClinic?.expiresAt ?? null;
-    const actualStatus = json?.status || (json?.valid ? 'active' : existingClinic?.status || 'active');
 
     const licenseData: LicenseData = {
       deviceId,
       licenseKey: cleanKey,
       licenseType: actualType,
-      edition: actualEdition,
-      editionName: actualEditionName,
-      maxDevices: actualMaxDevices,
-      status: actualStatus,
+      status: json?.status || 'active',
       activatedAt: json?.activatedAt || new Date().toISOString(),
       expiresAt: actualExpiresAt,
       lastVerifiedAt: Date.now(),
     };
-
-    const validity = evaluateWebLicenseValidity(licenseData);
-    if (!validity.valid) {
-      return {
-        valid: false,
-        isRevoked: validity.isRevoked,
-        error: validity.error,
-      };
-    }
-
     localStorage.removeItem('techdesk_web_license_cleared');
     localStorage.setItem('techdesk_web_license_config', JSON.stringify(licenseData));
 
@@ -241,17 +143,10 @@ export class LicenseService {
       // Second Activation: Existing Clinic
       return {
         valid: true,
-        edition: actualEdition,
-        editionName: actualEditionName,
-        maxDevices: actualMaxDevices,
         isExistingClinic: true,
         isNewClinic: false,
         requiresEmployeeLogin: true,
-        clinic: {
-          ...existingClinic,
-          edition: actualEdition,
-          editionName: actualEditionName,
-        },
+        clinic: existingClinic,
         licenseData,
       };
     }
@@ -259,9 +154,6 @@ export class LicenseService {
     // First Activation: New Clinic (or new test license on local machine)
     return {
       valid: true,
-      edition: actualEdition,
-      editionName: actualEditionName,
-      maxDevices: actualMaxDevices,
       isExistingClinic: false,
       isNewClinic: true,
       requiresClinicSetup: true,
@@ -308,85 +200,41 @@ export class LicenseService {
       const json = await res.json().catch(() => null);
 
       if (res.ok && json && json.valid === true) {
-        const nextType = json.licenseType || json.type || stored.licenseType;
-        const verifiedEdition: ProductEdition = normalizeProductEdition(json.edition ?? stored.edition);
-        const verifiedEditionName = json.editionName || getEditionCommercialName(verifiedEdition);
-        const verifiedMaxDevices =
-          typeof json.maxDevices === 'number' ? json.maxDevices : stored.maxDevices ?? null;
-        const nextExpiresAt =
-          json.expiresAt !== undefined
-            ? json.expiresAt
-            : json.expirationDate !== undefined
-            ? json.expirationDate
-            : json.expiryDate !== undefined
-            ? json.expiryDate
-            : nextType === 'lifetime'
-            ? null
-            : stored.expiresAt || null;
         const updatedData: LicenseData = {
           ...stored,
-          licenseType: nextType,
-          edition: verifiedEdition,
-          editionName: verifiedEditionName,
-          maxDevices: verifiedMaxDevices,
+          licenseType: json.licenseType || json.type || stored.licenseType,
           status: json.status || stored.status,
           activatedAt: json.activatedAt || stored.activatedAt,
-          expiresAt: nextExpiresAt,
+          expiresAt:
+            json.expiresAt !== undefined
+              ? json.expiresAt
+              : json.expirationDate !== undefined
+              ? json.expirationDate
+              : stored.expiresAt || null,
           lastVerifiedAt: Date.now(),
         };
-
-        const validity = evaluateWebLicenseValidity(updatedData);
-        if (!validity.valid) {
-          return {
-            valid: false,
-            isRevoked: validity.isRevoked,
-            error: validity.error,
-          };
-        }
-
         localStorage.setItem('techdesk_web_license_config', JSON.stringify(updatedData));
-        return {
-          valid: true,
-          edition: verifiedEdition,
-          editionName: verifiedEditionName,
-          maxDevices: verifiedMaxDevices,
-          licenseData: updatedData,
-        };
+        return { valid: true, licenseData: updatedData };
+      } else {
+        // If web clinic exists, allow offline grace
+        const registry = JSON.parse(localStorage.getItem('techdesk_web_clinic_registry') || '{}');
+        if (registry[stored.licenseKey]) {
+          return { valid: true, isOfflineGrace: true, licenseData: stored };
+        }
+        return { valid: false, error: json?.error || 'Licence invalide, révoquée ou attribuée à un autre appareil.' };
       }
-
-      if ((res.status >= 400 && res.status < 500) || (json && json.valid === false)) {
-        return {
-          valid: false,
-          isDeviceLimitReached: Boolean(json?.isDeviceLimitReached),
-          maxDevices: typeof json?.maxDevices === 'number' ? json.maxDevices : undefined,
-          activeDevices: typeof json?.activeDevices === 'number' ? json.activeDevices : undefined,
-          error: json?.error || json?.message || 'Licence invalide, expirée ou révoquée.',
-        };
-      }
-
-      throw new Error(`HTTP ${res.status}`);
     } catch {
-      // Offline grace period evaluation & server-reported expiration/status check using parseExpiryTimestamp
-      const offlineValidity = evaluateWebLicenseValidity(stored);
-      if (!offlineValidity.valid) {
-        return {
-          valid: false,
-          isRevoked: offlineValidity.isRevoked,
-          error: offlineValidity.error,
-        };
+      // Offline grace period evaluation & server-reported expiration check using parseExpiryTimestamp
+      if (stored.licenseType !== 'lifetime' && stored.expiresAt) {
+        const expiryMs = parseExpiryTimestamp(stored.expiresAt);
+        if (expiryMs !== null && Date.now() > expiryMs) {
+          return { valid: false, error: 'Votre période d\'essai a expiré.' };
+        }
       }
 
       const elapsed = Date.now() - (stored.lastVerifiedAt || 0);
       if (elapsed <= OFFLINE_GRACE_MS) {
-        const graceEdition = normalizeProductEdition(stored.edition);
-        return {
-          valid: true,
-          isOfflineGrace: true,
-          edition: graceEdition,
-          editionName: getEditionCommercialName(graceEdition),
-          maxDevices: stored.maxDevices ?? null,
-          licenseData: stored,
-        };
+        return { valid: true, isOfflineGrace: true, licenseData: stored };
       } else {
         return {
           valid: false,

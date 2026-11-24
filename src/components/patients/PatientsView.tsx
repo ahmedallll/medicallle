@@ -36,18 +36,16 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   onStartConsultation,
 }) => {
   const { t, dir } = useTranslation();
-  const { actor, currentUser, hasPermission } = useAuth();
+  const { hasPermission } = useAuth();
+  const canCreatePatient = hasPermission('patients.create');
+  const canEditPatient = hasPermission('patients.edit');
+  const canArchivePatient = hasPermission('patients.archive');
+  const canStartConsultation = hasPermission('consultations.create');
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'M' | 'F'>('ALL');
   const [chronicFilter, setChronicFilter] = useState<boolean>(false);
   const [patientToArchive, setPatientToArchive] = useState<Patient | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-
-  const canCreate = hasPermission('patients.create');
-  const canUpdateBasic = hasPermission('patients.update_basic');
-  const canViewMedical = hasPermission('patients.view_medical');
-  const canArchive = hasPermission('patients.archive');
-  const canStartConsultation = hasPermission('consultations.create');
 
   const db = StorageRepository.getDatabase();
   const allPatients = db.patients.filter((p) => !p.archived);
@@ -64,7 +62,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       (p.address && p.address.toLowerCase().includes(term));
 
     const matchGender = genderFilter === 'ALL' || p.gender === genderFilter;
-    const matchChronic = !canViewMedical || !chronicFilter || (p.chronicDiseases && p.chronicDiseases.length > 0);
+    const matchChronic = !chronicFilter || (p.chronicDiseases && p.chronicDiseases.length > 0);
 
     return matchSearch && matchGender && matchChronic;
   });
@@ -83,7 +81,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
           </p>
         </div>
 
-        {canCreate && (
+        {canCreatePatient && (
           <button
             onClick={onOpenNewPatient}
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-xs transition-transform active:scale-95 cursor-pointer self-start sm:self-auto"
@@ -118,18 +116,16 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
             <option value="F">{t('patients.genderFPlural', 'Femmes')}</option>
           </select>
 
-          {canViewMedical && (
-            <button
-              onClick={() => setChronicFilter(!chronicFilter)}
-              className={`px-3 py-1.5 rounded-lg border font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                chronicFilter
-                  ? 'bg-indigo-50 border-indigo-300 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {t('patients.filterChronic', 'Maladies chroniques')}
-            </button>
-          )}
+          <button
+            onClick={() => setChronicFilter(!chronicFilter)}
+            className={`px-3 py-1.5 rounded-lg border font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              chronicFilter
+                ? 'bg-indigo-50 border-indigo-300 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {t('patients.filterChronic', 'Maladies chroniques')}
+          </button>
         </div>
       </div>
 
@@ -139,7 +135,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
           <div className="p-16 text-center text-slate-400 dark:text-slate-500">
             <Users className="w-12 h-12 mx-auto text-slate-300 dark:text-slate-600 mb-3" />
             <p className="text-sm font-semibold">{t('patients.emptyList')}</p>
-            {canCreate && (
+            {canCreatePatient && (
               <button
                 onClick={onOpenNewPatient}
                 className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
@@ -157,12 +153,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                   <th className="py-3 px-4 text-start">{t('patients.colPatient', 'Patient')}</th>
                   <th className="py-3 px-4 text-start">{t('patients.colAgeGender', 'Âge / Sexe')}</th>
                   <th className="py-3 px-4 text-start">{t('patients.colPhone', 'Téléphone')}</th>
-                  {canViewMedical && (
-                    <th className="py-3 px-4 text-start">{t('patients.colBloodGroup', 'Groupe')}</th>
-                  )}
-                  {canViewMedical && (
-                    <th className="py-3 px-4 text-start">{t('patients.colAllergiesPathologies', 'Allergies & Pathologies')}</th>
-                  )}
+                  <th className="py-3 px-4 text-start">{t('patients.colBloodGroup', 'Groupe')}</th>
+                  <th className="py-3 px-4 text-start">{t('patients.colAllergiesPathologies', 'Allergies & Pathologies')}</th>
                   <th className="py-3 px-4 text-end">{t('common.actions', 'Actions')}</th>
                 </tr>
               </thead>
@@ -199,43 +191,39 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                         {p.phone}
                       </td>
 
-                      {canViewMedical && (
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          {p.bloodGroup && p.bloodGroup !== 'UNKNOWN' ? (
-                            <span dir="ltr" className="font-mono font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 text-[10px] inline-block">
-                              {p.bloodGroup}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">-</span>
-                          )}
-                        </td>
-                      )}
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {p.bloodGroup && p.bloodGroup !== 'UNKNOWN' ? (
+                          <span dir="ltr" className="font-mono font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 text-[10px] inline-block">
+                            {p.bloodGroup}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
 
-                      {canViewMedical && (
-                        <td className="py-3 px-4">
-                          <div className="flex flex-wrap gap-1 max-w-xs">
-                            {hasAllergies && (
-                              <span
-                                title={`${t('patients.allergies', 'Allergies')}: ${p.allergies?.join(', ')}`}
-                                className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200 text-[10px] font-bold flex items-center gap-1"
-                              >
-                                <AlertTriangle className="w-3 h-3" /> {t('patients.allergicBadge', 'Allergique')}
-                              </span>
-                            )}
-                            {hasChronic && (
-                              <span
-                                title={`${t('patients.chronicDiseases', 'Pathologies')}: ${p.chronicDiseases?.join(', ')}`}
-                                className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-200 text-[10px] font-semibold"
-                              >
-                                {t('patients.chronicBadge', 'Chronique')} ({p.chronicDiseases?.length})
-                              </span>
-                            )}
-                            {!hasAllergies && !hasChronic && (
-                              <span className="text-slate-400 text-[11px]">-</span>
-                            )}
-                          </div>
-                        </td>
-                      )}
+                      <td className="py-3 px-4">
+                        <div className="flex flex-wrap gap-1 max-w-xs">
+                          {hasAllergies && (
+                            <span
+                              title={`${t('patients.allergies', 'Allergies')}: ${p.allergies?.join(', ')}`}
+                              className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200 text-[10px] font-bold flex items-center gap-1"
+                            >
+                              <AlertTriangle className="w-3 h-3" /> {t('patients.allergicBadge', 'Allergique')}
+                            </span>
+                          )}
+                          {hasChronic && (
+                            <span
+                              title={`${t('patients.chronicDiseases', 'Pathologies')}: ${p.chronicDiseases?.join(', ')}`}
+                              className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-200 text-[10px] font-semibold"
+                            >
+                              {t('patients.chronicBadge', 'Chronique')} ({p.chronicDiseases?.length})
+                            </span>
+                          )}
+                          {!hasAllergies && !hasChronic && (
+                            <span className="text-slate-400 text-[11px]">-</span>
+                          )}
+                        </div>
+                      </td>
 
                       <td className="py-3 px-4 text-end whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
@@ -248,7 +236,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                               <Stethoscope className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canUpdateBasic && (
+                          {canEditPatient && (
                             <button
                               onClick={() => onEditPatient(p)}
                               title={t('patients.editDossier', 'Modifier dossier')}
@@ -257,7 +245,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                               <Edit className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canArchive && (
+                          {canArchivePatient && (
                             <button
                               onClick={() => setPatientToArchive(p)}
                               title={t('patients.archivePatient', 'Archiver le patient')}
@@ -284,7 +272,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
         )}
       </div>
 
-      {patientToArchive && canArchive && (
+      {patientToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(patientToArchive)}
           onClose={() => setPatientToArchive(null)}
@@ -292,12 +280,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
           itemName={`${patientToArchive.lastName.toUpperCase()} ${patientToArchive.firstName}`}
           itemReference={patientToArchive.reference}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord(
-              'patients',
-              patientToArchive.id,
-              reason,
-              currentUser?.username || currentUser?.fullName || 'admin'
-            );
+            const res = await ArchiveService.archiveRecord('patients', patientToArchive.id, reason);
             if (res.success) {
               setRefreshKey((k) => k + 1);
             }

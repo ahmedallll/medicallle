@@ -9,7 +9,6 @@
 
 import { StorageRepository } from './storage';
 import { formatDZD } from '../utils/formatters';
-import { hasPermission, PermissionActorLike } from './permissions';
 import type {
   DatabaseSchema,
   Appointment,
@@ -982,15 +981,8 @@ export class AssistantDataService {
    */
   public static async buildSafeAssistantContext(
     query?: string,
-    referenceDate?: Date | string,
-    actor?: PermissionActorLike | null
+    referenceDate?: Date | string
   ): Promise<string> {
-    const canViewPatients = !actor || hasPermission(actor, 'patients.view');
-    const canViewAppts = !actor || hasPermission(actor, 'appointments.view');
-    const canViewFinance = !actor || hasPermission(actor, 'reports.view_financial');
-    const canViewConsults = !actor || hasPermission(actor, 'consultations.view');
-    const canViewQueue = !actor || hasPermission(actor, 'waiting_queue.view');
-
     const [overview, appt, fin, pat, cons, op] = await Promise.all([
       this.getClinicOverview(referenceDate),
       this.getAppointmentAnalytics(referenceDate),
@@ -1000,120 +992,78 @@ export class AssistantDataService {
       this.getOperationalAnalytics(referenceDate),
     ]);
 
-    const sections: string[] = [
-      `[Contexte Analytique Agrégé et Anonyme — Fuseau: ${ALGERIA_TIMEZONE} — Date locale: ${overview.dateAlgiers} — Devise: DA]`,
-      `Spécialité: ${overview.specialty}`,
-    ];
+    const weekdaySummary = appt.byWeekday
+      .map((d) => `${d.labelFr}: ${d.activeCount} actifs (${d.total} total, ${d.cancelled} annulés)`)
+      .join(' | ');
 
-    if (canViewPatients) {
-      sections.push(
-        `\n1. PATIENTS (Anonyme) :\n` +
-          `- Patients actifs: ${pat.activePatientCount} | Patients récurrents (>=2 visites): ${pat.returningPatientsCount}\n` +
-          `- Nouveaux patients: aujourd'hui=${pat.newPatients.today}, cette semaine=${pat.newPatients.thisWeek}, ce mois (${overview.monthAlgiers})=${pat.newPatients.currentMonth}, mois précédent=${pat.newPatients.previousMonth}\n` +
-          `- Répartition par sexe: Hommes=${pat.genderDistribution.M}, Femmes=${pat.genderDistribution.F}${pat.genderDistribution.unknown > 0 ? `, Non renseigné=${pat.genderDistribution.unknown}` : ''}\n` +
-          `- Répartition par âge: <18 ans=${pat.ageDistribution.under18}, 18-35 ans=${pat.ageDistribution.age18to35}, 36-50 ans=${pat.ageDistribution.age36to50}, 51-65 ans=${pat.ageDistribution.age51to65}, >65 ans=${pat.ageDistribution.over65}${pat.ageDistribution.unknownAgeCount > 0 ? `, Âge non renseigné=${pat.ageDistribution.unknownAgeCount}` : ''}` +
-          (canViewConsults
-            ? `\n- Suivi médical programmé: ${pat.patientsRequiringFollowUp.totalPatientsWithFollowUpDate} patient(s) avec date de contrôle (${pat.patientsRequiringFollowUp.upcomingFollowUps} à venir, ${pat.patientsRequiringFollowUp.overdueFollowUps} en retard) ; ${pat.patientsRequiringFollowUp.consultationsWithoutFollowUpDate} consultation(s) sans date de contrôle renseignée.`
-            : '')
-      );
-    }
+    const busiestDaysText =
+      appt.busiestWeekdays.length > 0
+        ? appt.busiestWeekdays
+            .slice(0, 3)
+            .map((d) => `${d.labelFr} (${d.activeCount} RDV)`)
+            .join(', ')
+        : 'Aucun rendez-vous enregistré';
 
-    if (canViewAppts) {
-      const weekdaySummary = appt.byWeekday
-        .map((d) => `${d.labelFr}: ${d.activeCount} actifs (${d.total} total, ${d.cancelled} annulés)`)
-        .join(' | ');
+    const hourSummary =
+      appt.busiestHours.length > 0
+        ? appt.busiestHours
+            .slice(0, 4)
+            .map((h) => `${h.hour} (${h.activeCount} RDV)`)
+            .join(', ')
+        : 'Aucun créneau horaire enregistré';
 
-      const busiestDaysText =
-        appt.busiestWeekdays.length > 0
-          ? appt.busiestWeekdays
-              .slice(0, 3)
-              .map((d) => `${d.labelFr} (${d.activeCount} RDV)`)
-              .join(', ')
-          : 'Aucun rendez-vous enregistré';
+    const monthlyComparisonText = fin.monthly.hasPreviousMonthData
+      ? `Mois en cours (${fin.monthly.currentMonth}): ${formatDZD(fin.monthly.currentMonthCollected)} encaissés (${formatDZD(fin.monthly.currentMonthInvoiced)} facturés) | Mois précédent (${fin.monthly.previousMonth}): ${formatDZD(fin.monthly.previousMonthCollected)} encaissés | Écart absolu: ${fin.monthly.absoluteDifference >= 0 ? '+' : ''}${formatDZD(fin.monthly.absoluteDifference)} | Évolution: ${
+          fin.monthly.percentageChange !== null
+            ? `${fin.monthly.percentageChange >= 0 ? '+' : ''}${fin.monthly.percentageChange}%`
+            : 'N/A (recettes mois précédent à 0 DA)'
+        }`
+      : `Mois en cours (${fin.monthly.currentMonth}): ${formatDZD(fin.monthly.currentMonthCollected)} encaissés (${formatDZD(fin.monthly.currentMonthInvoiced)} facturés) | Mois précédent (${fin.monthly.previousMonth}): 0 DA (Donnée historique incomplète : aucune facture enregistrée sur ${fin.monthly.previousMonth})`;
 
-      const hourSummary =
-        appt.busiestHours.length > 0
-          ? appt.busiestHours
-              .slice(0, 4)
-              .map((h) => `${h.hour} (${h.activeCount} RDV)`)
-              .join(', ')
-          : 'Aucun créneau horaire enregistré';
+    const topActsText =
+      fin.mostProfitableActs.length > 0
+        ? fin.mostProfitableActs
+            .map(
+              (a) =>
+                `${a.name}: ${formatDZD(a.collectedRevenue)} encaissés (${a.count} acte(s), ${formatDZD(a.totalInvoiced)} facturés)`
+            )
+            .join(' ; ')
+        : 'Aucun acte médical facturé';
 
-      sections.push(
-        `\n2. RENDEZ-VOUS & PLANNING :\n` +
-          `- Aujourd'hui (${overview.dateAlgiers}): ${appt.today.total} RDV (${appt.today.confirmed} confirmés/arrivés, ${appt.today.completed} terminés, ${appt.today.cancelled} annulés, ${appt.today.noShow} absents/no-show)\n` +
-          `- Total général: ${appt.totalAppointments} RDV | Taux d'annulation: ${appt.cancellationRatePercent !== null ? `${appt.cancellationRatePercent}%` : 'N/A'} | Taux d'absence (no-show): ${appt.noShowRatePercent !== null ? `${appt.noShowRatePercent}%` : 'N/A'} | Taux de présence: ${appt.attendanceRatePercent !== null ? `${appt.attendanceRatePercent}%` : 'N/A'}\n` +
-          `- Jours les plus chargés: ${busiestDaysText}\n` +
-          `- Répartition par jour: ${weekdaySummary}\n` +
-          `- Créneaux horaires les plus chargés: ${hourSummary}`
-      );
-    }
+    const waitTimeText =
+      op.waitingTime.averageWaitMinutes !== null
+        ? `${op.waitingTime.averageWaitMinutes} min (calculé sur ${op.waitingTime.sampleSize} passage(s) horodaté(s))`
+        : 'Non mesurable (horodatages appel/début de consultation non renseignés)';
 
-    if (canViewFinance) {
-      const monthlyComparisonText = fin.monthly.hasPreviousMonthData
-        ? `Mois en cours (${fin.monthly.currentMonth}): ${formatDZD(fin.monthly.currentMonthCollected)} encaissés (${formatDZD(fin.monthly.currentMonthInvoiced)} facturés) | Mois précédent (${fin.monthly.previousMonth}): ${formatDZD(fin.monthly.previousMonthCollected)} encaissés | Écart absolu: ${fin.monthly.absoluteDifference >= 0 ? '+' : ''}${formatDZD(fin.monthly.absoluteDifference)} | Évolution: ${
-            fin.monthly.percentageChange !== null
-              ? `${fin.monthly.percentageChange >= 0 ? '+' : ''}${fin.monthly.percentageChange}%`
-              : 'N/A (recettes mois précédent à 0 DA)'
-          }`
-        : `Mois en cours (${fin.monthly.currentMonth}): ${formatDZD(fin.monthly.currentMonthCollected)} encaissés (${formatDZD(fin.monthly.currentMonthInvoiced)} facturés) | Mois précédent (${fin.monthly.previousMonth}): 0 DA (Donnée historique incomplète : aucune facture enregistrée sur ${fin.monthly.previousMonth})`;
+    return `[Contexte Analytique Agrégé et Anonyme — Fuseau: ${ALGERIA_TIMEZONE} — Date locale: ${overview.dateAlgiers} — Devise: DA]
+Spécialité: ${overview.specialty}
 
-      const topActsText =
-        fin.mostProfitableActs.length > 0
-          ? fin.mostProfitableActs
-              .map(
-                (a) =>
-                  `${a.name}: ${formatDZD(a.collectedRevenue)} encaissés (${a.count} acte(s), ${formatDZD(a.totalInvoiced)} facturés)`
-              )
-              .join(' ; ')
-          : 'Aucun acte médical facturé';
+1. PATIENTS (Anonyme) :
+- Patients actifs: ${pat.activePatientCount} | Patients récurrents (>=2 visites): ${pat.returningPatientsCount}
+- Nouveaux patients: aujourd'hui=${pat.newPatients.today}, cette semaine=${pat.newPatients.thisWeek}, ce mois (${overview.monthAlgiers})=${pat.newPatients.currentMonth}, mois précédent=${pat.newPatients.previousMonth}
+- Répartition par sexe: Hommes=${pat.genderDistribution.M}, Femmes=${pat.genderDistribution.F}${pat.genderDistribution.unknown > 0 ? `, Non renseigné=${pat.genderDistribution.unknown}` : ''}
+- Répartition par âge: <18 ans=${pat.ageDistribution.under18}, 18-35 ans=${pat.ageDistribution.age18to35}, 36-50 ans=${pat.ageDistribution.age36to50}, 51-65 ans=${pat.ageDistribution.age51to65}, >65 ans=${pat.ageDistribution.over65}${pat.ageDistribution.unknownAgeCount > 0 ? `, Âge non renseigné=${pat.ageDistribution.unknownAgeCount}` : ''}
+- Suivi médical programmé: ${pat.patientsRequiringFollowUp.totalPatientsWithFollowUpDate} patient(s) avec date de contrôle (${pat.patientsRequiringFollowUp.upcomingFollowUps} à venir, ${pat.patientsRequiringFollowUp.overdueFollowUps} en retard) ; ${pat.patientsRequiringFollowUp.consultationsWithoutFollowUpDate} consultation(s) sans date de contrôle renseignée.
 
-      sections.push(
-        `\n3. FINANCES & RECETTES (Encaissé vs Facturé en DA) :\n` +
-          `- Aujourd'hui (${overview.dateAlgiers}): ${formatDZD(fin.daily.collectedRevenue)} encaissés sur ${formatDZD(fin.daily.invoicedTotal)} facturés (${fin.daily.invoiceCount} facture(s))\n` +
-          `- Cette semaine (${fin.weekly.startDate} au ${fin.weekly.endDate}): ${formatDZD(fin.weekly.collectedRevenue)} encaissés (semaine précédente: ${formatDZD(fin.weekly.previousWeekCollected)})\n` +
-          `- Comparaison mensuelle: ${monthlyComparisonText}\n` +
-          `- Créances / soldes impayés totaux: ${formatDZD(fin.totals.totalOutstandingDebt)} (Factures payées: ${fin.invoiceStatusBreakdown.PAID}, partielles: ${fin.invoiceStatusBreakdown.PARTIAL}, impayées: ${fin.invoiceStatusBreakdown.UNPAID + fin.invoiceStatusBreakdown.PENDING})\n` +
-          `- Paiement moyen encaissé par consultation: ${fin.averagePaymentPerConsultation !== null ? formatDZD(fin.averagePaymentPerConsultation) : 'N/A'}\n` +
-          `- Actes médicaux les plus rentables: ${topActsText}`
-      );
-    }
+2. RENDEZ-VOUS & PLANNING :
+- Aujourd'hui (${overview.dateAlgiers}): ${appt.today.total} RDV (${appt.today.confirmed} confirmés/arrivés, ${appt.today.completed} terminés, ${appt.today.cancelled} annulés, ${appt.today.noShow} absents/no-show)
+- Total général: ${appt.totalAppointments} RDV | Taux d'annulation: ${appt.cancellationRatePercent !== null ? `${appt.cancellationRatePercent}%` : 'N/A'} | Taux d'absence (no-show): ${appt.noShowRatePercent !== null ? `${appt.noShowRatePercent}%` : 'N/A'} | Taux de présence: ${appt.attendanceRatePercent !== null ? `${appt.attendanceRatePercent}%` : 'N/A'}
+- Jours les plus chargés: ${busiestDaysText}
+- Répartition par jour: ${weekdaySummary}
+- Créneaux horaires les plus chargés: ${hourSummary}
 
-    if (canViewConsults || canViewQueue) {
-      const waitTimeText =
-        op.waitingTime.averageWaitMinutes !== null
-          ? `${op.waitingTime.averageWaitMinutes} min (calculé sur ${op.waitingTime.sampleSize} passage(s) horodaté(s))`
-          : 'Non mesurable (horodatages appel/début de consultation non renseignés)';
-      const lines: string[] = [`\n4. OPÉRATIONS & ACCUEIL :`];
-      if (canViewConsults) {
-        lines.push(
-          `- Consultations: aujourd'hui=${cons.counts.today}, cette semaine=${cons.counts.thisWeek}, ce mois=${cons.counts.currentMonth}, mois précédent=${cons.counts.previousMonth}, total=${cons.counts.total} (Finalisées: ${cons.statusDistribution.FINALIZED}, Brouillons: ${cons.statusDistribution.DRAFT})`
-        );
-      }
-      if (canViewQueue) {
-        lines.push(
-          `- Salle d'attente actuelle: ${op.waitingRoom.waitingCount} en attente, ${op.waitingRoom.inConsultationCount} en consultation | Temps d'attente moyen: ${waitTimeText}`
-        );
-        lines.push(
-          `- Goulots d'étranglement détectés: ${op.bottlenecks.length > 0 ? op.bottlenecks.join(' ; ') : 'Aucun goulot majeur détecté'}`
-        );
-      }
-      sections.push(lines.join('\n'));
-    }
+3. FINANCES & RECETTES (Encaissé vs Facturé en DA) :
+- Aujourd'hui (${overview.dateAlgiers}): ${formatDZD(fin.daily.collectedRevenue)} encaissés sur ${formatDZD(fin.daily.invoicedTotal)} facturés (${fin.daily.invoiceCount} facture(s))
+- Cette semaine (${fin.weekly.startDate} au ${fin.weekly.endDate}): ${formatDZD(fin.weekly.collectedRevenue)} encaissés (semaine précédente: ${formatDZD(fin.weekly.previousWeekCollected)})
+- Comparaison mensuelle: ${monthlyComparisonText}
+- Créances / soldes impayés totaux: ${formatDZD(fin.totals.totalOutstandingDebt)} (Factures payées: ${fin.invoiceStatusBreakdown.PAID}, partielles: ${fin.invoiceStatusBreakdown.PARTIAL}, impayées: ${fin.invoiceStatusBreakdown.UNPAID + fin.invoiceStatusBreakdown.PENDING})
+- Paiement moyen encaissé par consultation: ${fin.averagePaymentPerConsultation !== null ? formatDZD(fin.averagePaymentPerConsultation) : 'N/A'}
+- Actes médicaux les plus rentables: ${topActsText}
 
-    if (actor) {
-      const restrictions: string[] = [];
-      if (!canViewConsults) restrictions.push('consultations, dossiers médicaux, diagnostics et antécédents');
-      if (!canViewFinance) restrictions.push('rapports et chiffres financiers globaux');
-      if (!canViewPatients) restrictions.push('données patients');
-      if (restrictions.length > 0) {
-        sections.push(
-          `\n[RESTRICTION RBAC STRICTE : L'utilisateur courant (rôle ${actor.role || 'SECRETARY'}) n'est PAS autorisé à accéder aux rubriques suivantes : ${restrictions.join(', ')}. Si sa question concerne ces domaines restreints, refusez poliment sans jamais inventer ni estimer de chiffres.]`
-        );
-      }
-    }
-
-    return sections.join('\n');
+4. CONSULTATIONS & SALLE D'ATTENTE :
+- Consultations: aujourd'hui=${cons.counts.today}, cette semaine=${cons.counts.thisWeek}, ce mois=${cons.counts.currentMonth}, mois précédent=${cons.counts.previousMonth}, total=${cons.counts.total} (Finalisées: ${cons.statusDistribution.FINALIZED}, Brouillons: ${cons.statusDistribution.DRAFT})
+- Salle d'attente actuelle: ${op.waitingRoom.waitingCount} en attente, ${op.waitingRoom.inConsultationCount} en consultation | Temps d'attente moyen: ${waitTimeText}
+- Goulots d'étranglement détectés: ${op.bottlenecks.length > 0 ? op.bottlenecks.join(' ; ') : 'Aucun goulot majeur détecté'}`;
   }
 
   /**
@@ -1141,29 +1091,10 @@ export class AssistantDataService {
   public static async getLocalFallbackAnswer(
     query: string,
     language: string = 'fr',
-    referenceDate?: Date | string,
-    actor?: PermissionActorLike | null
+    referenceDate?: Date | string
   ): Promise<string> {
     const norm = normalizeQueryText(query);
     const respLang = this.detectQueryLanguage(query, language);
-
-    const canViewPatients = !actor || hasPermission(actor, 'patients.view');
-    const canViewAppts = !actor || hasPermission(actor, 'appointments.view');
-    const canViewFinance = !actor || hasPermission(actor, 'reports.view_financial');
-    const canViewConsults = !actor || hasPermission(actor, 'consultations.view');
-    const canViewQueue = !actor || hasPermission(actor, 'waiting_queue.view');
-    const canViewRx = !actor || hasPermission(actor, 'prescriptions.view');
-    const canViewDocs = !actor || hasPermission(actor, 'medical_documents.view');
-
-    const accessDeniedMsg = (domainFr: string, domainAr: string, domainEn: string) => {
-      if (respLang === 'ar') {
-        return `عذراً، دورك الحالي لا يملك صلاحية الوصول إلى ${domainAr}.`;
-      }
-      if (respLang === 'en') {
-        return `Access denied: your current role does not have permission to view ${domainEn}.`;
-      }
-      return `Accès restreint : votre rôle actuel ne dispose pas de la permission requise pour consulter ${domainFr}.`;
-    };
 
     const [overview, appt, fin, pat, cons, op] = await Promise.all([
       this.getClinicOverview(referenceDate),
@@ -1180,26 +1111,13 @@ export class AssistantDataService {
         norm
       );
     if (isPureGreeting) {
-      const partsFr: string[] = [];
-      const partsAr: string[] = [];
-      const partsEn: string[] = [];
-      if (canViewPatients) {
-        partsFr.push(`${pat.activePatientCount} patient(s) actif(s)`);
-        partsAr.push(`${pat.activePatientCount} مريضاً نشطاً`);
-        partsEn.push(`${pat.activePatientCount} active patient(s)`);
-      }
-      if (canViewAppts) {
-        partsFr.push(`${appt.today.total} rendez-vous aujourd'hui`);
-        partsAr.push(`${appt.today.total} موعداً اليوم`);
-        partsEn.push(`${appt.today.total} appointment(s) today`);
-      }
       if (respLang === 'ar') {
-        return `مرحباً بك في مساعد MediFlow DZ (الوضع المحلي).${partsAr.length ? ` العيادة تضم حالياً ${partsAr.join(' و ')} (${overview.dateAlgiers}).` : ''}`;
+        return `مرحباً بك في مساعد MediFlow DZ (الوضع المحلي). العيادة تضم حالياً ${pat.activePatientCount} مريضاً نشطاً و ${appt.today.total} موعداً اليوم (${overview.dateAlgiers}). يمكنك سؤالي عن إحصائيات المرضى، المواعيد، الإيرادات، أو كيفية استخدام البرنامج.`;
       }
       if (respLang === 'en') {
-        return `Welcome to the MediFlow DZ Assistant (Local Mode).${partsEn.length ? ` Your clinic currently has ${partsEn.join(' and ')} (${overview.dateAlgiers}).` : ''}`;
+        return `Welcome to the MediFlow DZ Assistant (Local Mode). Your clinic currently has ${pat.activePatientCount} active patient(s) and ${appt.today.total} appointment(s) today (${overview.dateAlgiers}). You can ask about patient statistics, appointments, revenue, or software guidance.`;
       }
-      return `Bonjour ! Assistant MediFlow DZ (Mode Local).${partsFr.length ? ` Votre cabinet compte actuellement ${partsFr.join(' et ')} (${overview.dateAlgiers}).` : ''} Vous pouvez m'interroger selon vos autorisations d'accès.`;
+      return `Bonjour ! Assistant MediFlow DZ (Mode Local). Votre cabinet compte actuellement ${pat.activePatientCount} patient(s) actif(s) et ${appt.today.total} rendez-vous aujourd'hui (${overview.dateAlgiers}). Vous pouvez m'interroger sur vos statistiques (patients, rendez-vous, recettes, comparaisons mensuelles) ou sur l'utilisation du logiciel.`;
     }
 
     // 2. Busiest days / appointments by weekday or hour
@@ -1215,9 +1133,6 @@ export class AssistantDataService {
       norm.includes('توزيع المواعيد حسب الايام');
 
     if (asksBusiestDays) {
-      if (!canViewAppts) {
-        return accessDeniedMsg('les statistiques de rendez-vous', 'إحصائيات المواعيد', 'appointment analytics');
-      }
       if (appt.busiestWeekdays.length === 0) {
         if (respLang === 'ar') return 'لا توجد مواعيد نشطة مسجلة حالياً لتحديد الأيام الأكثر ازدحاماً.';
         if (respLang === 'en') return 'There are currently no active appointments recorded to determine the busiest days.';
@@ -1255,9 +1170,6 @@ export class AssistantDataService {
         (norm.includes('recette') || norm.includes('chiffre') || norm.includes('revenu') || norm.includes('paiement') || norm.includes('encaisse') || norm.includes('mdakhel') || norm.includes('مداخيل') || norm.includes('ايرادات') || norm.includes('revenue') || norm.includes('income')));
 
     if (asksRevenueComparison) {
-      if (!canViewFinance) {
-        return accessDeniedMsg('les rapports financiers globaux', 'التقارير المالية والإيرادات', 'financial reports');
-      }
       const m = fin.monthly;
       const diffSign = m.absoluteDifference >= 0 ? '+' : '';
       const pctText =
@@ -1317,9 +1229,6 @@ export class AssistantDataService {
       norm.includes('debt');
 
     if (asksFinancials) {
-      if (!canViewFinance) {
-        return accessDeniedMsg('les statistiques financières', 'الإحصائيات المالية والإيرادات', 'financial analytics');
-      }
       if (norm.includes('acte') || norm.includes('rentable') || norm.includes('profitable') || norm.includes('فحوصات') || norm.includes('اعمال')) {
         if (fin.mostProfitableActs.length === 0) {
           return respLang === 'ar'
@@ -1366,9 +1275,6 @@ export class AssistantDataService {
       norm.includes('cancel');
 
     if (asksAppointments) {
-      if (!canViewAppts) {
-        return accessDeniedMsg('les rendez-vous', 'المواعيد', 'appointments');
-      }
       const cancelRateStr =
         appt.cancellationRatePercent !== null ? `${appt.cancellationRatePercent}%` : '0%';
       const noShowRateStr =
@@ -1395,9 +1301,6 @@ export class AssistantDataService {
       norm.includes('queue');
 
     if (asksWaiting) {
-      if (!canViewQueue) {
-        return accessDeniedMsg("la salle d'attente", 'قاعة الانتظار', 'the waiting room');
-      }
       const waitTimeMsgFr =
         op.waitingTime.averageWaitMinutes !== null
           ? ` Temps d'attente moyen mesuré : ${op.waitingTime.averageWaitMinutes} min.`
@@ -1431,9 +1334,6 @@ export class AssistantDataService {
       norm.includes('المرضى');
 
     if (asksPatients) {
-      if (!canViewPatients) {
-        return accessDeniedMsg('les statistiques patients', 'إحصائيات المرضى', 'patient statistics');
-      }
       if (respLang === 'ar') {
         return `يوجد حالياً ${pat.activePatientCount} مريضاً نشطاً في العيادة (منهم ${pat.newPatients.currentMonth} مسجلين هذا الشهر و ${pat.returningPatientsCount} مرضى مترددين). التوزيع حسب الجنس: ${pat.genderDistribution.M} ذكور، ${pat.genderDistribution.F} إناث.`;
       }
@@ -1452,9 +1352,6 @@ export class AssistantDataService {
       norm.includes('فحص');
 
     if (asksConsultations) {
-      if (!canViewConsults) {
-        return accessDeniedMsg('les consultations médicales', 'الاستشارات الطبية', 'medical consultations');
-      }
       if (respLang === 'ar') {
         return `تم تسجيل ${cons.counts.today} استشارة اليوم (${overview.dateAlgiers})، و ${cons.counts.currentMonth} استشارة خلال هذا الشهر (${cons.counts.previousMonth} في الشهر السابق). إجمالي الاستشارات: ${cons.counts.total}.`;
       }
@@ -1466,9 +1363,6 @@ export class AssistantDataService {
 
     // 9. Application guidance (Prescriptions & Medical Documents)
     if (norm.includes('ordonnance') || norm.includes('prescription') || norm.includes('وصفه')) {
-      if (!canViewRx) {
-        return accessDeniedMsg('le module Ordonnances', 'قسم الوصفات الطبية', 'the Prescriptions module');
-      }
       if (respLang === 'ar') {
         return 'لإنشاء وصفة طبية جديدة، انتقل إلى قسم "الوصفات الطبية" (أو من داخل استشارة المريض)، انقر على "وصفة جديدة"، أضف الأدوية والجرعات، ثم اطبعها بقياس A5.';
       }
@@ -1479,9 +1373,6 @@ export class AssistantDataService {
     }
 
     if (norm.includes('certificat') || norm.includes('document') || norm.includes('arret de travail') || norm.includes('شهاده') || norm.includes('وثيقه')) {
-      if (!canViewDocs) {
-        return accessDeniedMsg('les documents médicaux', 'الوثائق الطبية', 'medical documents');
-      }
       if (respLang === 'ar') {
         return 'لإصدار شهادة طبية أو إجازة مرضية، افتح ملف المريض أو قسم "الوثائق الطبية"، اختر نوع الشهادة (شهادة وصفية، توقف عن العمل، إلخ)، واطبعها.';
       }
@@ -1493,11 +1384,11 @@ export class AssistantDataService {
 
     // 10. Honest fallback when the question cannot be answered by local deterministic statistics/guidance
     if (respLang === 'ar') {
-      return 'خدمة الذكاء الاصطناعي السحابية غير متاحة حالياً (الوضع المحلي نشط). يمكنك طرح الأسئلة المتعلقة بالبيانات المتاحة لصلاحياتك فقط.';
+      return 'خدمة الذكاء الاصطناعي السحابية غير متاحة حالياً (الوضع المحلي نشط). هذا السؤال يتطلب تحليلاً متقدماً عبر خادم الذكاء الاصطناعي المركزي. في الوضع المحلي، يمكنني إجابتك بدقة حول إحصائيات العيادة (المرضى، المواعيد، الأيام الأكثر ازدحاماً، الإيرادات والمقارنة الشهرية، قاعة الانتظار) أو إرشادات استخدام البرنامج.';
     }
     if (respLang === 'en') {
-      return 'The remote AI assistant is currently unavailable (offline local mode active). In local mode, I can answer statistics and usage questions within your role permissions.';
+      return 'The remote AI assistant is currently unavailable (offline local mode active). This question requires the central AI service. In local mode, I can calculate exact clinic statistics (patients, appointments, busiest days, revenue, monthly comparisons, waiting room) and provide application guidance.';
     }
-    return "Le service d'intelligence artificielle distant est actuellement indisponible (mode local actif). En mode local, je peux répondre à vos statistiques et questions d'utilisation dans le périmètre de vos autorisations.";
+    return "Le service d'intelligence artificielle distant est actuellement indisponible (mode local actif) et cette demande nécessite l'analyse du service IA central. En mode local, je peux calculer vos statistiques exactes (patients, rendez-vous, jours les plus chargés, recettes encaissées, comparaison mensuelle, salle d'attente) ou vous guider sur les fonctionnalités de MediFlow DZ.";
   }
 }

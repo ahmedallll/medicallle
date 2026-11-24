@@ -3,7 +3,6 @@ import { X, Pill, Star, AlertCircle } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { Medication } from '../../types';
 import { useTranslation } from '../../i18n/LanguageContext';
-import { useAuth } from '../../context/AuthContext';
 
 interface MedicationModalProps {
   isOpen: boolean;
@@ -19,8 +18,6 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
   onSaved,
 }) => {
   const { t, dir } = useTranslation();
-  const { hasPermission } = useAuth();
-  const canSave = hasPermission(medicationToEdit ? 'medications.update' : 'medications.create');
 
   const [commercialName, setCommercialName] = useState('');
   const [dci, setDci] = useState('');
@@ -58,10 +55,6 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
   if (!isOpen) return null;
 
   const handleSave = () => {
-    if (!canSave) {
-      setError(t('common.accessDenied', 'Permission insuffisante pour enregistrer ce médicament.'));
-      return;
-    }
     if (!commercialName.trim()) {
       setError(t('medications.nameRequired', 'Le nom commercial est obligatoire'));
       return;
@@ -249,16 +242,14 @@ export const MedicationModal: React.FC<MedicationModalProps> = ({
           >
             {t('common.cancel', 'Annuler')}
           </button>
-          {canSave && (
-            <button
-              type="button"
-              onClick={handleSave}
-              className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-purple-500/20"
-            >
-              <Pill className="w-4 h-4" />
-              {t('common.save', 'Enregistrer')}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleSave}
+            className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm shadow-purple-500/20"
+          >
+            <Pill className="w-4 h-4" />
+            {t('common.save', 'Enregistrer')}
+          </button>
         </div>
       </div>
     </div>

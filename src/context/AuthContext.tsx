@@ -5,19 +5,19 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
-import { UserRole, UserAccount, ProductEdition } from '../types';
+import { UserRole, UserAccount } from '../types';
 import { AuthService, UserSession } from '../services/authService';
-import { StorageRepository } from '../services/storage';
-import { useLicense } from './LicenseContext';
-import { normalizeProductEdition, getEditionCommercialName } from '../config/brand';
 import {
-  Permission,
-  PermissionActorLike,
-  resolveEffectivePermissions,
-  hasPermission as checkHasPermission,
-  hasAnyPermission as checkHasAnyPermission,
-  canAccessModule as checkCanAccessModule,
-} from '../services/permissions';
+  PermissionKey,
+  PermissionMap,
+  canAccessModule as canAccessModuleHelper,
+  hasAllPermissions as hasAllPermissionsHelper,
+  hasAnyPermission as hasAnyPermissionHelper,
+  hasPermission as hasPermissionHelper,
+  normalizeCustomPermissions,
+  normalizeUserRole,
+  resolvePermissions,
+} from '../utils/rbac';
 
 interface ForcedPasswordChangeState {
   temporaryToken: string;
@@ -28,15 +28,11 @@ interface AuthContextType {
   session: UserSession | null;
   currentUser: UserAccount | null;
   role: UserRole | null;
-  actor: PermissionActorLike | null;
-  effectivePermissions: Record<Permission, boolean>;
-  clinicEdition: ProductEdition;
-  editionName: string;
-  isSoloEdition: boolean;
-  isClinicOwner: boolean;
-  hasPermission: (permission: Permission) => boolean;
-  hasAnyPermission: (permissions: readonly Permission[]) => boolean;
-  canAccessModule: (moduleId: string) => boolean;
+  permissions: PermissionMap;
+  hasPermission: (permission: PermissionKey) => boolean;
+  hasAnyPermission: (permissions: readonly PermissionKey[]) => boolean;
+  hasAllPermissions: (permissions: readonly PermissionKey[]) => boolean;
+  canAccessModule: (module: string) => boolean;
   isAuthenticated: boolean;
   isLocked: boolean;
   isSetupComplete: boolean;
@@ -56,10 +52,11 @@ interface AuthContextType {
   logout: () => Promise<void>;
   lockSession: () => Promise<void>;
   unlockSession: (password: string) => Promise<{ success: boolean; error?: string }>;
-  refreshSetupStatus: (options?: { silent?: boolean }) => Promise<boolean>;
+  refreshSetupStatus: () => Promise<void>;
   completeForcedPasswordChange: (newPassword: string, currentTemporaryPassword?: string) => Promise<{ success: boolean; error?: string; message?: string }>;
   cancelForcedPasswordChange: () => void;
   clearLocalAuthState: () => void;
+  syncSessionMember: (member: Partial<UserAccount> | null | undefined) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -67,44 +64,21 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const INACTIVITY_LOCK_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { edition: licenseEdition } = useLicense();
   const [session, setSession] = useState<UserSession | null>(null);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [forcedPasswordChangeState, setForcedPasswordChangeState] = useState<ForcedPasswordChangeState | null>(null);
   const [isSetupComplete, setIsSetupComplete] = useState<boolean>(true);
   const [isCheckingSetup, setIsCheckingSetup] = useState<boolean>(true);
 
-  const clinicEdition: ProductEdition = useMemo(() => {
-    if (session?.clinicEdition) {
-      return normalizeProductEdition(session.clinicEdition);
-    }
-    if (licenseEdition) {
-      return normalizeProductEdition(licenseEdition);
-    }
-    try {
-      return normalizeProductEdition(StorageRepository.getSettings()?.edition);
-    } catch {
-      return 'MULTI_USER';
-    }
-  }, [session?.clinicEdition, licenseEdition]);
-
-  const refreshSetupStatus = useCallback(async (options?: { silent?: boolean }): Promise<boolean> => {
-    const silent = Boolean(options?.silent);
-    if (!silent) {
-      setIsCheckingSetup(true);
-    }
+  const refreshSetupStatus = useCallback(async () => {
+    setIsCheckingSetup(true);
     try {
       const res = await AuthService.checkSetupStatus();
-      const complete = Boolean(res?.isInitialized && res?.isSetupComplete);
-      setIsSetupComplete(complete);
-      return complete;
+      setIsSetupComplete(res.isSetupComplete);
     } catch {
       setIsSetupComplete(false);
-      return false;
     } finally {
-      if (!silent) {
-        setIsCheckingSetup(false);
-      }
+      setIsCheckingSetup(false);
     }
   }, []);
 
@@ -154,58 +128,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       fallbackUsername = ''
     ) => {
       if (res.success) {
-        const resolvedRole = res.user?.role || res.session?.role || 'SECRETARY';
-        const resolvedPerms = res.user?.permissions ?? res.session?.permissions ?? undefined;
-        const resolvedClinicEdition = normalizeProductEdition(
-          res.session?.clinicEdition ?? (res.user as any)?.clinicEdition ?? clinicEdition
+        const effectiveRole = normalizeUserRole(
+          res.user?.role || res.session?.role || 'SECRETARY',
+          'SECRETARY'
         );
-        const resolvedEffective = resolveEffectivePermissions(
-          {
-            role: resolvedRole,
-            permissions: resolvedPerms,
-            clinicEdition: resolvedClinicEdition,
-          },
-          resolvedPerms,
-          { clinicEdition: resolvedClinicEdition }
+        const effectiveCustom = normalizeCustomPermissions(
+          effectiveRole,
+          res.user?.customPermissions ?? res.session?.customPermissions ?? null
         );
-        const rawEff = res.user?.effectivePermissions ?? res.session?.effectivePermissions;
-        const finalEffective =
-          rawEff && typeof rawEff === 'object'
-            ? {
-                ...rawEff,
-                ...(resolvedClinicEdition === 'SINGLE_USER'
-                  ? {
-                      'users.view': false,
-                      'users.create': false,
-                      'users.change_role': false,
-                      'users.manage_permissions': false,
-                      'users.toggle_active': false,
-                      'users.reset_password': false,
-                      'users.delete': false,
-                    }
-                  : {}),
-              }
-            : resolvedEffective;
-        const resolvedOwner = Boolean(res.user?.isClinicOwner ?? res.session?.isClinicOwner);
+        const effectivePerms = resolvePermissions(
+          effectiveRole,
+          res.session?.permissions ?? res.user?.permissions ?? effectiveCustom
+        );
 
-        const userObj: UserAccount = res.user
-          ? {
-              ...res.user,
-              permissions: resolvedPerms,
-              effectivePermissions: finalEffective,
-              isClinicOwner: resolvedOwner,
-            }
-          : {
-              id: res.session?.userId || '',
-              username: res.session?.username || fallbackUsername,
-              displayName: res.session?.displayName || fallbackUsername,
-              role: resolvedRole,
-              permissions: resolvedPerms,
-              effectivePermissions: finalEffective,
-              isClinicOwner: resolvedOwner,
-              isActive: true,
-              createdAt: new Date().toISOString(),
-            };
+        const userObj: UserAccount = {
+          ...(res.user || {
+            id: res.session?.userId || '',
+            username: res.session?.username || fallbackUsername,
+            displayName: res.session?.displayName || fallbackUsername,
+            role: effectiveRole,
+            isActive: true,
+            createdAt: new Date().toISOString(),
+          }),
+          role: effectiveRole,
+          customPermissions: effectiveCustom,
+          permissions: effectivePerms,
+        };
 
         if (res.mustChangePassword) {
           const tempToken = res.temporaryToken || res.token || '';
@@ -221,15 +169,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (res.session) {
-          const enrichedSession: UserSession = {
+          const normalizedSession: UserSession = {
             ...res.session,
-            clinicEdition: resolvedClinicEdition,
-            editionName: getEditionCommercialName(resolvedClinicEdition),
-            permissions: res.session.permissions ?? resolvedPerms,
-            effectivePermissions: finalEffective,
-            isClinicOwner: res.session.isClinicOwner ?? resolvedOwner,
+            role: effectiveRole,
+            customPermissions: effectiveCustom,
+            permissions: effectivePerms,
           };
-          setSession(enrichedSession);
+          setSession(normalizedSession);
           setCurrentUser(userObj);
           setForcedPasswordChangeState(null);
           return { success: true };
@@ -237,122 +183,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return { success: false, error: res.error || 'Identifiants incorrects.' };
     },
-    [clinicEdition]
+    []
   );
-
-  // Sync role / permission changes live when clinic data or users refresh (or logout if deactivated)
-  useEffect(() => {
-    if (!session || typeof window === 'undefined') return;
-
-    const syncFromLocalUsers = () => {
-      try {
-        const db = StorageRepository.getDatabase();
-        const dbUsers = db?.users || [];
-        const dbEdition = normalizeProductEdition(db?.settings?.edition ?? licenseEdition);
-        const match = dbUsers.find(
-          (u) =>
-            (session.userId && u.id === session.userId) ||
-            (session.username && u.username?.toLowerCase() === session.username.toLowerCase())
-        );
-        if (!match) return;
-        if (match.isActive === false || match.archived) {
-          setSession(null);
-          setCurrentUser(null);
-          return;
-        }
-        if (dbEdition === 'SINGLE_USER' && !match.isClinicOwner) {
-          setSession(null);
-          setCurrentUser(null);
-          return;
-        }
-        const nextRole = match.role;
-        const nextPerms = match.permissions;
-        const nextEffective = resolveEffectivePermissions(nextRole, nextPerms, {
-          clinicEdition: dbEdition,
-        });
-        const nextOwner = Boolean(match.isClinicOwner);
-
-        const changed =
-          session.role !== nextRole ||
-          normalizeProductEdition(session.clinicEdition ?? licenseEdition) !== dbEdition ||
-          Boolean(session.isClinicOwner) !== nextOwner ||
-          JSON.stringify(session.permissions || {}) !== JSON.stringify(nextPerms || {}) ||
-          JSON.stringify(session.effectivePermissions || {}) !== JSON.stringify(nextEffective || {});
-
-        if (changed) {
-          setSession((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  role: nextRole,
-                  permissions: nextPerms,
-                  effectivePermissions: nextEffective,
-                  clinicEdition: dbEdition,
-                  editionName: getEditionCommercialName(dbEdition),
-                  isClinicOwner: nextOwner,
-                }
-              : null
-          );
-          setCurrentUser((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  role: nextRole,
-                  permissions: nextPerms,
-                  effectivePermissions: nextEffective,
-                  isClinicOwner: nextOwner,
-                }
-              : null
-          );
-        }
-      } catch {}
-    };
-
-    const handleSessionRefresh = async () => {
-      syncFromLocalUsers();
-      if (AuthService.isElectron && session?.token) {
-        try {
-          const check = await AuthService.validateSession(session.token);
-          if (!check.valid) {
-            setSession(null);
-            setCurrentUser(null);
-            return;
-          }
-          if (check.session) {
-            const srv = check.session;
-            const srvEdition = normalizeProductEdition(srv.clinicEdition ?? licenseEdition);
-            setSession((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    role: srv.role,
-                    clinicEdition: srvEdition,
-                    editionName: getEditionCommercialName(srvEdition),
-                    permissions: srv.permissions ?? prev.permissions,
-                    effectivePermissions: resolveEffectivePermissions(
-                      srv.role,
-                      srv.permissions ?? prev.permissions,
-                      { clinicEdition: srvEdition }
-                    ),
-                    isClinicOwner: srv.isClinicOwner ?? prev.isClinicOwner,
-                  }
-                : null
-            );
-          }
-        } catch {}
-      }
-    };
-
-    window.addEventListener('mediflow_data_imported', syncFromLocalUsers);
-    window.addEventListener('mediflow_settings_changed', syncFromLocalUsers);
-    const interval = setInterval(handleSessionRefresh, 30000);
-
-    return () => {
-      window.removeEventListener('mediflow_data_imported', syncFromLocalUsers);
-      window.removeEventListener('mediflow_settings_changed', syncFromLocalUsers);
-      clearInterval(interval);
-    };
-  }, [session, licenseEdition]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
@@ -361,22 +193,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCurrentUser(null);
       setForcedPasswordChangeState(null);
     };
-    const handleLicenseInvalidated = () => {
-      setSession((prev) => {
-        if (prev?.token) {
-          void AuthService.logout(prev.token).catch(() => {});
-        }
-        return null;
-      });
-      setCurrentUser(null);
-      setForcedPasswordChangeState(null);
-    };
     window.addEventListener('mediflow_auth_revoked', handleRevoked);
-    window.addEventListener('mediflow_license_invalidated', handleLicenseInvalidated);
-    return () => {
-      window.removeEventListener('mediflow_auth_revoked', handleRevoked);
-      window.removeEventListener('mediflow_license_invalidated', handleLicenseInvalidated);
-    };
+    return () => window.removeEventListener('mediflow_auth_revoked', handleRevoked);
   }, []);
 
   const login = async (username: string, password: string) => {
@@ -395,23 +213,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     if (res.success && res.session) {
-      const resolvedEdition = normalizeProductEdition(res.session.clinicEdition ?? clinicEdition);
-      const resolvedEffective = resolveEffectivePermissions(
-        res.session.role,
-        res.session.permissions ?? forcedPasswordChangeState.user.permissions,
-        { clinicEdition: resolvedEdition }
+      const effectiveRole = normalizeUserRole(res.session.role, forcedPasswordChangeState.user.role);
+      const effectiveCustom = normalizeCustomPermissions(
+        effectiveRole,
+        res.session.customPermissions ?? forcedPasswordChangeState.user.customPermissions ?? null
+      );
+      const effectivePerms = resolvePermissions(
+        effectiveRole,
+        res.session.permissions ?? effectiveCustom
       );
       setSession({
         ...res.session,
-        clinicEdition: resolvedEdition,
-        editionName: getEditionCommercialName(resolvedEdition),
-        effectivePermissions: resolvedEffective,
+        role: effectiveRole,
+        customPermissions: effectiveCustom,
+        permissions: effectivePerms,
       });
       setCurrentUser({
         ...forcedPasswordChangeState.user,
-        role: res.session.role,
-        permissions: res.session.permissions ?? forcedPasswordChangeState.user.permissions,
-        effectivePermissions: resolvedEffective,
+        role: effectiveRole,
+        customPermissions: effectiveCustom,
+        permissions: effectivePerms,
       });
       setForcedPasswordChangeState(null);
       return { success: true, message: res.message || 'Votre mot de passe a été modifié avec succès.' };
@@ -439,6 +260,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsSetupComplete(false);
   }, []);
 
+  const syncSessionMember = useCallback(
+    (member: Partial<UserAccount> | null | undefined) => {
+      if (!member || !session) return;
+      const nextRole = normalizeUserRole(member.role ?? session.role, session.role);
+      const nextCustom = normalizeCustomPermissions(
+        nextRole,
+        member.customPermissions !== undefined ? member.customPermissions : session.customPermissions ?? null
+      );
+      const nextPerms = resolvePermissions(nextRole, member.permissions ?? nextCustom);
+
+      setSession((prev) => {
+        if (!prev) return prev;
+        if (
+          prev.role === nextRole &&
+          JSON.stringify(prev.customPermissions ?? null) === JSON.stringify(nextCustom) &&
+          JSON.stringify(prev.permissions ?? null) === JSON.stringify(nextPerms)
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          role: nextRole,
+          customPermissions: nextCustom,
+          permissions: nextPerms,
+          displayName: member.displayName || prev.displayName,
+        };
+      });
+
+      setCurrentUser((prev) => {
+        if (!prev) return prev;
+        if (
+          prev.role === nextRole &&
+          JSON.stringify(prev.customPermissions ?? null) === JSON.stringify(nextCustom) &&
+          JSON.stringify(prev.permissions ?? null) === JSON.stringify(nextPerms)
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          role: nextRole,
+          customPermissions: nextCustom,
+          permissions: nextPerms,
+          displayName: member.displayName || prev.displayName,
+        };
+      });
+    },
+    [session]
+  );
+
   const lockSession = async () => {
     if (session) {
       await AuthService.lockSession(session.token);
@@ -456,54 +326,60 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { success: false, error: res.error || 'Mot de passe incorrect.' };
   };
 
-  const actor: PermissionActorLike | null = useMemo(() => {
-    if (!session) return null;
-    const perms = session.permissions ?? currentUser?.permissions ?? undefined;
-    const eff = resolveEffectivePermissions(session.role, perms, { clinicEdition });
-    return {
-      role: session.role,
-      permissions: perms,
-      effectivePermissions: eff,
-      clinicEdition,
-    };
-  }, [session, currentUser, clinicEdition]);
+  const activeRole = session?.role || null;
 
-  const effectivePermissions = useMemo(
-    () =>
-      actor
-        ? resolveEffectivePermissions(actor, actor.permissions, { clinicEdition })
-        : resolveEffectivePermissions(null),
-    [actor, clinicEdition]
+  const permissions = useMemo<PermissionMap>(() => {
+    if (!activeRole) {
+      return resolvePermissions('SECRETARY', {});
+    }
+    const actorPerms = session?.permissions ?? currentUser?.permissions;
+    if (actorPerms && typeof actorPerms === 'object') {
+      return resolvePermissions(activeRole, actorPerms);
+    }
+    return resolvePermissions(activeRole, session?.customPermissions ?? currentUser?.customPermissions ?? null);
+  }, [activeRole, session?.permissions, session?.customPermissions, currentUser?.permissions, currentUser?.customPermissions]);
+
+  const hasPermission = useCallback(
+    (permission: PermissionKey) => {
+      if (!activeRole) return false;
+      return hasPermissionHelper({ role: activeRole, permissions }, permission);
+    },
+    [activeRole, permissions]
   );
 
-  const hasPermissionFn = useCallback(
-    (permission: Permission) => (actor ? checkHasPermission(actor, permission) : false),
-    [actor]
+  const hasAnyPermission = useCallback(
+    (required: readonly PermissionKey[]) => {
+      if (!activeRole) return false;
+      return hasAnyPermissionHelper({ role: activeRole, permissions }, required);
+    },
+    [activeRole, permissions]
   );
 
-  const hasAnyPermissionFn = useCallback(
-    (permissions: readonly Permission[]) => (actor ? checkHasAnyPermission(actor, permissions) : false),
-    [actor]
+  const hasAllPermissions = useCallback(
+    (required: readonly PermissionKey[]) => {
+      if (!activeRole) return false;
+      return hasAllPermissionsHelper({ role: activeRole, permissions }, required);
+    },
+    [activeRole, permissions]
   );
 
-  const canAccessModuleFn = useCallback(
-    (moduleId: string) => (actor ? checkCanAccessModule(actor, moduleId) : false),
-    [actor]
+  const canAccessModule = useCallback(
+    (module: string) => {
+      if (!activeRole) return false;
+      return canAccessModuleHelper({ role: activeRole, permissions }, module);
+    },
+    [activeRole, permissions]
   );
 
   const value: AuthContextType = {
     session,
     currentUser,
-    role: session?.role || null,
-    actor,
-    effectivePermissions,
-    clinicEdition,
-    editionName: getEditionCommercialName(clinicEdition),
-    isSoloEdition: clinicEdition === 'SINGLE_USER',
-    isClinicOwner: Boolean(session?.isClinicOwner ?? currentUser?.isClinicOwner),
-    hasPermission: hasPermissionFn,
-    hasAnyPermission: hasAnyPermissionFn,
-    canAccessModule: canAccessModuleFn,
+    role: activeRole,
+    permissions,
+    hasPermission,
+    hasAnyPermission,
+    hasAllPermissions,
+    canAccessModule,
     isAuthenticated: Boolean(session && !session.isLocked && !forcedPasswordChangeState),
     isLocked: Boolean(session?.isLocked),
     isSetupComplete,
@@ -518,6 +394,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     completeForcedPasswordChange,
     cancelForcedPasswordChange,
     clearLocalAuthState,
+    syncSessionMember,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

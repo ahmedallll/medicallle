@@ -33,13 +33,10 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   onRefresh,
 }) => {
   const { t, language, dir } = useTranslation();
-  const { currentUser, actor, hasPermission } = useAuth();
-  const canView = hasPermission('medical_history.view');
-  const canCreate = hasPermission('medical_history.create');
-  const canUpdate = hasPermission('medical_history.update');
-
+  const { hasPermission } = useAuth();
+  const canEditHistory = hasPermission('medical_history.edit');
   const [entries, setEntries] = useState<PatientMedicalHistoryEntry[]>(() =>
-    canView ? StorageRepository.getPatientMedicalHistories(patient.id) : []
+    StorageRepository.getPatientMedicalHistories(patient.id)
   );
 
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<'ALL' | PatientMedicalHistoryCategory>('ALL');
@@ -58,12 +55,12 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   const [error, setError] = useState<string | null>(null);
 
   const refreshEntries = () => {
-    setEntries(canView ? StorageRepository.getPatientMedicalHistories(patient.id) : []);
+    setEntries(StorageRepository.getPatientMedicalHistories(patient.id));
     onRefresh?.();
   };
 
   const openAddModal = (category: PatientMedicalHistoryCategory = 'ANTECEDENT') => {
-    if (!canCreate) return;
+    if (!canEditHistory) return;
     setEntryToEdit(null);
     setFormCategory(category);
     setFormType(PREDEFINED_HISTORY_TYPES[category][0] || '');
@@ -77,7 +74,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   };
 
   const openEditModal = (entry: PatientMedicalHistoryEntry) => {
-    if (!canUpdate) return;
+    if (!canEditHistory) return;
     setEntryToEdit(entry);
     setFormCategory(entry.category);
     const predefinedList = PREDEFINED_HISTORY_TYPES[entry.category] || [];
@@ -98,18 +95,14 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditHistory) return;
     setError(null);
-
-    if (entryToEdit && !canUpdate) return;
-    if (!entryToEdit && !canCreate) return;
 
     const finalType = formType === '__CUSTOM__' ? customType.trim() : formType.trim();
     if (!finalType) {
       setError(t('history.typeLabel', "Veuillez préciser le type ou nom de l'antécédent / pathologie."));
       return;
     }
-
-    const actorDisplay = currentUser?.username || currentUser?.fullName || (language === 'ar' ? 'د. الممارس' : 'Dr. Praticien');
 
     if (entryToEdit) {
       // Update with audit trail
@@ -122,7 +115,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
           reaction: formCategory === 'ALLERGIE' ? formReaction.trim() : undefined,
           eventDate: formEventDate || undefined,
         },
-        actorDisplay,
+        language === 'ar' ? 'د. الممارس' : 'Dr. Praticien',
         editReason.trim() || t('history.defaultUpdateNote', 'Mise à jour médicale')
       );
       if (!res.success) {
@@ -138,7 +131,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
         content: formContent.trim(),
         reaction: formCategory === 'ALLERGIE' ? formReaction.trim() : undefined,
         eventDate: formEventDate || undefined,
-        createdBy: actorDisplay,
+        createdBy: language === 'ar' ? 'د. الممارس' : 'Dr. Praticien',
       });
       if (!res.success) {
         setError(res.error || t('common.error', "Erreur lors de l'enregistrement."));
@@ -151,9 +144,11 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
   };
 
   const handleDelete = async (id: string) => {
-    if (!canUpdate) return;
-    await StorageRepository.deletePatientMedicalHistory(id);
-    refreshEntries();
+    if (!canEditHistory) return;
+    if (window.confirm(t('history.deleteConfirm', "Voulez-vous vraiment supprimer cet élément de l'historique ?"))) {
+      await StorageRepository.deletePatientMedicalHistory(id);
+      refreshEntries();
+    }
   };
 
   const categoryLabels: Record<PatientMedicalHistoryCategory, { label: string; icon: any; color: string }> = {
@@ -184,14 +179,6 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
     return e.category === selectedCategoryFilter;
   });
 
-  if (!canView) {
-    return (
-      <div className="p-8 text-center text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl">
-        Accès à l'historique médical restreint.
-      </div>
-    );
-  }
-
   return (
     <div dir={dir} className="space-y-6">
       {/* Top Banner & Action */}
@@ -206,7 +193,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
           </p>
         </div>
 
-        {canCreate && (
+        {canEditHistory && (
           <button
             type="button"
             onClick={() => openAddModal()}
@@ -373,7 +360,7 @@ export const PatientMedicalHistorySection: React.FC<PatientMedicalHistorySection
                         <History className="w-4 h-4" />
                       </button>
                     )}
-                    {canUpdate && (
+                    {canEditHistory && (
                       <>
                         <button
                           type="button"

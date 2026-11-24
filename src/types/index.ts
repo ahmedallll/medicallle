@@ -7,8 +7,6 @@ export type Gender = 'M' | 'F';
 
 export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-' | 'UNKNOWN';
 
-export type ProductEdition = 'SINGLE_USER' | 'MULTI_USER';
-
 export interface Patient {
   id: string;
   reference: string; // e.g. "PAT-2026-0042"
@@ -388,17 +386,14 @@ export interface InternalMessage {
 
 export type UserRole = 'ADMIN' | 'DOCTOR' | 'SECRETARY';
 
-export type PermissionMap = Record<string, boolean>;
-
 export interface UserAccount {
   id: string;
   username: string;
   displayName: string;
   fullName?: string;
   role: UserRole;
-  permissions?: PermissionMap;
-  effectivePermissions?: PermissionMap;
-  isClinicOwner?: boolean;
+  customPermissions?: Record<string, boolean> | null;
+  permissions?: Record<string, boolean>;
   email?: string;
   avatar?: string;
   isActive: boolean;
@@ -420,22 +415,6 @@ export interface ClinicWorkingHours {
 
 export type PaperSize = 'A4' | 'A5';
 export type CallChimeStyle = 'hospital_pa' | 'warm_bell' | 'reception_ding';
-
-export interface OrdonnancePdfModel {
-  enabled: boolean;
-  fileName: string;
-  paperSize: PaperSize;
-  widthMm: number;
-  heightMm: number;
-  pageCount: number;
-  renderedImageDataUrl: string;
-  hideDefaultHeaderAndFooter?: boolean;
-  contentTopMm?: number;
-  contentBottomMm?: number;
-  contentSideMm?: number;
-  uploadedAt: string;
-  fileSizeBytes?: number;
-}
 
 export interface ClinicSettings {
   clinicName: string;
@@ -460,9 +439,6 @@ export interface ClinicSettings {
   licenseNumber?: string;
   prescriptionPaperSize?: PaperSize;
   medicalDocumentPaperSize?: PaperSize;
-  ordonnanceModel?: OrdonnancePdfModel;
-  edition?: ProductEdition;
-  editionName?: string;
 }
 
 /** Structured Patient Medical History */

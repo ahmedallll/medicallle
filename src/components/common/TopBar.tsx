@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import {
   Search,
   UserPlus,
@@ -48,17 +48,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const { t, language, setLanguage, dir } = useTranslation();
   const { theme, toggleTheme } = useTheme();
-  const { licenseData, checkLicense } = useLicense();
-  const handleLicenseExpired = useCallback(() => {
-    void checkLicense({ silent: true });
-  }, [checkLicense]);
-  const { session, role, currentUser, hasPermission, logout, lockSession } = useAuth();
+  const { licenseData } = useLicense();
+  const { session, role, currentUser, logout, lockSession, hasPermission } = useAuth();
   const canViewPatients = hasPermission('patients.view');
-  const canCreatePatient = hasPermission('patients.create');
-  const canCreateConsultation = hasPermission('consultations.create');
-  const canCreateAppointment = hasPermission('appointments.create');
-  const canViewWaitingQueue = hasPermission('waiting_queue.view');
-  const canUseAI = hasPermission('ai_assistant.use');
+  const canCreatePatients = hasPermission('patients.create');
+  const canCreateConsultations = hasPermission('consultations.create');
+  const canCreateAppointments = hasPermission('appointments.create');
+  const canViewWaitingRoom = hasPermission('waiting_room.view');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Array<{
@@ -71,6 +67,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [showDropdown, setShowDropdown] = useState(false);
 
   const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canViewPatients) return;
     const q = e.target.value;
     setSearchQuery(q);
     if (q.trim().length < 2) {
@@ -115,18 +112,16 @@ export const TopBar: React.FC<TopBarProps> = ({
       <header className="h-16 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 shadow-xs">
         {/* Left: License countdown timer badge */}
         <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-          {licenseData && (
-            <LicenseCountdownBadge licenseData={licenseData} onExpired={handleLicenseExpired} />
-          )}
+          {licenseData && <LicenseCountdownBadge licenseData={licenseData} />}
         </div>
 
         {/* Center: Live Patient Search & Command Palette */}
         <div className="relative flex-1 max-w-lg mx-2 flex items-center gap-2">
           {canViewPatients && (
-            <div className="relative flex-1 flex items-center">
-              <Search className="w-4 h-4 absolute start-3 text-slate-400 dark:text-slate-500 pointer-events-none" />
-              <input
-                id="global-patient-search-input"
+          <div className="relative flex-1 flex items-center">
+            <Search className="w-4 h-4 absolute start-3 text-slate-400 dark:text-slate-500 pointer-events-none" />
+            <input
+              id="global-patient-search-input"
               type="text"
               value={searchQuery}
               onChange={handleSearch}
@@ -142,9 +137,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             >
               F2
             </kbd>
-            </div>
+          </div>
           )}
-          {canViewPatients && showDropdown && (
+
+          {/* Results Dropdown */}
+          {showDropdown && (
             <div className="absolute top-full start-0 w-[480px] sm:w-[560px] mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden z-50 text-xs">
               {searchResults.length === 0 ? (
                 <div className="p-4 text-center text-slate-400 dark:text-slate-500">
@@ -192,19 +189,17 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Right: Quick Actions, AI Assistant, Theme, Language & Doctor Badge */}
         <div className="flex items-center gap-2 shrink-0">
           {/* AI Assistant Button */}
-          {canUseAI && (
-            <button
-              type="button"
-              onClick={onOpenAIAssistant}
-              className="w-8 h-8 flex items-center justify-center bg-gradient-to-r from-blue-600 via-teal-600 to-emerald-600 hover:opacity-95 text-white rounded-lg shadow-sm transition-all cursor-pointer active:scale-95 shrink-0"
-              title={language === 'ar' ? 'المساعد الذكي MediFlow' : 'Assistant IA MediFlow'}
-            >
-              <Bot className="w-4 h-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenAIAssistant}
+            className="w-8 h-8 flex items-center justify-center bg-gradient-to-r from-blue-600 via-teal-600 to-emerald-600 hover:opacity-95 text-white rounded-lg shadow-sm transition-all cursor-pointer active:scale-95 shrink-0"
+            title={language === 'ar' ? 'المساعد الذكي MediFlow' : 'Assistant IA MediFlow'}
+          >
+            <Bot className="w-4 h-4" />
+          </button>
 
           {/* Waiting Room TV Mode button */}
-          {canViewWaitingQueue && (
+          {canViewWaitingRoom && (
             <button
               onClick={onOpenTvMode}
               title={t('topbar.tvMode')}
@@ -216,7 +211,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
 
           {/* Quick Consultation CTA */}
-          {canCreateConsultation && (
+          {canCreateConsultations && (
             <button
               type="button"
               data-quick-action="topbar-new-consultation"
@@ -229,7 +224,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
 
           {/* Quick Patient CTA */}
-          {canCreatePatient && (
+          {canCreatePatients && (
             <button
               onClick={onOpenNewPatient}
               className="hidden sm:flex px-3 py-1.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-lg text-xs font-bold items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-slate-700/50"
@@ -240,7 +235,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
 
           {/* Quick Appointment CTA */}
-          {canCreateAppointment && (
+          {canCreateAppointments && (
             <button
               onClick={onOpenNewAppointment}
               className="hidden md:flex p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"

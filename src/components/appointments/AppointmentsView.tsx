@@ -13,8 +13,6 @@ import {
   Trash2,
   Filter,
   Archive,
-  ShieldAlert,
-  AlertCircle,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { ArchiveService } from '../../services/archiveService';
@@ -38,17 +36,14 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   onOpenConsultationForPatient,
 }) => {
   const { t, language, dir } = useTranslation();
-  const { hasPermission, currentUser } = useAuth();
+  const { hasPermission } = useAuth();
+  const canCreateAppt = hasPermission('appointments.create');
+  const canEditAppt = hasPermission('appointments.edit');
+  const canDeleteAppt = hasPermission('appointments.delete');
+  const canManageWaiting = hasPermission('waiting_room.manage');
+  const canStartConsult = hasPermission('consultations.create');
   const db = StorageRepository.getDatabase();
   const patients = db.patients;
-
-  const canView = hasPermission('appointments.view');
-  const canCreate = hasPermission('appointments.create');
-  const canUpdate = hasPermission('appointments.update');
-  const canArchive = hasPermission('appointments.archive');
-  const canDeletePermanent = hasPermission('appointments.delete_permanent');
-  const canStartConsultation = hasPermission('consultations.create');
-  const canCreateQueue = hasPermission('waiting_queue.create');
 
   const [currentDate, setCurrentDate] = useState<string>(
     new Date().toISOString().slice(0, 10)
@@ -58,8 +53,6 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedAppt, setSelectedAppt] = useState<Appointment | null>(null);
   const [apptToArchive, setApptToArchive] = useState<Appointment | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
 
   // In-line consultation modal state
   const [consultModalOpen, setConsultModalOpen] = useState(false);
@@ -91,52 +84,39 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
   // Mark patient arrived: updates status to WAITING and adds to waiting queue!
   const handleMarkArrived = async (appt: Appointment) => {
-    if (!canUpdate) return;
-    setActionError(null);
-    try {
-      StorageRepository.saveAppointment({
-        ...appt,
-        status: 'WAITING',
-      });
-    } catch (err: any) {
-      setActionError(err?.message || t('appointments.saveError', "Erreur lors de la mise à jour du rendez-vous."));
-      return;
-    }
+    if (!canEditAppt && !canManageWaiting) return;
+    await StorageRepository.saveAppointment({
+      ...appt,
+      status: 'WAITING',
+    });
 
     // Check if not already in waiting queue
-    if (canCreateQueue) {
-      const queue = StorageRepository.getWaitingQueue();
-      const alreadyInQueue = queue.some(
-        (q) => q.patientId === appt.patientId && (q.status === 'WAITING' || q.status === 'CALLED')
-      );
+    const queue = StorageRepository.getWaitingQueue();
+    const alreadyInQueue = queue.some(
+      (q) => q.patientId === appt.patientId && (q.status === 'WAITING' || q.status === 'CALLED')
+    );
 
-      if (!alreadyInQueue) {
-        const qRes = await StorageRepository.addToWaitingQueue({
-          patientId: appt.patientId,
-          patientName: appt.patientName,
-          appointmentId: appt.id,
-          isWalkIn: false,
-          priority: 'NORMAL',
-          notes: appt.reason || t('appointments.defaultReason', 'Rendez-vous planifié'),
-        });
-        if (!qRes.success) {
-          setActionError(qRes.error || t('waiting.saveError', "Erreur lors de l'ajout en salle d'attente."));
-        }
-      }
+    if (!alreadyInQueue) {
+      await StorageRepository.addToWaitingQueue({
+        patientId: appt.patientId,
+        patientName: appt.patientName,
+        appointmentId: appt.id,
+        isWalkIn: false,
+        priority: 'NORMAL',
+        notes: appt.reason || t('appointments.defaultReason', 'Rendez-vous planifié'),
+      });
     }
 
     refreshList();
   };
 
   const handleStartConsultation = async (appt: Appointment) => {
-    if (!canStartConsultation) return;
-    if (canUpdate) {
-      await StorageRepository.saveAppointment({
-        ...appt,
-        status: 'IN_CONSULTATION',
-      });
-      refreshList();
-    }
+    if (!canStartConsult) return;
+    await StorageRepository.saveAppointment({
+      ...appt,
+      status: 'IN_CONSULTATION',
+    });
+    refreshList();
     if (onOpenConsultationForPatient) {
       onOpenConsultationForPatient(appt.patientId);
     } else {
@@ -146,15 +126,11 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    if (!canDeletePermanent) return;
-    setActionError(null);
-    const res = await StorageRepository.deleteAppointment(id);
-    if (!res.success) {
-      setActionError(res.error || t('appointments.deleteError', 'Erreur lors de la suppression du rendez-vous.'));
-      return;
+    if (!canDeleteAppt) return;
+    if (window.confirm(t('appointments.confirmDelete'))) {
+      await StorageRepository.deleteAppointment(id);
+      refreshList();
     }
-    setConfirmDeleteId(null);
-    refreshList();
   };
 
   const filteredAppointments = appointments
@@ -177,34 +153,8 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   const completedCount = appointments.filter((a) => a.date === currentDate && a.status === 'COMPLETED').length;
   const waitingCount = appointments.filter((a) => a.date === currentDate && a.status === 'WAITING').length;
 
-  if (!canView) {
-    return (
-      <div dir={dir} className="max-w-3xl mx-auto p-6 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-xs text-center space-y-2">
-        <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          {t('common.accessDenied', 'Accès non autorisé')}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t('appointments.accessDeniedDesc', 'Votre rôle ne dispose pas de la permission requise pour consulter les rendez-vous.')}
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div dir={dir} className="space-y-6">
-      {actionError && (
-        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{actionError}</span>
-          </div>
-          <button type="button" onClick={() => setActionError(null)} className="underline cursor-pointer">
-            {t('common.close', 'Fermer')}
-          </button>
-        </div>
-      )}
-
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -217,7 +167,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
           </p>
         </div>
 
-        {canCreate && (
+        {canCreateAppt && (
           <button
             type="button"
             onClick={() => {
@@ -402,29 +352,29 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
                 {/* Direct Action Buttons */}
                 <div className="flex items-center gap-2 self-end md:self-center flex-wrap">
-                  {canUpdate && canCreateQueue && appt.status !== 'WAITING' && appt.status !== 'IN_CONSULTATION' && appt.status !== 'COMPLETED' && (
+                  {(canEditAppt || canManageWaiting) && appt.status !== 'WAITING' && appt.status !== 'IN_CONSULTATION' && appt.status !== 'COMPLETED' && (
                     <button
                       type="button"
                       onClick={() => handleMarkArrived(appt)}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
                       {t('appt.markArrived', 'Arrivé au cabinet')}
                     </button>
                   )}
 
-                  {canStartConsultation && appt.status !== 'COMPLETED' && (
+                  {canStartConsult && appt.status !== 'COMPLETED' && (
                     <button
                       type="button"
                       onClick={() => handleStartConsultation(appt)}
-                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
                     >
                       <Stethoscope className="w-3.5 h-3.5" />
                       {t('dash.consult', 'Consulter')}
                     </button>
                   )}
 
-                  {canUpdate && (
+                  {canEditAppt && (
                     <button
                       type="button"
                       title={t('common.edit', 'Modifier')}
@@ -432,51 +382,32 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                         setSelectedAppt(appt);
                         setIsModalOpen(true);
                       }}
-                      className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                      className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
                     >
                       <Edit2 className="w-4 h-4" />
                     </button>
                   )}
 
-                  {canArchive && (
-                    <button
-                      type="button"
-                      title={t('appointments.archiveTitle', 'Archiver ce rendez-vous')}
-                      onClick={() => setApptToArchive(appt)}
-                      className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <Archive className="w-4 h-4" />
-                    </button>
-                  )}
+                  {canDeleteAppt && (
+                    <>
+                      <button
+                        type="button"
+                        title={t('appointments.archiveTitle', 'Archiver ce rendez-vous')}
+                        onClick={() => setApptToArchive(appt)}
+                        className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                      >
+                        <Archive className="w-4 h-4" />
+                      </button>
 
-                  {canDeletePermanent && (
-                    confirmDeleteId === appt.id ? (
-                      <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2 py-1">
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(appt.id)}
-                          className="text-2xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
-                        >
-                          {t('common.confirm', 'Confirmer')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="text-2xs text-slate-500 hover:text-slate-700 ms-1 cursor-pointer"
-                        >
-                          {t('common.cancel', 'Annuler')}
-                        </button>
-                      </div>
-                    ) : (
                       <button
                         type="button"
                         title={t('common.delete', 'Supprimer')}
-                        onClick={() => setConfirmDeleteId(appt.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                        onClick={() => handleDelete(appt.id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                    )
+                    </>
                   )}
                 </div>
               </div>
@@ -486,37 +417,33 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
       </div>
 
       {/* Appointment Modal */}
-      {(canCreate || canUpdate) && (
-        <AppointmentModal
-          isOpen={isModalOpen}
-          onClose={() => {
-            setIsModalOpen(false);
-            setSelectedAppt(null);
-          }}
-          initialDate={currentDate}
-          appointmentToEdit={selectedAppt}
-          onSaved={refreshList}
-        />
-      )}
+      <AppointmentModal
+        isOpen={isModalOpen}
+        onClose={() => {
+          setIsModalOpen(false);
+          setSelectedAppt(null);
+        }}
+        initialDate={currentDate}
+        appointmentToEdit={selectedAppt}
+        onSaved={refreshList}
+      />
 
       {/* Consultation Modal if triggered directly */}
-      {canStartConsultation && (
-        <ConsultationModal
-          isOpen={consultModalOpen}
-          onClose={() => {
-            setConsultModalOpen(false);
-            setConsultPatientId('');
-            refreshList();
-          }}
-          preselectedPatientId={consultPatientId}
-          onSave={async (data) => {
-            await StorageRepository.addConsultation(data);
-            refreshList();
-          }}
-        />
-      )}
+      <ConsultationModal
+        isOpen={consultModalOpen}
+        onClose={() => {
+          setConsultModalOpen(false);
+          setConsultPatientId('');
+          refreshList();
+        }}
+        preselectedPatientId={consultPatientId}
+        onSave={async (data) => {
+          StorageRepository.addConsultation(data);
+          refreshList();
+        }}
+      />
 
-      {canArchive && apptToArchive && (
+      {apptToArchive && (
         <ArchiveConfirmModal
           isOpen={Boolean(apptToArchive)}
           onClose={() => setApptToArchive(null)}
@@ -524,12 +451,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
           itemName={`${t('appointments.archivePrefix', 'RDV')} ${apptToArchive.patientName}`}
           itemReference={apptToArchive.reference}
           onConfirm={async (reason) => {
-            const res = await ArchiveService.archiveRecord(
-              'appointments',
-              apptToArchive.id,
-              reason,
-              currentUser?.username || currentUser?.displayName || 'admin'
-            );
+            const res = await ArchiveService.archiveRecord('appointments', apptToArchive.id, reason);
             if (res.success) {
               refreshList();
             }

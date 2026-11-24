@@ -15,7 +15,6 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const permissions = require('./permissions.cjs');
 
 const OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000;
 
@@ -30,37 +29,6 @@ function parseExpiryTimestamp(expiresAt) {
   }
   const ms = Date.parse(s);
   return Number.isNaN(ms) ? null : ms;
-}
-
-function evaluateLicenseStatusValidity(licenseObj) {
-  if (!licenseObj || typeof licenseObj !== 'object') {
-    return { valid: true };
-  }
-  const statusLower = String(licenseObj.status || licenseObj.licenseStatus || '').trim().toLowerCase();
-  if (statusLower === 'revoked') {
-    return { valid: false, isRevoked: true, error: 'Cette licence a été révoquée.' };
-  }
-  if (statusLower === 'expired') {
-    return {
-      valid: false,
-      isExpired: true,
-      error: "Votre période d'essai a expiré. Veuillez saisir une nouvelle clé valide.",
-    };
-  }
-  const licTypeLower = String(licenseObj.licenseType || licenseObj.type || '').trim().toLowerCase();
-  const rawExpiresAt =
-    licenseObj.expiresAt !== undefined
-      ? licenseObj.expiresAt
-      : licenseObj.expiryDate !== undefined
-      ? licenseObj.expiryDate
-      : licenseObj.licenseExpiresAt;
-  if (licTypeLower !== 'lifetime' && rawExpiresAt) {
-    const expMs = parseExpiryTimestamp(rawExpiresAt);
-    if (expMs !== null && Date.now() >= expMs) {
-      return { valid: false, isExpired: true, error: 'Cette licence a expiré.' };
-    }
-  }
-  return { valid: true };
 }
 
 function getDefaultCentralDbPath() {
@@ -121,23 +89,7 @@ async function verifyLicenseWithRemoteWorker(licenseKey, deviceId) {
       };
     }
     if (isValidTestKeyFormat(licenseKey)) {
-      const testEdition = permissions.normalizeProductEdition(process.env.MEDIFLOW_TEST_LICENSE_EDITION);
-      const testType = process.env.MEDIFLOW_TEST_LICENSE_TYPE || 'lifetime';
-      const testMaxDevices =
-        Number.isInteger(Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)) &&
-        Number(process.env.MEDIFLOW_TEST_MAX_DEVICES) > 0
-          ? Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)
-          : testEdition === 'SINGLE_USER'
-          ? 1
-          : 3;
-      return {
-        valid: true,
-        licenseType: testType,
-        status: 'active',
-        edition: testEdition,
-        editionName: permissions.getEditionCommercialName(testEdition),
-        maxDevices: testMaxDevices,
-      };
+      return { valid: true, licenseType: 'lifetime', status: 'active' };
     }
     return { valid: false, isUnavailable: false, error: 'Clé de licence invalide, expirée ou révoquée.' };
   }
@@ -166,21 +118,13 @@ async function verifyLicenseWithRemoteWorker(licenseKey, deviceId) {
       return {
         valid: false,
         isUnavailable: false,
-        status: json?.status ?? undefined,
-        licenseType: json?.licenseType || json?.type || undefined,
-        expiresAt: json?.expiresAt !== undefined ? json.expiresAt : json?.expiryDate,
         isDeviceLimitReached: Boolean(json?.isDeviceLimitReached),
         maxDevices: json?.maxDevices ?? undefined,
         activeDevices: json?.activeDevices ?? undefined,
         error: json?.error || 'Clé de licence invalide, expirée ou révoquée.',
       };
     }
-    const normalizedEdition = permissions.normalizeProductEdition(json.edition);
-    return {
-      ...json,
-      edition: normalizedEdition,
-      editionName: permissions.getEditionCommercialName(normalizedEdition),
-    };
+    return json;
   } catch {
     return {
       valid: false,
@@ -207,23 +151,7 @@ async function verifyExistingLicenseWithRemoteWorker(licenseKey, deviceId) {
       };
     }
     if (isValidTestKeyFormat(licenseKey)) {
-      const testEdition = permissions.normalizeProductEdition(process.env.MEDIFLOW_TEST_LICENSE_EDITION);
-      const testType = process.env.MEDIFLOW_TEST_LICENSE_TYPE || 'lifetime';
-      const testMaxDevices =
-        Number.isInteger(Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)) &&
-        Number(process.env.MEDIFLOW_TEST_MAX_DEVICES) > 0
-          ? Number(process.env.MEDIFLOW_TEST_MAX_DEVICES)
-          : testEdition === 'SINGLE_USER'
-          ? 1
-          : 3;
-      return {
-        valid: true,
-        licenseType: testType,
-        status: 'active',
-        edition: testEdition,
-        editionName: permissions.getEditionCommercialName(testEdition),
-        maxDevices: testMaxDevices,
-      };
+      return { valid: true, licenseType: 'lifetime', status: 'active' };
     }
     return { valid: false, isUnavailable: false, error: 'Clé de licence invalide, expirée ou révoquée.' };
   }
@@ -256,9 +184,6 @@ async function verifyExistingLicenseWithRemoteWorker(licenseKey, deviceId) {
       return {
         valid: false,
         isUnavailable: false,
-        status: json?.status ?? undefined,
-        licenseType: json?.licenseType || json?.type || undefined,
-        expiresAt: json?.expiresAt !== undefined ? json.expiresAt : json?.expiryDate,
         isDeviceLimitReached: Boolean(json?.isDeviceLimitReached),
         maxDevices: json?.maxDevices ?? undefined,
         activeDevices: json?.activeDevices ?? undefined,
@@ -266,12 +191,7 @@ async function verifyExistingLicenseWithRemoteWorker(licenseKey, deviceId) {
       };
     }
 
-    const normalizedEdition = permissions.normalizeProductEdition(json.edition);
-    return {
-      ...json,
-      edition: normalizedEdition,
-      editionName: permissions.getEditionCommercialName(normalizedEdition),
-    };
+    return json;
   } catch {
     return {
       valid: false,
@@ -390,7 +310,6 @@ class CentralBackend {
       CREATE TABLE IF NOT EXISTS central_clinics (
         id TEXT PRIMARY KEY,
         license_key TEXT UNIQUE NOT NULL,
-        edition TEXT NOT NULL DEFAULT 'MULTI_USER',
         clinic_name TEXT NOT NULL,
         doctor_name TEXT NOT NULL,
         specialty TEXT,
@@ -410,8 +329,6 @@ class CentralBackend {
         salt TEXT NOT NULL,
         is_active INTEGER NOT NULL DEFAULT 1,
         requires_password_change INTEGER NOT NULL DEFAULT 0,
-        permissions_json TEXT NOT NULL DEFAULT '{}',
-        is_owner INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         data_json TEXT,
@@ -483,24 +400,13 @@ class CentralBackend {
         license_type TEXT,
         license_status TEXT,
         license_expires_at TEXT,
-        edition TEXT DEFAULT 'MULTI_USER',
-        max_devices INTEGER,
         purpose TEXT DEFAULT 'setup'
       );
       CREATE INDEX IF NOT EXISTS idx_setup_auth_lic ON central_setup_authorizations(license_key);
     `);
 
     try {
-      this.db.prepare("ALTER TABLE central_clinics ADD COLUMN edition TEXT NOT NULL DEFAULT 'MULTI_USER'").run();
-    } catch {}
-    try {
       this.db.prepare('ALTER TABLE central_users ADD COLUMN requires_password_change INTEGER NOT NULL DEFAULT 0').run();
-    } catch {}
-    try {
-      this.db.prepare("ALTER TABLE central_users ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '{}'").run();
-    } catch {}
-    try {
-      this.db.prepare('ALTER TABLE central_users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0').run();
     } catch {}
     try {
       this.db.prepare('ALTER TABLE central_devices ADD COLUMN last_verified_at TEXT').run();
@@ -515,215 +421,8 @@ class CentralBackend {
       this.db.prepare('ALTER TABLE central_setup_authorizations ADD COLUMN license_expires_at TEXT').run();
     } catch {}
     try {
-      this.db.prepare("ALTER TABLE central_setup_authorizations ADD COLUMN edition TEXT DEFAULT 'MULTI_USER'").run();
-    } catch {}
-    try {
-      this.db.prepare('ALTER TABLE central_setup_authorizations ADD COLUMN max_devices INTEGER').run();
-    } catch {}
-    try {
       this.db.prepare("ALTER TABLE central_setup_authorizations ADD COLUMN purpose TEXT DEFAULT 'setup'").run();
     } catch {}
-  }
-
-  getClinicEdition(clinicOrId) {
-    if (!clinicOrId) return 'MULTI_USER';
-    if (typeof clinicOrId === 'string') {
-      const row = this.db.prepare('SELECT edition, settings_json FROM central_clinics WHERE id = ?').get(clinicOrId);
-      return this.getClinicEdition(row);
-    }
-    if (clinicOrId.edition) {
-      return permissions.normalizeProductEdition(clinicOrId.edition);
-    }
-    try {
-      const parsed = clinicOrId.settings_json ? JSON.parse(clinicOrId.settings_json) : null;
-      if (parsed?.edition) {
-        return permissions.normalizeProductEdition(parsed.edition);
-      }
-    } catch {}
-    return 'MULTI_USER';
-  }
-
-  syncClinicEditionFromWorker(clinic, remoteRes) {
-    if (!clinic || !remoteRes || remoteRes.valid !== true) {
-      return this.getClinicEdition(clinic);
-    }
-
-    const prevEdition = this.getClinicEdition(clinic);
-    const nextEdition = permissions.normalizeProductEdition(remoteRes.edition || prevEdition);
-    const nextEditionName = permissions.getEditionCommercialName(nextEdition);
-
-    let parsedSettings = {};
-    try {
-      parsedSettings = JSON.parse(clinic.settings_json || '{}');
-    } catch {}
-
-    const nextLicenseType = remoteRes.licenseType || remoteRes.type || parsedSettings.licenseType || null;
-    const nextLicenseStatus = remoteRes.status || parsedSettings.licenseStatus || 'active';
-    const nextExpiresAt =
-      remoteRes.expiresAt !== undefined
-        ? remoteRes.expiresAt
-        : remoteRes.expiryDate !== undefined
-        ? remoteRes.expiryDate
-        : (parsedSettings.licenseExpiresAt || null);
-    const nextMaxDevices =
-      Number.isInteger(Number(remoteRes.maxDevices)) && Number(remoteRes.maxDevices) > 0
-        ? Number(remoteRes.maxDevices)
-        : parsedSettings.maxDevices;
-
-    const changed =
-      prevEdition !== nextEdition ||
-      parsedSettings.edition !== nextEdition ||
-      parsedSettings.editionName !== nextEditionName ||
-      parsedSettings.licenseType !== nextLicenseType ||
-      parsedSettings.licenseStatus !== nextLicenseStatus ||
-      parsedSettings.licenseExpiresAt !== nextExpiresAt ||
-      (nextMaxDevices !== undefined && parsedSettings.maxDevices !== nextMaxDevices);
-
-    if (!changed) {
-      return nextEdition;
-    }
-
-    const updatedSettings = {
-      ...parsedSettings,
-      edition: nextEdition,
-      editionName: nextEditionName,
-      licenseType: nextLicenseType,
-      licenseStatus: nextLicenseStatus,
-      licenseExpiresAt: nextExpiresAt,
-    };
-    if (nextMaxDevices !== undefined) {
-      updatedSettings.maxDevices = nextMaxDevices;
-    }
-
-    const now = new Date().toISOString();
-    const tx = this.db.transaction(() => {
-      this.db.prepare(
-        'UPDATE central_clinics SET edition = ?, settings_json = ?, updated_at = ? WHERE id = ?'
-      ).run(nextEdition, JSON.stringify(updatedSettings), now, clinic.id);
-
-      const dataRow = this.db.prepare('SELECT database_json, version FROM central_clinic_data WHERE clinic_id = ?').get(clinic.id);
-      if (dataRow?.database_json) {
-        try {
-          const dbData = JSON.parse(dataRow.database_json);
-          dbData.settings = {
-            ...(dbData.settings || {}),
-            edition: nextEdition,
-            editionName: nextEditionName,
-            licenseType: nextLicenseType,
-            licenseStatus: nextLicenseStatus,
-            licenseExpiresAt: nextExpiresAt,
-            ...(nextMaxDevices !== undefined ? { maxDevices: nextMaxDevices } : {}),
-          };
-          const nextVer = (dataRow.version || 1) + 1;
-          this.db.prepare(
-            'UPDATE central_clinic_data SET database_json = ?, version = ?, updated_at = ? WHERE clinic_id = ?'
-          ).run(JSON.stringify(dbData), nextVer, now, clinic.id);
-        } catch {}
-      }
-
-      if (prevEdition !== nextEdition && nextEdition === 'SINGLE_USER' && clinic.owner_admin_id) {
-        this.db.prepare('DELETE FROM central_sessions WHERE clinic_id = ? AND user_id != ?').run(clinic.id, clinic.owner_admin_id);
-      }
-    });
-
-    tx();
-
-    if (prevEdition !== nextEdition) {
-      this.logAudit(
-        clinic.id,
-        'LICENSE_EDITION_CHANGED',
-        null,
-        null,
-        `Édition modifiée automatiquement : "${prevEdition}" -> "${nextEdition}"`
-      );
-    }
-
-    return nextEdition;
-  }
-
-  syncClinicLicenseInvalidation(clinic, metadata = {}) {
-    if (!clinic || !clinic.id) return;
-    let parsedSettings = {};
-    try {
-      parsedSettings = JSON.parse(clinic.settings_json || '{}');
-    } catch {}
-
-    const rawStatus = String(metadata.status || '').trim().toLowerCase();
-    const errLower = String(metadata.error || '').trim().toLowerCase();
-    const nextStatus =
-      rawStatus === 'revoked' || errLower.includes('révoqu') || errLower.includes('revoked')
-        ? 'revoked'
-        : rawStatus === 'expired' || errLower.includes('expir') || metadata.isExpired
-        ? 'expired'
-        : parsedSettings.licenseStatus && parsedSettings.licenseStatus !== 'active'
-        ? parsedSettings.licenseStatus
-        : 'expired';
-
-    const nextExpiresAt =
-      metadata.expiresAt !== undefined ? metadata.expiresAt : parsedSettings.licenseExpiresAt ?? null;
-    const nextLicenseType =
-      metadata.licenseType || metadata.type || parsedSettings.licenseType || null;
-
-    const updatedSettings = {
-      ...parsedSettings,
-      licenseType: nextLicenseType,
-      licenseStatus: nextStatus,
-      licenseExpiresAt: nextExpiresAt,
-    };
-
-    const now = new Date().toISOString();
-    try {
-      const tx = this.db.transaction(() => {
-        this.db.prepare(
-          'UPDATE central_clinics SET settings_json = ?, updated_at = ? WHERE id = ?'
-        ).run(JSON.stringify(updatedSettings), now, clinic.id);
-        this.db.prepare('DELETE FROM central_sessions WHERE clinic_id = ?').run(clinic.id);
-      });
-      tx();
-    } catch {}
-  }
-
-  buildUserRecordPayload(userRow, clinicRow = null) {
-    let parsedData = {};
-    try {
-      if (userRow.data_json) parsedData = JSON.parse(userRow.data_json);
-    } catch {}
-
-    const clinicEdition = this.getClinicEdition(clinicRow);
-    const rawPerms = permissions.parsePermissionsJson(
-      userRow.permissions_json !== undefined && userRow.permissions_json !== null
-        ? userRow.permissions_json
-        : parsedData.permissions
-    );
-    const role = permissions.isValidRole(userRow.role)
-      ? userRow.role
-      : permissions.isValidRole(parsedData.role)
-      ? parsedData.role
-      : 'SECRETARY';
-    const effectivePermissions = permissions.resolveEffectivePermissions(
-      { role, permissions: rawPerms },
-      {},
-      { clinicEdition }
-    );
-    const isClinicOwner = Boolean(
-      userRow.is_owner === 1 ||
-        userRow.is_owner === true ||
-        (clinicRow && clinicRow.owner_admin_id && clinicRow.owner_admin_id === userRow.id)
-    );
-
-    return permissions.stripSensitiveUserFields({
-      ...parsedData,
-      id: userRow.id,
-      username: userRow.username,
-      displayName: userRow.display_name || parsedData.displayName || userRow.username,
-      role,
-      permissions: rawPerms,
-      effectivePermissions,
-      isClinicOwner,
-      isActive: userRow.is_active !== 0,
-      mustChangePassword: Boolean(userRow.requires_password_change === 1),
-      createdAt: userRow.created_at,
-    });
   }
 
   logAudit(clinicId, eventType, userId, deviceId, details) {
@@ -767,15 +466,12 @@ class CentralBackend {
   getClinicPublicInfo(licenseKey) {
     const clinic = this.getClinicByLicenseKey(licenseKey);
     if (!clinic) return null;
-    const edition = this.getClinicEdition(clinic);
     return {
       id: clinic.id,
       clinicName: clinic.clinic_name,
       doctorName: clinic.doctor_name,
       specialty: clinic.specialty,
       licenseKey: clinic.license_key,
-      edition,
-      editionName: permissions.getEditionCommercialName(edition),
       createdAt: clinic.created_at,
     };
   }
@@ -799,7 +495,7 @@ class CentralBackend {
 
     if (storedExpiresAt) {
       const expMs = parseExpiryTimestamp(storedExpiresAt);
-      if (expMs !== null && Date.now() >= expMs) {
+      if (expMs !== null && Date.now() > expMs) {
         return {
           allowed: false,
           error: 'Cette licence a expiré.',
@@ -834,18 +530,11 @@ class CentralBackend {
     };
   }
 
-  issueOrReuseSetupToken(
-    cleanKey,
-    cleanDevId,
-    { licenseType = null, status = 'active', expiresAt = null, edition = 'MULTI_USER', maxDevices = null, purpose = 'setup' } = {}
-  ) {
+  issueOrReuseSetupToken(cleanKey, cleanDevId, { licenseType = null, status = 'active', expiresAt = null, purpose = 'setup' } = {}) {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const nextExpiresIso = new Date(nowMs + 30 * 60 * 1000).toISOString();
     const cleanPurpose = purpose === 'migration' ? 'migration' : 'setup';
-    const normalizedEdition = permissions.normalizeProductEdition(edition);
-    const parsedMaxDevices =
-      Number.isInteger(Number(maxDevices)) && Number(maxDevices) > 0 ? Number(maxDevices) : null;
 
     const existingRow = this.db.prepare(
       "SELECT * FROM central_setup_authorizations WHERE license_key = ? AND device_id = ? AND COALESCE(purpose, 'setup') = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1"
@@ -857,11 +546,9 @@ class CentralBackend {
         SET expires_at = ?,
             license_type = COALESCE(?, license_type),
             license_status = COALESCE(?, license_status),
-            license_expires_at = COALESCE(?, license_expires_at),
-            edition = COALESCE(?, edition),
-            max_devices = COALESCE(?, max_devices)
+            license_expires_at = COALESCE(?, license_expires_at)
         WHERE token = ?
-      `).run(nextExpiresIso, licenseType, status, expiresAt, normalizedEdition, parsedMaxDevices, existingRow.token);
+      `).run(nextExpiresIso, licenseType, status, expiresAt, existingRow.token);
       return existingRow.token;
     }
 
@@ -882,11 +569,9 @@ class CentralBackend {
         license_type,
         license_status,
         license_expires_at,
-        edition,
-        max_devices,
         purpose
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       setupAuthToken,
       cleanKey,
@@ -896,8 +581,6 @@ class CentralBackend {
       licenseType,
       status,
       expiresAt,
-      normalizedEdition,
-      parsedMaxDevices,
       cleanPurpose
     );
 
@@ -935,8 +618,6 @@ class CentralBackend {
       if (!remoteRes || remoteRes.valid !== true) {
         // Worker unavailable during unfinished setup: only allow brief grace if this device already holds an active unexpired setup token
         if (pendingRow && new Date(pendingRow.expires_at).getTime() > Date.now()) {
-          const pendingEdition = permissions.normalizeProductEdition(pendingRow.edition);
-          const pendingEditionName = permissions.getEditionCommercialName(pendingEdition);
           return {
             success: true,
             valid: true,
@@ -944,16 +625,10 @@ class CentralBackend {
             isNewClinic: true,
             isExistingClinic: false,
             requiresClinicSetup: true,
-            edition: pendingEdition,
-            editionName: pendingEditionName,
-            maxDevices: pendingRow.max_devices ?? undefined,
             setupAuthorizationToken: pendingRow.token,
             licenseData: {
               licenseKey: cleanKey,
               licenseType: pendingRow.license_type || null,
-              edition: pendingEdition,
-              editionName: pendingEditionName,
-              maxDevices: pendingRow.max_devices ?? undefined,
               status: pendingRow.license_status || 'active',
               activatedAt: pendingRow.created_at,
               expiresAt: pendingRow.license_expires_at || null,
@@ -973,37 +648,24 @@ class CentralBackend {
       const licenseType = remoteRes?.licenseType || remoteRes?.type || pendingRow?.license_type || null;
       const status = remoteRes?.status || pendingRow?.license_status || 'active';
       const expiresAt = remoteRes?.expiresAt !== undefined ? remoteRes.expiresAt : (remoteRes?.expiryDate ?? pendingRow?.license_expires_at ?? null);
-      const edition = permissions.normalizeProductEdition(remoteRes?.edition || pendingRow?.edition);
-      const editionName = permissions.getEditionCommercialName(edition);
-      const maxDevices = remoteRes?.maxDevices ?? pendingRow?.max_devices ?? undefined;
-      const licValidity = evaluateLicenseStatusValidity({ licenseType, status, expiresAt });
-      if (!licValidity.valid) {
-        return { success: false, valid: false, error: licValidity.error };
+      if (expiresAt) {
+        const expMs = parseExpiryTimestamp(expiresAt);
+        if (expMs !== null && Date.now() > expMs) {
+          return { success: false, valid: false, error: 'Cette licence a expiré.' };
+        }
       }
 
-      const token = this.issueOrReuseSetupToken(cleanKey, cleanDevId, {
-        licenseType,
-        status,
-        expiresAt,
-        edition,
-        maxDevices,
-      });
+      const token = this.issueOrReuseSetupToken(cleanKey, cleanDevId, { licenseType, status, expiresAt });
       return {
         success: true,
         valid: true,
         isNewClinic: true,
         isExistingClinic: false,
         requiresClinicSetup: true,
-        edition,
-        editionName,
-        maxDevices,
         setupAuthorizationToken: token,
         licenseData: {
           licenseKey: cleanKey,
           licenseType,
-          edition,
-          editionName,
-          maxDevices,
           status,
           activatedAt: remoteRes?.activatedAt || pendingRow?.created_at || new Date().toISOString(),
           expiresAt,
@@ -1032,9 +694,6 @@ class CentralBackend {
     const remoteRes = await verifyExistingLicenseWithRemoteWorker(cleanKey, cleanDevId);
 
     if (remoteRes && remoteRes.valid === false && !remoteRes.isUnavailable) {
-      if (!remoteRes.isDeviceLimitReached) {
-        this.syncClinicLicenseInvalidation(clinic, remoteRes);
-      }
       return {
         success: false,
         valid: false,
@@ -1044,12 +703,6 @@ class CentralBackend {
         error: remoteRes.error || 'Licence invalide, expirée ou révoquée.',
       };
     }
-
-    const syncedEdition =
-      remoteRes && remoteRes.valid === true
-        ? this.syncClinicEditionFromWorker(clinic, remoteRes)
-        : this.getClinicEdition(clinic);
-    const syncedEditionName = permissions.getEditionCommercialName(syncedEdition);
 
     const storedLicenseType =
       remoteRes?.licenseType ||
@@ -1065,25 +718,9 @@ class CentralBackend {
         ? remoteRes.expiresAt
         : remoteRes?.expiryDate !== undefined
         ? remoteRes.expiryDate
-        : storedLicenseType === 'lifetime'
-        ? null
         : (parsedSettings.licenseExpiresAt || null);
-    const storedMaxDevices =
-      remoteRes?.maxDevices !== undefined ? remoteRes.maxDevices : parsedSettings.maxDevices;
 
     if (!remoteRes || remoteRes.valid !== true) {
-      const offlineStatusCheck = evaluateLicenseStatusValidity({
-        licenseType: storedLicenseType,
-        status: parsedSettings.licenseStatus,
-        expiresAt: storedExpiresAt,
-      });
-      if (!offlineStatusCheck.valid) {
-        return {
-          success: false,
-          valid: false,
-          error: offlineStatusCheck.error,
-        };
-      }
       const grace = this.evaluateDeviceOfflineGrace(activeDeviceRow, storedExpiresAt, lastVerifiedAt);
       if (!grace.allowed) {
         return {
@@ -1103,24 +740,16 @@ class CentralBackend {
         isNewClinic: false,
         isDeviceRegistered: true,
         requiresEmployeeLogin: false,
-        edition: syncedEdition,
-        editionName: syncedEditionName,
-        maxDevices: storedMaxDevices,
         clinic: {
           id: clinic.id,
           clinicName: clinic.clinic_name,
           doctorName: clinic.doctor_name,
           specialty: clinic.specialty,
           licenseKey: cleanKey,
-          edition: syncedEdition,
-          editionName: syncedEditionName,
         },
         licenseData: {
           licenseKey: cleanKey,
           licenseType: storedLicenseType,
-          edition: syncedEdition,
-          editionName: syncedEditionName,
-          maxDevices: storedMaxDevices,
           status: storedStatus,
           activatedAt: clinic.created_at,
           expiresAt: storedExpiresAt,
@@ -1130,24 +759,15 @@ class CentralBackend {
       };
     }
 
-    const activeLicValidity = evaluateLicenseStatusValidity({
-      licenseType: storedLicenseType,
-      status: storedStatus,
-      expiresAt: storedExpiresAt,
-    });
-    if (!activeLicValidity.valid) {
-      this.syncClinicLicenseInvalidation(clinic, {
-        licenseType: storedLicenseType,
-        status: storedStatus,
-        expiresAt: storedExpiresAt,
-        isExpired: activeLicValidity.isExpired,
-        error: activeLicValidity.error,
-      });
-      return {
-        success: false,
-        valid: false,
-        error: activeLicValidity.error,
-      };
+    if (storedExpiresAt) {
+      const expMs = parseExpiryTimestamp(storedExpiresAt);
+      if (expMs !== null && Date.now() > expMs) {
+        return {
+          success: false,
+          valid: false,
+          error: 'Cette licence a expiré.',
+        };
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -1166,24 +786,16 @@ class CentralBackend {
       isNewClinic: false,
       isDeviceRegistered: Boolean(activeDeviceRow),
       requiresEmployeeLogin: !activeDeviceRow,
-      edition: syncedEdition,
-      editionName: syncedEditionName,
-      maxDevices: storedMaxDevices,
       clinic: {
         id: clinic.id,
         clinicName: clinic.clinic_name,
         doctorName: clinic.doctor_name,
         specialty: clinic.specialty,
         licenseKey: cleanKey,
-        edition: syncedEdition,
-        editionName: syncedEditionName,
       },
       licenseData: {
         licenseKey: cleanKey,
         licenseType: storedLicenseType,
-        edition: syncedEdition,
-        editionName: syncedEditionName,
-        maxDevices: storedMaxDevices,
         status: storedStatus,
         activatedAt: clinic.created_at,
         expiresAt: storedExpiresAt,
@@ -1235,25 +847,22 @@ class CentralBackend {
       const licenseType = remoteRes?.licenseType || remoteRes?.type || null;
       const status = remoteRes?.status || (remoteRes?.valid ? 'active' : 'unknown');
       const expiresAt = remoteRes?.expiresAt || remoteRes?.expiryDate || null;
-      const edition = permissions.normalizeProductEdition(remoteRes?.edition);
-      const editionName = permissions.getEditionCommercialName(edition);
-      const maxDevices = remoteRes?.maxDevices ?? undefined;
 
-      const newLicValidity = evaluateLicenseStatusValidity({ licenseType, status, expiresAt });
-      if (!newLicValidity.valid) {
-        return {
-          success: false,
-          valid: false,
-          error: newLicValidity.error,
-        };
+      if (expiresAt) {
+        const expMs = parseExpiryTimestamp(expiresAt);
+        if (expMs !== null && Date.now() > expMs) {
+          return {
+            success: false,
+            valid: false,
+            error: 'Cette licence a expiré.',
+          };
+        }
       }
 
       const setupAuthToken = this.issueOrReuseSetupToken(cleanKey, cleanDevId, {
         licenseType,
         status,
         expiresAt,
-        edition,
-        maxDevices,
       });
 
       return {
@@ -1262,16 +871,10 @@ class CentralBackend {
         isNewClinic: true,
         isExistingClinic: false,
         requiresClinicSetup: true,
-        edition,
-        editionName,
-        maxDevices,
         setupAuthorizationToken: setupAuthToken,
         licenseData: {
           licenseKey: cleanKey,
           licenseType,
-          edition,
-          editionName,
-          maxDevices,
           status,
           activatedAt: new Date().toISOString(),
           expiresAt,
@@ -1304,9 +907,6 @@ class CentralBackend {
       ? await verifyExistingLicenseWithRemoteWorker(cleanKey, cleanDevId)
       : await verifyLicenseWithRemoteWorker(cleanKey, cleanDevId);
     if (remoteRes && remoteRes.valid === false && !remoteRes.isUnavailable) {
-      if (!remoteRes.isDeviceLimitReached) {
-        this.syncClinicLicenseInvalidation(clinic, remoteRes);
-      }
       return {
         success: false,
         valid: false,
@@ -1316,12 +916,6 @@ class CentralBackend {
         error: remoteRes.error || 'Cette licence a expiré ou a été révoquée.',
       };
     }
-
-    const syncedEdition =
-      remoteRes && remoteRes.valid === true
-        ? this.syncClinicEditionFromWorker(clinic, remoteRes)
-        : this.getClinicEdition(clinic);
-    const syncedEditionName = permissions.getEditionCommercialName(syncedEdition);
 
     const storedLicenseType =
       remoteRes?.licenseType ||
@@ -1337,25 +931,9 @@ class CentralBackend {
         ? remoteRes.expiresAt
         : remoteRes?.expiryDate !== undefined
         ? remoteRes.expiryDate
-        : storedLicenseType === 'lifetime'
-        ? null
         : (parsedSettings.licenseExpiresAt || null);
-    const storedMaxDevices =
-      remoteRes?.maxDevices !== undefined ? remoteRes.maxDevices : parsedSettings.maxDevices;
 
     if (!remoteRes || remoteRes.valid !== true) {
-      const offlineStatusCheck = evaluateLicenseStatusValidity({
-        licenseType: storedLicenseType,
-        status: parsedSettings.licenseStatus,
-        expiresAt: storedExpiresAt,
-      });
-      if (!offlineStatusCheck.valid) {
-        return {
-          success: false,
-          valid: false,
-          error: offlineStatusCheck.error,
-        };
-      }
       // Strictly reject newly joining or unauthorized devices when Worker verification is unavailable
       const grace = this.evaluateDeviceOfflineGrace(activeDeviceRow, storedExpiresAt);
       if (!grace.allowed) {
@@ -1369,24 +947,15 @@ class CentralBackend {
       }
     }
 
-    const activateLicValidity = evaluateLicenseStatusValidity({
-      licenseType: storedLicenseType,
-      status: storedStatus,
-      expiresAt: storedExpiresAt,
-    });
-    if (!activateLicValidity.valid) {
-      this.syncClinicLicenseInvalidation(clinic, {
-        licenseType: storedLicenseType,
-        status: storedStatus,
-        expiresAt: storedExpiresAt,
-        isExpired: activateLicValidity.isExpired,
-        error: activateLicValidity.error,
-      });
-      return {
-        success: false,
-        valid: false,
-        error: activateLicValidity.error,
-      };
+    if (storedExpiresAt) {
+      const expMs = parseExpiryTimestamp(storedExpiresAt);
+      if (expMs !== null && Date.now() > expMs) {
+        return {
+          success: false,
+          valid: false,
+          error: 'Cette licence a expiré.',
+        };
+      }
     }
 
     if (remoteRes?.valid === true && activeDeviceRow) {
@@ -1406,24 +975,16 @@ class CentralBackend {
       isNewClinic: false,
       requiresClinicSetup: false,
       requiresEmployeeLogin: true,
-      edition: syncedEdition,
-      editionName: syncedEditionName,
-      maxDevices: storedMaxDevices,
       clinic: {
         id: clinic.id,
         clinicName: clinic.clinic_name,
         doctorName: clinic.doctor_name,
         specialty: clinic.specialty,
         licenseKey: cleanKey,
-        edition: syncedEdition,
-        editionName: syncedEditionName,
       },
       licenseData: {
         licenseKey: cleanKey,
         licenseType: storedLicenseType,
-        edition: syncedEdition,
-        editionName: syncedEditionName,
-        maxDevices: storedMaxDevices,
         status: storedStatus,
         activatedAt: clinic.created_at,
         expiresAt: storedExpiresAt,
@@ -1512,10 +1073,6 @@ class CentralBackend {
     const salt = generateSalt();
     const passHash = hashPassword(admin.password, salt);
 
-    const edition = permissions.normalizeProductEdition(authRow.edition);
-    const editionName = permissions.getEditionCommercialName(edition);
-    const maxDevices = authRow.max_devices ?? undefined;
-
     const initialSettings = {
       clinicName: clinicNameVal,
       doctorName: doctorNameVal,
@@ -1530,39 +1087,26 @@ class CentralBackend {
       licenseType: authRow.license_type || null,
       licenseStatus: authRow.license_status || 'active',
       licenseExpiresAt: authRow.license_expires_at || null,
-      edition,
-      editionName,
-      ...(maxDevices !== undefined ? { maxDevices } : {}),
     };
 
     const incoming = existingData || databaseData || candidateInitialDb || {};
     const incomingSettings = incoming.settings || {};
-    // Ensure newly configured clinicName, doctorName & authoritative edition take precedence
+    // Ensure newly configured clinicName & doctorName take precedence over blank defaults
     const mergedSettings = {
       ...incomingSettings,
       ...initialSettings,
       clinicName: initialSettings.clinicName,
       doctorName: initialSettings.doctorName,
-      edition,
-      editionName,
     };
 
-    const adminEffectivePerms = permissions.resolveEffectivePermissions(
-      { role: 'ADMIN', permissions: {} },
-      {},
-      { clinicEdition: edition }
-    );
-    const adminUserObj = permissions.stripSensitiveUserFields({
+    const adminUserObj = {
       id: adminId,
       username: cleanUsername,
       displayName: admin.fullName?.trim() || admin.username.trim(),
       role: 'ADMIN',
-      permissions: {},
-      effectivePermissions: adminEffectivePerms,
-      isClinicOwner: true,
       isActive: true,
       createdAt: now,
-    });
+    };
 
     const initialDatabase = {
       settings: mergedSettings,
@@ -1606,14 +1150,14 @@ class CentralBackend {
 
         // 1. Clinic
         this.db.prepare(`
-          INSERT INTO central_clinics (id, license_key, edition, clinic_name, doctor_name, specialty, owner_admin_id, created_at, updated_at, settings_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(clinicId, cleanKey, edition, initialSettings.clinicName, initialSettings.doctorName, initialSettings.specialty, adminId, now, now, JSON.stringify(mergedSettings));
+          INSERT INTO central_clinics (id, license_key, clinic_name, doctor_name, specialty, owner_admin_id, created_at, updated_at, settings_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(clinicId, cleanKey, initialSettings.clinicName, initialSettings.doctorName, initialSettings.specialty, adminId, now, now, JSON.stringify(mergedSettings));
 
         // 2. Admin User
         this.db.prepare(`
-          INSERT INTO central_users (id, clinic_id, username, display_name, role, password_hash, salt, is_active, requires_password_change, permissions_json, is_owner, created_at, updated_at, data_json)
-          VALUES (?, ?, ?, ?, 'ADMIN', ?, ?, 1, 0, '{}', 1, ?, ?, ?)
+          INSERT INTO central_users (id, clinic_id, username, display_name, role, password_hash, salt, is_active, requires_password_change, created_at, updated_at, data_json)
+          VALUES (?, ?, ?, ?, 'ADMIN', ?, ?, 1, 0, ?, ?, ?)
         `).run(adminId, clinicId, cleanUsername, adminUserObj.displayName, passHash, salt, now, now, JSON.stringify(adminUserObj));
 
         // 3. Register Device A
@@ -1640,32 +1184,16 @@ class CentralBackend {
       return { success: false, error: txErr.message || 'Erreur lors de la création de la clinique.' };
     }
 
-    this.logAudit(clinicId, 'CLINIC_INITIALIZED', adminId, cleanDevId, `Clinique "${initialSettings.clinicName}" (${editionName}) créée`);
+    this.logAudit(clinicId, 'CLINIC_INITIALIZED', adminId, cleanDevId, `Clinique "${initialSettings.clinicName}" créée`);
 
     return {
       success: true,
       version: 1,
-      edition,
-      editionName,
       clinic: {
         id: clinicId,
         clinicName: initialSettings.clinicName,
         doctorName: initialSettings.doctorName,
         licenseKey: cleanKey,
-        edition,
-        editionName,
-      },
-      licenseData: {
-        licenseKey: cleanKey,
-        licenseType: authRow.license_type || null,
-        edition,
-        editionName,
-        maxDevices,
-        status: authRow.license_status || 'active',
-        activatedAt: now,
-        expiresAt: authRow.license_expires_at || null,
-        deviceId: cleanDevId,
-        lastVerifiedAt: Date.now(),
       },
       sessionToken,
       session: {
@@ -1674,12 +1202,6 @@ class CentralBackend {
         username: cleanUsername,
         displayName: adminUserObj.displayName,
         role: 'ADMIN',
-        edition,
-        editionName,
-        clinicEdition: edition,
-        permissions: {},
-        effectivePermissions: adminEffectivePerms,
-        isClinicOwner: true,
         isLocked: false,
         lastActivityAt: now,
       },
@@ -1704,24 +1226,19 @@ class CentralBackend {
       return { success: false, error: 'Aucune clinique associée à cette clé de licence.' };
     }
 
-    const clinicEdition = this.getClinicEdition(clinic);
-    const clinicEditionName = permissions.getEditionCommercialName(clinicEdition);
-
     let parsedSettings = {};
     try {
       parsedSettings = JSON.parse(clinic.settings_json || '{}');
     } catch {}
 
-    const authLicValidity = evaluateLicenseStatusValidity({
-      licenseType: parsedSettings.licenseType,
-      status: parsedSettings.licenseStatus,
-      expiresAt: parsedSettings.licenseExpiresAt,
-    });
-    if (!authLicValidity.valid) {
-      return {
-        success: false,
-        error: authLicValidity.error,
-      };
+    if (parsedSettings.licenseExpiresAt) {
+      const expMs = parseExpiryTimestamp(parsedSettings.licenseExpiresAt);
+      if (expMs !== null && Date.now() > expMs) {
+        return {
+          success: false,
+          error: 'Cette licence a expiré.',
+        };
+      }
     }
 
     if (this.isDeviceRevoked(clinic.id, cleanDevId)) {
@@ -1743,28 +1260,6 @@ class CentralBackend {
 
     if (!verifyPassword(password, userRow.password_hash, userRow.salt)) {
       return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
-    }
-
-    const isOwnerAccount = Boolean(
-      userRow.is_owner === 1 ||
-        userRow.is_owner === true ||
-        (clinic.owner_admin_id && clinic.owner_admin_id === userRow.id)
-    );
-    if (clinicEdition === 'SINGLE_USER' && !isOwnerAccount) {
-      this.logAudit(
-        clinic.id,
-        'EDITION_SINGLE_USER_BLOCKED',
-        userRow.id,
-        cleanDevId,
-        `Connexion refusée pour @${userRow.username} : licence MediFlow DZ SOLO`
-      );
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Édition Solo (MediFlow DZ SOLO) : seul le compte propriétaire principal peut accéder à cette clinique.',
-      };
     }
 
     const now = new Date().toISOString();
@@ -1797,36 +1292,32 @@ class CentralBackend {
     let databaseData = null;
     const dataVersion = dataRow?.version || 1;
     try {
-      if (dataRow?.database_json) {
-        databaseData = JSON.parse(dataRow.database_json);
-        if (databaseData && typeof databaseData === 'object') {
-          databaseData.settings = {
-            ...(databaseData.settings || {}),
-            edition: clinicEdition,
-            editionName: clinicEditionName,
-          };
-        }
-      }
+      if (dataRow?.database_json) databaseData = JSON.parse(dataRow.database_json);
     } catch {}
 
     const mustChangePassword = Boolean(userRow.requires_password_change === 1);
-    const userAccount = this.buildUserRecordPayload(userRow, clinic);
-    const sanitizedDb = databaseData
-      ? permissions.sanitizeDatabaseForActor(databaseData, { ...userAccount, clinicEdition })
-      : null;
+
+    let userAccount = {
+      id: userRow.id,
+      username: userRow.username,
+      displayName: userRow.display_name,
+      role: userRow.role,
+      isActive: true,
+      mustChangePassword,
+      createdAt: userRow.created_at,
+    };
+    try {
+      if (userRow.data_json) {
+        userAccount = { ...userAccount, ...JSON.parse(userRow.data_json), isActive: true, mustChangePassword };
+      }
+    } catch {}
 
     const sessionObj = {
       token: sessionToken,
       userId: userRow.id,
-      username: userAccount.username,
-      displayName: userAccount.displayName,
-      role: userAccount.role,
-      edition: clinicEdition,
-      editionName: clinicEditionName,
-      clinicEdition,
-      permissions: userAccount.permissions,
-      effectivePermissions: userAccount.effectivePermissions,
-      isClinicOwner: userAccount.isClinicOwner,
+      username: userRow.username,
+      displayName: userRow.display_name,
+      role: userRow.role,
       isLocked: false,
       lastActivityAt: now,
     };
@@ -1834,9 +1325,6 @@ class CentralBackend {
     const licenseDataPayload = {
       licenseKey: cleanKey,
       licenseType: parsedSettings.licenseType || null,
-      edition: clinicEdition,
-      editionName: clinicEditionName,
-      maxDevices: parsedSettings.maxDevices,
       status: parsedSettings.licenseStatus || 'active',
       activatedAt: clinic.created_at,
       expiresAt: parsedSettings.licenseExpiresAt || null,
@@ -1850,8 +1338,6 @@ class CentralBackend {
         mustChangePassword: true,
         temporaryToken: sessionToken,
         token: sessionToken,
-        edition: clinicEdition,
-        editionName: clinicEditionName,
         message: 'Mot de passe temporaire : changement obligatoire.',
         session: sessionObj,
         user: userAccount,
@@ -1861,11 +1347,9 @@ class CentralBackend {
           doctorName: clinic.doctor_name,
           specialty: clinic.specialty,
           licenseKey: cleanKey,
-          edition: clinicEdition,
-          editionName: clinicEditionName,
         },
         licenseData: licenseDataPayload,
-        databaseData: sanitizedDb,
+        databaseData,
         version: dataVersion,
       };
     }
@@ -1874,8 +1358,6 @@ class CentralBackend {
       success: true,
       token: sessionToken,
       version: dataVersion,
-      edition: clinicEdition,
-      editionName: clinicEditionName,
       session: sessionObj,
       user: userAccount,
       clinic: {
@@ -1884,11 +1366,9 @@ class CentralBackend {
         doctorName: clinic.doctor_name,
         specialty: clinic.specialty,
         licenseKey: cleanKey,
-        edition: clinicEdition,
-        editionName: clinicEditionName,
       },
       licenseData: licenseDataPayload,
-      databaseData: sanitizedDb,
+      databaseData,
     };
   }
 
@@ -1903,10 +1383,8 @@ class CentralBackend {
       return { valid: false, isRevoked: true, error: 'Cet appareil a été révoqué.' };
     }
 
-    // Check user active status, password change requirement, and live authoritative role/permissions
-    const userRow = this.db.prepare(
-      'SELECT id, username, display_name, role, is_active, requires_password_change, permissions_json, is_owner, data_json, created_at FROM central_users WHERE id = ?'
-    ).get(row.user_id);
+    // Check user active status and password change requirement
+    const userRow = this.db.prepare('SELECT is_active, requires_password_change FROM central_users WHERE id = ?').get(row.user_id);
     if (!userRow || userRow.is_active === 0) {
       this.db.prepare('DELETE FROM central_sessions WHERE token = ?').run(token);
       return { valid: false, error: 'Compte utilisateur désactivé.' };
@@ -1920,68 +1398,21 @@ class CentralBackend {
       };
     }
 
-    const clinicRow = this.db.prepare('SELECT id, owner_admin_id, edition, settings_json FROM central_clinics WHERE id = ?').get(row.clinic_id);
-    if (clinicRow && clinicRow.settings_json) {
-      try {
-        const clinicSettings = JSON.parse(clinicRow.settings_json);
-        const sessLicValidity = evaluateLicenseStatusValidity(clinicSettings);
-        if (!sessLicValidity.valid) {
-          this.db.prepare('DELETE FROM central_sessions WHERE token = ?').run(token);
-          return {
-            valid: false,
-            isLicenseExpired: Boolean(sessLicValidity.isExpired),
-            error: sessLicValidity.error,
-          };
-        }
-      } catch {}
-    }
-    const clinicEdition = this.getClinicEdition(clinicRow);
-    const clinicEditionName = permissions.getEditionCommercialName(clinicEdition);
-    const liveUser = this.buildUserRecordPayload(userRow, clinicRow);
-
-    if (clinicEdition === 'SINGLE_USER' && !liveUser.isClinicOwner) {
-      this.db.prepare('DELETE FROM central_sessions WHERE token = ?').run(token);
-      this.logAudit(
-        row.clinic_id,
-        'EDITION_SINGLE_USER_BLOCKED',
-        row.user_id,
-        row.device_id,
-        `Session révoquée pour @${liveUser.username} : édition MediFlow DZ SOLO`
-      );
-      return {
-        valid: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Édition Solo (MediFlow DZ SOLO) : session réservée au propriétaire principal.',
-      };
-    }
-
     const now = new Date().toISOString();
     try {
-      this.db.prepare('UPDATE central_sessions SET last_activity_at = ?, role = ?, display_name = ? WHERE token = ?')
-        .run(now, liveUser.role, liveUser.displayName, token);
-      this.db.prepare('UPDATE central_devices SET last_activity_at = ? WHERE clinic_id = ? AND device_id = ?')
-        .run(now, row.clinic_id, row.device_id);
+      this.db.prepare('UPDATE central_sessions SET last_activity_at = ? WHERE token = ?').run(now, token);
+      this.db.prepare('UPDATE central_devices SET last_activity_at = ? WHERE clinic_id = ? AND device_id = ?').run(now, row.clinic_id, row.device_id);
     } catch {}
 
     return {
       valid: true,
-      edition: clinicEdition,
-      editionName: clinicEditionName,
       session: {
         token: row.token,
         clinicId: row.clinic_id,
         userId: row.user_id,
-        username: liveUser.username,
-        role: liveUser.role,
-        edition: clinicEdition,
-        editionName: clinicEditionName,
-        clinicEdition,
-        displayName: liveUser.displayName,
-        permissions: liveUser.permissions,
-        effectivePermissions: liveUser.effectivePermissions,
-        isClinicOwner: liveUser.isClinicOwner,
+        username: row.username,
+        role: row.role,
+        displayName: row.display_name,
         deviceId: row.device_id,
       },
     };
@@ -1999,7 +1430,6 @@ class CentralBackend {
       return {
         success: false,
         valid: false,
-        statusCode: 401,
         isRevoked: Boolean(val.isRevoked),
         error: val.error || 'Session invalide ou expirée.',
       };
@@ -2009,48 +1439,21 @@ class CentralBackend {
     const canonicalTable = normalizeSyncTableName(tableName);
     const cleanId = String(recordId || '').trim();
     if (!canonicalTable || !cleanId) {
-      return { success: false, statusCode: 400, error: 'Table et identifiant d\'enregistrement requis.' };
+      return { success: false, error: 'Table et identifiant d\'enregistrement requis.' };
     }
 
-    // RBAC Check (using canonical permission map)
-    if (canonicalTable === 'users') {
-      if (!permissions.hasPermission(val.session, 'users.delete')) {
-        this.logAudit(
-          clinicId,
-          'UNAUTHORIZED_ACCESS_ATTEMPT',
-          val.session.userId,
-          val.session.deviceId,
-          `Tentative refusée de suppression sur users (${cleanId})`
-        );
+    // Role-based permissions
+    if (val.session.role === 'SECRETARY') {
+      if (
+        canonicalTable === 'consultations' ||
+        canonicalTable === 'prescriptions' ||
+        canonicalTable === 'clinicalTemplates'
+      ) {
         return {
           success: false,
-          forbidden: true,
-          statusCode: 403,
-          error: "Accès refusé : Seul l'administrateur peut supprimer des comptes utilisateurs.",
+          error: 'Accès refusé : Le rôle Secrétaire ne peut pas supprimer de dossiers médicaux.',
         };
       }
-      return {
-        success: false,
-        statusCode: 400,
-        error: 'Utilisez la gestion des utilisateurs pour supprimer un compte.',
-      };
-    }
-
-    const permCheck = permissions.canActorDeletePermanentTable(val.session, canonicalTable);
-    if (!permCheck.allowed) {
-      this.logAudit(
-        clinicId,
-        'UNAUTHORIZED_ACCESS_ATTEMPT',
-        val.session.userId,
-        val.session.deviceId,
-        `Suppression refusée sur ${canonicalTable} (${cleanId})`
-      );
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        error: permCheck.error || 'Accès refusé pour la suppression définitive.',
-      };
     }
 
     const now = new Date().toISOString();
@@ -2106,31 +1509,20 @@ class CentralBackend {
       return {
         success: false,
         valid: false,
-        statusCode: 401,
         isRevoked: Boolean(val.isRevoked),
         error: val.error || 'Session invalide ou expirée.',
       };
     }
 
     const clinicId = val.session.clinicId;
-    const clinicEdition = val.session.edition || this.getClinicEdition(clinicId);
-    const clinicEditionName = permissions.getEditionCommercialName(clinicEdition);
     const row = this.db.prepare('SELECT database_json, version, updated_at FROM central_clinic_data WHERE clinic_id = ?').get(clinicId);
-    if (!row) return { success: false, statusCode: 404, error: 'Données de clinique introuvables.' };
+    if (!row) return { success: false, error: 'Données de clinique introuvables.' };
 
     let databaseData = null;
     try {
       databaseData = JSON.parse(row.database_json);
     } catch {
-      return { success: false, statusCode: 500, error: 'Erreur d\'analyse JSON des données cliniques.' };
-    }
-
-    if (databaseData && typeof databaseData === 'object') {
-      databaseData.settings = {
-        ...(databaseData.settings || {}),
-        edition: clinicEdition,
-        editionName: clinicEditionName,
-      };
+      return { success: false, error: 'Erreur d\'analyse JSON des données cliniques.' };
     }
 
     const tombstones = this.db.prepare(
@@ -2144,9 +1536,7 @@ class CentralBackend {
 
     return {
       success: true,
-      edition: clinicEdition,
-      editionName: clinicEditionName,
-      data: permissions.sanitizeDatabaseForActor(databaseData, { ...val.session, clinicEdition }),
+      data: databaseData,
       version: row.version,
       updatedAt: row.updated_at,
       deletedRecords,
@@ -2159,22 +1549,17 @@ class CentralBackend {
       return {
         success: false,
         valid: false,
-        statusCode: val.statusCode || 401,
-        forbidden: Boolean(val.forbidden),
-        code: val.code,
         isRevoked: Boolean(val.isRevoked),
         error: val.error || 'Session invalide ou expirée.',
       };
     }
 
     if (!candidateDatabase || typeof candidateDatabase !== 'object') {
-      return { success: false, statusCode: 400, error: 'Format de base de données clinique invalide.' };
+      return { success: false, error: 'Format de base de données clinique invalide.' };
     }
 
     const clinicId = val.session.clinicId;
-    const clinicEdition = val.session.edition || this.getClinicEdition(clinicId);
-    const clinicEditionName = permissions.getEditionCommercialName(clinicEdition);
-    const actorWithEdition = { ...val.session, clinicEdition };
+    const role = val.session.role;
     const now = new Date().toISOString();
 
     const row = this.db.prepare('SELECT database_json, version FROM central_clinic_data WHERE clinic_id = ?').get(clinicId);
@@ -2197,7 +1582,6 @@ class CentralBackend {
         return {
           success: false,
           conflict: true,
-          statusCode: 409,
           currentVersion,
           error: 'Version de synchronisation invalide ou obsolète.',
         };
@@ -2207,9 +1591,8 @@ class CentralBackend {
           return {
             success: false,
             conflict: true,
-            statusCode: 409,
             currentVersion,
-            data: permissions.sanitizeDatabaseForActor(currentDb, actorWithEdition),
+            data: currentDb,
             error: 'Conflit de version détecté. Les données ont été modifiées par un autre poste.',
           };
         }
@@ -2217,34 +1600,39 @@ class CentralBackend {
       }
     }
 
-    // CANONICAL RBAC & CLINICAL PRIVACY ENFORCEMENT
-    const rbacCheck = permissions.validateAndPrepareSyncForActor(actorWithEdition, currentDb || {}, candidateDatabase);
-    if (!rbacCheck.allowed) {
-      this.logAudit(
-        clinicId,
-        'UNAUTHORIZED_ACCESS_ATTEMPT',
-        val.session.userId,
-        val.session.deviceId,
-        rbacCheck.error || 'Violation RBAC détectée lors de la synchronisation'
-      );
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        error: rbacCheck.error,
-      };
+    // ROLE-BASED ACCESS CONTROL (RBAC) ENFORCEMENT
+    if (role === 'SECRETARY' && currentDb) {
+      const curCons = new Map((currentDb.consultations || []).map((c) => [c.id, JSON.stringify(c)]));
+      for (const cons of candidateDatabase.consultations || []) {
+        if (!curCons.has(cons.id) || curCons.get(cons.id) !== JSON.stringify(cons)) {
+          return {
+            success: false,
+            error: 'Accès refusé : Le rôle Secrétaire n\'a pas l\'autorisation de modifier ou créer des consultations médicales.',
+          };
+        }
+      }
+      const curRx = new Map((currentDb.prescriptions || []).map((r) => [r.id, JSON.stringify(r)]));
+      for (const rx of candidateDatabase.prescriptions || []) {
+        if (!curRx.has(rx.id) || curRx.get(rx.id) !== JSON.stringify(rx)) {
+          return {
+            success: false,
+            error: 'Accès refusé : Le rôle Secrétaire n\'a pas l\'autorisation de prescrire des ordonnances médicales.',
+          };
+        }
+      }
     }
 
-    const preparedDatabase = rbacCheck.preparedDb || candidateDatabase;
-    if (currentDb && Array.isArray(currentDb.users)) {
-      // Never allow generic /data/sync to mutate authoritative central_users mirror
-      preparedDatabase.users = currentDb.users;
+    if (role !== 'ADMIN' && currentDb) {
+      if (
+        candidateDatabase.users &&
+        JSON.stringify(candidateDatabase.users) !== JSON.stringify(currentDb.users)
+      ) {
+        return {
+          success: false,
+          error: 'Accès refusé : Seul l\'administrateur peut modifier les comptes utilisateurs.',
+        };
+      }
     }
-    preparedDatabase.settings = {
-      ...(preparedDatabase.settings || {}),
-      edition: clinicEdition,
-      editionName: clinicEditionName,
-    };
 
     // Process incoming deleted records / tombstones (scoped by table_name and record_id)
     const deletedList = Array.isArray(candidateDeletedRecords)
@@ -2252,27 +1640,6 @@ class CentralBackend {
       : Array.isArray(candidateDatabase.deletedRecords)
       ? candidateDatabase.deletedRecords
       : [];
-
-    for (const del of deletedList) {
-      if (del && (del.recordId || del.id)) {
-        const tCheck = permissions.canActorDeletePermanentTable(actorWithEdition, del.tableName || del.module || '');
-        if (!tCheck.allowed) {
-          this.logAudit(
-            clinicId,
-            'UNAUTHORIZED_ACCESS_ATTEMPT',
-            val.session.userId,
-            val.session.deviceId,
-            `Suppression en lot refusée sur ${del.tableName || del.module}`
-          );
-          return {
-            success: false,
-            forbidden: true,
-            statusCode: 403,
-            error: tCheck.error,
-          };
-        }
-      }
-    }
 
     if (deletedList.length > 0) {
       const insStmt = this.db.prepare(`
@@ -2311,15 +1678,10 @@ class CentralBackend {
       tombstonesByTable.get(canonical).add(t.record_id);
     }
 
-    // Merge prepared database records into central store
+    // Merge candidate database records into central store
     const merged = currentDb
-      ? this.mergeDatabases(currentDb, preparedDatabase, tombstonesByTable, isStaleBaseVersion)
-      : preparedDatabase;
-    merged.settings = {
-      ...(merged.settings || {}),
-      edition: clinicEdition,
-      editionName: clinicEditionName,
-    };
+      ? this.mergeDatabases(currentDb, candidateDatabase, tombstonesByTable, isStaleBaseVersion)
+      : candidateDatabase;
     const newVersion = currentVersion + 1;
 
     this.db.prepare(`
@@ -2349,9 +1711,7 @@ class CentralBackend {
     return {
       success: true,
       version: newVersion,
-      edition: clinicEdition,
-      editionName: clinicEditionName,
-      data: permissions.sanitizeDatabaseForActor(merged, actorWithEdition),
+      data: merged,
       deletedRecords,
     };
   }
@@ -2436,40 +1796,23 @@ class CentralBackend {
 
   createUserAccount(adminToken, userPayload, password) {
     const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: val.statusCode || 401, forbidden: Boolean(val.forbidden), code: val.code, error: val.error || 'Session invalide ou expirée.' };
-    }
-    const clinicId = val.session.clinicId;
-    if (this.getClinicEdition(clinicId) === 'SINGLE_USER') {
-      this.logAudit(clinicId, 'EDITION_SINGLE_USER_BLOCKED', val.session.userId, val.session.deviceId, 'Création de compte bloquée (MediFlow DZ SOLO)');
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Fonctionnalité réservée à MediFlow DZ CLINIC (Multi-utilisateurs).',
-      };
-    }
-    if (!permissions.hasPermission(val.session, 'users.create')) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, 'Tentative non autorisée de création de compte');
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé. Permission "users.create" requise.' };
+    if (!val.valid || val.session.role !== 'ADMIN') {
+      return { success: false, error: 'Accès non autorisé. Seul l\'administrateur peut créer des utilisateurs.' };
     }
 
+    const clinicId = val.session.clinicId;
     const cleanUsername = String(userPayload?.username || '').trim().toLowerCase();
     const cleanDisplayName = String(userPayload?.displayName || userPayload?.fullName || cleanUsername).trim();
     const role = userPayload?.role || 'SECRETARY';
 
-    if (!cleanUsername) return { success: false, statusCode: 400, error: 'Nom d\'utilisateur requis.' };
-    if (!permissions.isValidRole(role)) {
-      return { success: false, statusCode: 400, error: 'Rôle invalide. Rôles autorisés : ADMIN, DOCTOR, SECRETARY.' };
-    }
+    if (!cleanUsername) return { success: false, error: 'Nom d\'utilisateur requis.' };
     if (!password || password.length < 10) {
-      return { success: false, statusCode: 400, error: 'Le mot de passe doit comporter au moins 10 caractères.' };
+      return { success: false, error: 'Le mot de passe doit comporter au moins 10 caractères.' };
     }
 
     const existing = this.db.prepare('SELECT id FROM central_users WHERE clinic_id = ? AND username = ?').get(clinicId, cleanUsername);
     if (existing) {
-      return { success: false, statusCode: 400, error: 'Ce nom d\'utilisateur existe déjà dans cette clinique.' };
+      return { success: false, error: 'Ce nom d\'utilisateur existe déjà dans cette clinique.' };
     }
 
     const salt = generateSalt();
@@ -2478,28 +1821,21 @@ class CentralBackend {
     const now = new Date().toISOString();
 
     const reqPwdChange = userPayload?.requiresPasswordChange || userPayload?.mustChangePassword ? 1 : 0;
-    const customPerms = permissions.hasPermission(val.session, 'users.manage_permissions')
-      ? permissions.parsePermissionsJson(userPayload?.permissions)
-      : {};
-    const effectivePerms = permissions.resolveEffectivePermissions({ role, permissions: customPerms }, {}, { clinicEdition: 'MULTI_USER' });
 
-    const userObj = permissions.stripSensitiveUserFields({
+    const userObj = {
       id: userId,
       username: cleanUsername,
       displayName: cleanDisplayName,
       role,
-      permissions: customPerms,
-      effectivePermissions: effectivePerms,
-      isClinicOwner: false,
       isActive: true,
       mustChangePassword: Boolean(reqPwdChange),
       createdAt: now,
-    });
+    };
 
     this.db.prepare(`
-      INSERT INTO central_users (id, clinic_id, username, display_name, role, password_hash, salt, is_active, requires_password_change, permissions_json, is_owner, created_at, updated_at, data_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?, ?)
-    `).run(userId, clinicId, cleanUsername, cleanDisplayName, role, passHash, salt, reqPwdChange, JSON.stringify(customPerms), now, now, JSON.stringify(userObj));
+      INSERT INTO central_users (id, clinic_id, username, display_name, role, password_hash, salt, is_active, requires_password_change, created_at, updated_at, data_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+    `).run(userId, clinicId, cleanUsername, cleanDisplayName, role, passHash, salt, reqPwdChange, now, now, JSON.stringify(userObj));
 
     const row = this.db.prepare('SELECT database_json, version FROM central_clinic_data WHERE clinic_id = ?').get(clinicId);
     if (row?.database_json) {
@@ -2519,41 +1855,23 @@ class CentralBackend {
 
   toggleUserActiveStatus(adminToken, userId, isActive) {
     const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: val.statusCode || 401, forbidden: Boolean(val.forbidden), code: val.code, error: val.error || 'Session invalide ou expirée.' };
+    if (!val.valid || val.session.role !== 'ADMIN') {
+      return { success: false, error: 'Accès non autorisé.' };
     }
+
     const clinicId = val.session.clinicId;
-    if (this.getClinicEdition(clinicId) === 'SINGLE_USER') {
-      this.logAudit(clinicId, 'EDITION_SINGLE_USER_BLOCKED', val.session.userId, val.session.deviceId, `Modification statut bloquée pour ${userId} (MediFlow DZ SOLO)`);
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Fonctionnalité réservée à MediFlow DZ CLINIC (Multi-utilisateurs).',
-      };
-    }
-    if (!permissions.hasPermission(val.session, 'users.toggle_active')) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, `Tentative non autorisée de changement de statut sur ${userId}`);
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé.' };
-    }
-
-    if (!isActive && val.session.userId === userId) {
-      return { success: false, statusCode: 400, error: 'Vous ne pouvez pas désactiver votre propre compte administrateur.' };
-    }
-
     const target = this.db.prepare('SELECT * FROM central_users WHERE clinic_id = ? AND id = ?').get(clinicId, userId);
-    if (!target) return { success: false, statusCode: 404, error: 'Utilisateur introuvable.' };
+    if (!target) return { success: false, error: 'Utilisateur introuvable.' };
 
     const clinic = this.db.prepare('SELECT owner_admin_id FROM central_clinics WHERE id = ?').get(clinicId);
-    if (!isActive && (target.is_owner === 1 || (clinic && clinic.owner_admin_id === userId))) {
-      return { success: false, statusCode: 400, error: 'Impossible de désactiver le propriétaire principal de la clinique.' };
+    if (!isActive && clinic && clinic.owner_admin_id === userId) {
+      return { success: false, error: 'Impossible de désactiver le propriétaire principal de la clinique.' };
     }
 
-    if (!isActive && target.role === 'ADMIN' && target.is_active !== 0) {
+    if (!isActive && target.role === 'ADMIN') {
       const activeAdmins = this.db.prepare('SELECT COUNT(*) as count FROM central_users WHERE clinic_id = ? AND role = "ADMIN" AND is_active = 1').get(clinicId);
       if (activeAdmins.count <= 1) {
-        return { success: false, statusCode: 400, error: 'Impossible de désactiver le dernier administrateur actif de la clinique.' };
+        return { success: false, error: 'Impossible de désactiver le dernier administrateur actif de la clinique.' };
       }
     }
 
@@ -2592,43 +1910,25 @@ class CentralBackend {
 
   deleteUserAccount(adminToken, userId) {
     const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: val.statusCode || 401, forbidden: Boolean(val.forbidden), code: val.code, error: val.error || 'Session invalide ou expirée.' };
+    if (!val.valid || val.session.role !== 'ADMIN') {
+      return { success: false, error: 'Accès non autorisé.' };
     }
+
     const clinicId = val.session.clinicId;
-    if (this.getClinicEdition(clinicId) === 'SINGLE_USER') {
-      this.logAudit(clinicId, 'EDITION_SINGLE_USER_BLOCKED', val.session.userId, val.session.deviceId, `Suppression utilisateur bloquée pour ${userId} (MediFlow DZ SOLO)`);
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Fonctionnalité réservée à MediFlow DZ CLINIC (Multi-utilisateurs).',
-      };
-    }
-    if (!permissions.hasPermission(val.session, 'users.delete')) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, `Tentative non autorisée de suppression utilisateur ${userId}`);
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé.' };
-    }
-
-    if (val.session.userId === userId) {
-      return { success: false, statusCode: 400, error: 'Vous ne pouvez pas supprimer votre propre compte administrateur.' };
-    }
-
     const target = this.db.prepare('SELECT * FROM central_users WHERE clinic_id = ? AND id = ?').get(clinicId, userId);
     if (!target) {
-      return { success: false, statusCode: 404, error: 'Utilisateur introuvable.' };
+      return { success: false, error: 'Utilisateur introuvable.' };
     }
 
     const clinic = this.db.prepare('SELECT owner_admin_id FROM central_clinics WHERE id = ?').get(clinicId);
-    if (target.is_owner === 1 || (clinic && clinic.owner_admin_id === userId)) {
-      return { success: false, statusCode: 400, error: 'Impossible de supprimer le propriétaire principal de la clinique.' };
+    if (clinic && clinic.owner_admin_id === userId) {
+      return { success: false, error: 'Impossible de supprimer le propriétaire principal de la clinique.' };
     }
 
-    if (target.role === 'ADMIN' && target.is_active !== 0) {
+    if (target.role === 'ADMIN') {
       const activeAdmins = this.db.prepare('SELECT COUNT(*) as count FROM central_users WHERE clinic_id = ? AND role = "ADMIN" AND is_active = 1').get(clinicId);
       if (activeAdmins.count <= 1) {
-        return { success: false, statusCode: 400, error: 'Impossible de supprimer le dernier administrateur actif de la clinique.' };
+        return { success: false, error: 'Impossible de supprimer le dernier administrateur actif de la clinique.' };
       }
     }
 
@@ -2665,128 +1965,10 @@ class CentralBackend {
     return { success: true };
   }
 
-  updateUserAccess(adminToken, { userId, role, permissions: nextPermissions } = {}) {
-    const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: val.statusCode || 401, forbidden: Boolean(val.forbidden), code: val.code, error: val.error || 'Session invalide ou expirée.' };
-    }
-
-    const clinicId = val.session.clinicId;
-    if (this.getClinicEdition(clinicId) === 'SINGLE_USER') {
-      this.logAudit(clinicId, 'EDITION_SINGLE_USER_BLOCKED', val.session.userId, val.session.deviceId, `Modification d'accès bloquée pour ${userId} (MediFlow DZ SOLO)`);
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Fonctionnalité réservée à MediFlow DZ CLINIC (Multi-utilisateurs).',
-      };
-    }
-    const targetUserId = String(userId || '').trim();
-    if (!targetUserId) {
-      return { success: false, statusCode: 400, error: 'Identifiant utilisateur requis.' };
-    }
-
-    const target = this.db.prepare('SELECT * FROM central_users WHERE clinic_id = ? AND id = ?').get(clinicId, targetUserId);
-    if (!target) {
-      return { success: false, statusCode: 404, error: 'Utilisateur introuvable.' };
-    }
-
-    const nextRole = role !== undefined ? role : target.role;
-    if (!permissions.isValidRole(nextRole)) {
-      return { success: false, statusCode: 400, error: 'Rôle invalide. Rôles autorisés : ADMIN, DOCTOR, SECRETARY.' };
-    }
-
-    const isRoleChange = nextRole !== target.role;
-    const hasPermsPayload = nextPermissions !== undefined && nextPermissions !== null;
-
-    if (isRoleChange && !permissions.hasPermission(val.session, 'users.change_role')) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, `Changement de rôle refusé pour ${targetUserId}`);
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé : permission "users.change_role" requise.' };
-    }
-    if (hasPermsPayload && !permissions.hasPermission(val.session, 'users.manage_permissions')) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, `Modification de permissions refusée pour ${targetUserId}`);
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé : permission "users.manage_permissions" requise.' };
-    }
-    if (!isRoleChange && !hasPermsPayload && !permissions.hasAnyPermission(val.session, ['users.change_role', 'users.manage_permissions'])) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, `Mise à jour des accès refusée pour ${targetUserId}`);
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé.' };
-    }
-
-    const clinic = this.db.prepare('SELECT id, owner_admin_id, edition, settings_json FROM central_clinics WHERE id = ?').get(clinicId);
-    const isOwner = Boolean(target.is_owner === 1 || (clinic && clinic.owner_admin_id === targetUserId));
-    if (isOwner && nextRole !== 'ADMIN') {
-      return { success: false, statusCode: 400, error: 'Impossible de modifier le rôle du propriétaire principal de la clinique.' };
-    }
-
-    if (val.session.userId === targetUserId && nextRole !== 'ADMIN') {
-      return { success: false, statusCode: 400, error: 'Vous ne pouvez pas retirer vos propres privilèges d’administrateur.' };
-    }
-
-    if (target.role === 'ADMIN' && nextRole !== 'ADMIN' && target.is_active !== 0) {
-      const activeAdmins = this.db.prepare('SELECT COUNT(*) as count FROM central_users WHERE clinic_id = ? AND role = "ADMIN" AND is_active = 1').get(clinicId);
-      if (activeAdmins.count <= 1) {
-        return { success: false, statusCode: 400, error: 'Impossible de rétrograder le dernier administrateur actif de la clinique.' };
-      }
-    }
-
-    const existingOverrides = permissions.parsePermissionsJson(target.permissions_json);
-    const updatedOverrides = hasPermsPayload
-      ? permissions.parsePermissionsJson(nextPermissions)
-      : (isRoleChange ? {} : existingOverrides);
-
-    const now = new Date().toISOString();
-    const updatedUser = this.buildUserRecordPayload(
-      { ...target, role: nextRole, permissions_json: JSON.stringify(updatedOverrides) },
-      clinic
-    );
-
-    const tx = this.db.transaction(() => {
-      this.db.prepare(`
-        UPDATE central_users
-        SET role = ?, permissions_json = ?, updated_at = ?, data_json = ?
-        WHERE clinic_id = ? AND id = ?
-      `).run(nextRole, JSON.stringify(updatedOverrides), now, JSON.stringify(updatedUser), clinicId, targetUserId);
-
-      const dataRow = this.db.prepare('SELECT database_json, version FROM central_clinic_data WHERE clinic_id = ?').get(clinicId);
-      if (dataRow?.database_json) {
-        const dbData = JSON.parse(dataRow.database_json);
-        if (Array.isArray(dbData.users)) {
-          const found = dbData.users.some((u) => u && u.id === targetUserId);
-          dbData.users = found
-            ? dbData.users.map((u) => (u && u.id === targetUserId ? updatedUser : u))
-            : [...dbData.users, updatedUser];
-          const nextVer = (dataRow.version || 1) + 1;
-          this.db.prepare(`
-            UPDATE central_clinic_data
-            SET database_json = ?, version = ?, updated_at = ?, updated_by = ?
-            WHERE clinic_id = ?
-          `).run(JSON.stringify(dbData), nextVer, now, val.session.userId, clinicId);
-        }
-      }
-
-      if (val.session.userId !== targetUserId) {
-        this.db.prepare('DELETE FROM central_sessions WHERE clinic_id = ? AND user_id = ?').run(clinicId, targetUserId);
-      } else {
-        this.db.prepare('UPDATE central_sessions SET role = ? WHERE clinic_id = ? AND user_id = ?').run(nextRole, clinicId, targetUserId);
-      }
-    });
-
-    tx();
-    this.logAudit(
-      clinicId,
-      'USER_ACCESS_UPDATED',
-      val.session.userId,
-      val.session.deviceId,
-      `Accès mis à jour pour @${target.username} : rôle=${nextRole}, surcharges=${Object.keys(updatedOverrides).length}`
-    );
-    return { success: true, user: updatedUser };
-  }
-
   changeUserPassword(token, payload = {}) {
     const val = this.validateSession(token);
     if (!val.valid) {
-      return { success: false, valid: false, statusCode: val.statusCode || 401, forbidden: Boolean(val.forbidden), code: val.code, error: val.error || 'Session invalide ou expirée.' };
+      return { success: false, error: val.error || 'Session invalide ou expirée.' };
     }
 
     const clinicId = val.session.clinicId;
@@ -2794,36 +1976,23 @@ class CentralBackend {
     const effectiveCurrentPassword = payload.currentPassword || payload.oldPassword || null;
     const newPassword = payload.newPassword;
 
-    if (targetUserId !== val.session.userId && this.getClinicEdition(clinicId) === 'SINGLE_USER') {
-      this.logAudit(clinicId, 'EDITION_SINGLE_USER_BLOCKED', val.session.userId, val.session.deviceId, `Changement de mot de passe d'autrui bloqué pour ${targetUserId} (MediFlow DZ SOLO)`);
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Fonctionnalité réservée à MediFlow DZ CLINIC (Multi-utilisateurs).',
-      };
-    }
-
     if (!newPassword || newPassword.length < 10) {
-      return { success: false, statusCode: 400, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' };
+      return { success: false, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' };
     }
 
-    const canResetOthers = permissions.hasPermission(val.session, 'users.reset_password');
-    if (targetUserId !== val.session.userId && !canResetOthers) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, `Changement de mot de passe refusé pour ${targetUserId}`);
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé.' };
+    if (targetUserId !== val.session.userId && val.session.role !== 'ADMIN') {
+      return { success: false, error: 'Accès non autorisé.' };
     }
 
     const target = this.db.prepare('SELECT * FROM central_users WHERE clinic_id = ? AND id = ?').get(clinicId, targetUserId);
     if (!target) {
-      return { success: false, statusCode: 404, error: 'Utilisateur introuvable.' };
+      return { success: false, error: 'Utilisateur introuvable.' };
     }
 
     // If user is changing their own password (or provided currentPassword/oldPassword), verify it
     if (targetUserId === val.session.userId || effectiveCurrentPassword) {
       if (!effectiveCurrentPassword || !verifyPassword(effectiveCurrentPassword, target.password_hash, target.salt)) {
-        return { success: false, statusCode: 400, error: 'Mot de passe actuel incorrect.' };
+        return { success: false, error: 'Mot de passe actuel incorrect.' };
       }
     }
 
@@ -2846,40 +2015,26 @@ class CentralBackend {
 
   adminResetEmployeePassword(adminToken, payload = {}) {
     const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: val.statusCode || 401, forbidden: Boolean(val.forbidden), code: val.code, error: val.error || 'Session invalide ou expirée.' };
-    }
-    const clinicId = val.session.clinicId;
-    if (this.getClinicEdition(clinicId) === 'SINGLE_USER') {
-      this.logAudit(clinicId, 'EDITION_SINGLE_USER_BLOCKED', val.session.userId, val.session.deviceId, 'Réinitialisation mot de passe employé bloquée (MediFlow DZ SOLO)');
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: 'Fonctionnalité réservée à MediFlow DZ CLINIC (Multi-utilisateurs).',
-      };
-    }
-    if (!permissions.hasPermission(val.session, 'users.reset_password')) {
-      this.logAudit(clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, 'Tentative non autorisée de réinitialisation mot de passe employé');
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé.' };
+    if (!val.valid || val.session.role !== 'ADMIN') {
+      return { success: false, error: 'Accès non autorisé.' };
     }
 
+    const clinicId = val.session.clinicId;
     const employeeUserId = payload.employeeUserId || payload.userId;
     const adminPassword = payload.adminPassword;
 
     if (!adminPassword) {
-      return { success: false, statusCode: 400, error: 'Le mot de passe administrateur est requis pour confirmer la réinitialisation.' };
+      return { success: false, error: 'Le mot de passe administrateur est requis pour confirmer la réinitialisation.' };
     }
 
     const adminRow = this.db.prepare('SELECT * FROM central_users WHERE clinic_id = ? AND id = ?').get(clinicId, val.session.userId);
     if (!adminRow || !verifyPassword(adminPassword, adminRow.password_hash, adminRow.salt)) {
-      return { success: false, statusCode: 400, error: 'Mot de passe administrateur incorrect.' };
+      return { success: false, error: 'Mot de passe administrateur incorrect.' };
     }
 
     const target = this.db.prepare('SELECT * FROM central_users WHERE clinic_id = ? AND id = ?').get(clinicId, employeeUserId);
     if (!target) {
-      return { success: false, statusCode: 404, error: 'Employé introuvable dans cette clinique.' };
+      return { success: false, error: 'Employé introuvable dans cette clinique.' };
     }
 
     const tempPassword = generateTemporaryPassword();
@@ -2913,28 +2068,28 @@ class CentralBackend {
     const newPassword = payload.newPassword;
 
     if (!token) {
-      return { success: false, statusCode: 400, error: 'Jeton de session temporaire manquant.' };
+      return { success: false, error: 'Jeton de session temporaire manquant.' };
     }
     if (!newPassword || newPassword.length < 10) {
-      return { success: false, statusCode: 400, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' };
+      return { success: false, error: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' };
     }
 
     const sessionRow = this.db.prepare('SELECT * FROM central_sessions WHERE token = ?').get(token);
     if (!sessionRow) {
-      return { success: false, statusCode: 401, error: 'Session temporaire invalide ou expirée.' };
+      return { success: false, error: 'Session temporaire invalide ou expirée.' };
     }
 
     if (this.isDeviceRevoked(sessionRow.clinic_id, sessionRow.device_id)) {
-      return { success: false, statusCode: 403, isRevoked: true, error: 'Cet appareil a été révoqué.' };
+      return { success: false, isRevoked: true, error: 'Cet appareil a été révoqué.' };
     }
 
     const user = this.db.prepare('SELECT * FROM central_users WHERE clinic_id = ? AND id = ?').get(sessionRow.clinic_id, sessionRow.user_id);
     if (!user || user.is_active === 0) {
-      return { success: false, statusCode: 401, error: 'Compte utilisateur introuvable ou désactivé.' };
+      return { success: false, error: 'Compte utilisateur introuvable ou désactivé.' };
     }
 
     if (verifyPassword(newPassword, user.password_hash, user.salt)) {
-      return { success: false, statusCode: 400, error: 'Le nouveau mot de passe doit être différent du mot de passe temporaire.' };
+      return { success: false, error: 'Le nouveau mot de passe doit être différent du mot de passe temporaire.' };
     }
 
     const newSalt = generateSalt();
@@ -2947,25 +2102,18 @@ class CentralBackend {
       WHERE clinic_id = ? AND id = ?
     `).run(newHash, newSalt, now, sessionRow.clinic_id, user.id);
 
-    const clinicRow = this.db.prepare('SELECT owner_admin_id FROM central_clinics WHERE id = ?').get(sessionRow.clinic_id);
-    const liveUser = this.buildUserRecordPayload({ ...user, requires_password_change: 0 }, clinicRow);
-
     this.logAudit(sessionRow.clinic_id, 'FORCED_PASSWORD_CHANGE_COMPLETED', user.id, sessionRow.device_id, `Changement obligatoire du mot de passe effectué par @${user.username}`);
 
     return {
       success: true,
       token: sessionRow.token,
-      user: liveUser,
       session: {
         token: sessionRow.token,
         clinicId: sessionRow.clinic_id,
         userId: user.id,
-        username: liveUser.username,
-        role: liveUser.role,
-        displayName: liveUser.displayName,
-        permissions: liveUser.permissions,
-        effectivePermissions: liveUser.effectivePermissions,
-        isClinicOwner: liveUser.isClinicOwner,
+        username: user.username,
+        role: user.role,
+        displayName: user.display_name,
         deviceId: sessionRow.device_id,
         isLocked: false,
         lastActivityAt: now,
@@ -2976,12 +2124,8 @@ class CentralBackend {
 
   getClinicDevices(adminToken) {
     const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: 401, error: val.error || 'Session invalide ou expirée.' };
-    }
-    if (!permissions.hasPermission(val.session, 'devices.view')) {
-      this.logAudit(val.session.clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, 'Consultation des appareils refusée');
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé.' };
+    if (!val.valid || val.session.role !== 'ADMIN') {
+      return { success: false, error: 'Accès non autorisé.' };
     }
 
     const rows = this.db.prepare(`
@@ -3012,16 +2156,12 @@ class CentralBackend {
 
   revokeDevice(adminToken, targetDeviceId) {
     const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: 401, error: val.error || 'Session invalide ou expirée.' };
-    }
-    if (!permissions.hasPermission(val.session, 'devices.revoke')) {
-      this.logAudit(val.session.clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, `Révocation d'appareil refusée (${targetDeviceId})`);
-      return { success: false, forbidden: true, statusCode: 403, error: 'Accès non autorisé. Permission "devices.revoke" requise.' };
+    if (!val.valid || val.session.role !== 'ADMIN') {
+      return { success: false, error: 'Accès non autorisé. Seul l\'administrateur peut révoquer un appareil.' };
     }
 
     const cleanDevId = String(targetDeviceId || '').trim();
-    if (!cleanDevId) return { success: false, statusCode: 400, error: 'Identifiant d\'appareil manquant.' };
+    if (!cleanDevId) return { success: false, error: 'Identifiant d\'appareil manquant.' };
 
     const clinicId = val.session.clinicId;
     const now = new Date().toISOString();
@@ -3041,12 +2181,8 @@ class CentralBackend {
 
   getAuditLogs(adminToken, limit = 50) {
     const val = this.validateSession(adminToken);
-    if (!val.valid) {
-      return { success: false, valid: false, statusCode: 401, error: val.error || 'Session invalide ou expirée.' };
-    }
-    if (!permissions.hasPermission(val.session, 'audit.view')) {
-      this.logAudit(val.session.clinicId, 'UNAUTHORIZED_ACCESS_ATTEMPT', val.session.userId, val.session.deviceId, "Consultation du journal d'audit refusée");
-      return { success: false, forbidden: true, statusCode: 403, error: "Accès non autorisé. Permission \"audit.view\" requise." };
+    if (!val.valid || val.session.role !== 'ADMIN') {
+      return { success: false, error: "Accès non autorisé. Seul l'administrateur peut consulter le journal d'audit." };
     }
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 500);
     const rows = this.db.prepare(`
@@ -3129,9 +2265,6 @@ class CentralBackend {
     const licenseType = remoteRes?.licenseType || remoteRes?.type || null;
     const status = remoteRes?.status || 'active';
     const expiresAt = remoteRes?.expiresAt !== undefined ? remoteRes.expiresAt : (remoteRes?.expiryDate ?? null);
-    const edition = permissions.normalizeProductEdition(remoteRes?.edition);
-    const editionName = permissions.getEditionCommercialName(edition);
-    const maxDevices = remoteRes?.maxDevices ?? undefined;
     if (expiresAt) {
       const expMs = parseExpiryTimestamp(expiresAt);
       if (expMs !== null && Date.now() > expMs) {
@@ -3143,8 +2276,6 @@ class CentralBackend {
       licenseType,
       status,
       expiresAt,
-      edition,
-      maxDevices,
       purpose: 'migration',
     });
 
@@ -3153,16 +2284,10 @@ class CentralBackend {
       canMigrate: true,
       conflict: false,
       existingClinic: null,
-      edition,
-      editionName,
-      maxDevices,
       migrationAuthorizationToken,
       licenseData: {
         licenseKey: cleanKey,
         licenseType,
-        edition,
-        editionName,
-        maxDevices,
         status,
         expiresAt,
       },
@@ -3232,23 +2357,9 @@ class CentralBackend {
       return { success: false, error: 'Nom de la clinique et nom du médecin requis pour migrer.' };
     }
 
-    const edition = permissions.normalizeProductEdition(authRow.edition);
-    const editionName = permissions.getEditionCommercialName(edition);
-    const maxDevices = authRow.max_devices ?? undefined;
-
     const sourceUsers = Array.isArray(usersWithCredentials) ? usersWithCredentials : [];
     if (sourceUsers.length === 0) {
       return { success: false, error: 'Au moins un compte administrateur local est requis pour la migration.' };
-    }
-
-    if (edition === 'SINGLE_USER' && sourceUsers.length > 1) {
-      return {
-        success: false,
-        forbidden: true,
-        statusCode: 403,
-        code: 'EDITION_SINGLE_USER',
-        error: "Une licence MediFlow DZ SOLO ne peut migrer qu'un seul compte propriétaire.",
-      };
     }
 
     const adminSource =
@@ -3285,32 +2396,17 @@ class CentralBackend {
       licenseType: authRow.license_type || null,
       licenseStatus: authRow.license_status || 'active',
       licenseExpiresAt: authRow.license_expires_at || null,
-      edition,
-      editionName,
-      ...(maxDevices !== undefined ? { maxDevices } : {}),
     };
 
-    const normalizedUsersList = sourceUsers.map((u) => {
-      const role = permissions.isValidRole(u.role) ? u.role : 'SECRETARY';
-      const customPerms = permissions.parsePermissionsJson(u.permissions ?? u.permissions_json);
-      const isClinicOwner = u.id === adminSource.id;
-      return permissions.stripSensitiveUserFields({
-        id: u.id,
-        username: String(u.username).trim().toLowerCase(),
-        displayName: u.displayName || u.display_name || u.username,
-        role,
-        permissions: customPerms,
-        effectivePermissions: permissions.resolveEffectivePermissions(
-          { role, permissions: customPerms },
-          {},
-          { clinicEdition: edition }
-        ),
-        isClinicOwner,
-        isActive: u.isActive !== false && u.is_active !== 0,
-        mustChangePassword: Boolean(u.mustChangePassword || u.requires_password_change),
-        createdAt: u.createdAt || u.created_at || now,
-      });
-    });
+    const normalizedUsersList = sourceUsers.map((u) => ({
+      id: u.id,
+      username: String(u.username).trim().toLowerCase(),
+      displayName: u.displayName || u.display_name || u.username,
+      role: u.role || 'SECRETARY',
+      isActive: u.isActive !== false && u.is_active !== 0,
+      mustChangePassword: Boolean(u.mustChangePassword || u.requires_password_change),
+      createdAt: u.createdAt || u.created_at || now,
+    }));
 
     const migratedDatabase = {
       settings: mergedSettings,
@@ -3351,12 +2447,11 @@ class CentralBackend {
         }
 
         this.db.prepare(`
-          INSERT INTO central_clinics (id, license_key, edition, clinic_name, doctor_name, specialty, owner_admin_id, created_at, updated_at, settings_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO central_clinics (id, license_key, clinic_name, doctor_name, specialty, owner_admin_id, created_at, updated_at, settings_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           clinicId,
           cleanKey,
-          edition,
           clinicNameVal,
           doctorNameVal,
           mergedSettings.specialty,
@@ -3367,8 +2462,8 @@ class CentralBackend {
         );
 
         const insUserStmt = this.db.prepare(`
-          INSERT INTO central_users (id, clinic_id, username, display_name, role, password_hash, salt, is_active, requires_password_change, permissions_json, is_owner, created_at, updated_at, data_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO central_users (id, clinic_id, username, display_name, role, password_hash, salt, is_active, requires_password_change, created_at, updated_at, data_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (let i = 0; i < sourceUsers.length; i++) {
@@ -3389,8 +2484,6 @@ class CentralBackend {
             salt,
             normU.isActive ? 1 : 0,
             normU.mustChangePassword ? 1 : 0,
-            JSON.stringify(normU.permissions || {}),
-            normU.isClinicOwner ? 1 : 0,
             normU.createdAt,
             now,
             JSON.stringify(normU)
@@ -3427,7 +2520,7 @@ class CentralBackend {
       'CLINIC_MIGRATED_FROM_LOCAL',
       adminSource.id,
       cleanDevId,
-      `Clinique "${clinicNameVal}" (${editionName}) migrée depuis SQLite local (${migratedDatabase.patients.length} patients, ${normalizedUsersList.length} utilisateurs)`
+      `Clinique "${clinicNameVal}" migrée depuis SQLite local (${migratedDatabase.patients.length} patients, ${normalizedUsersList.length} utilisateurs)`
     );
 
     const adminUserObj = normalizedUsersList.find((u) => u.id === adminSource.id) || normalizedUsersList[0];
@@ -3435,8 +2528,6 @@ class CentralBackend {
     return {
       success: true,
       version: 1,
-      edition,
-      editionName,
       backupPath: backupRes?.backupPath || null,
       clinic: {
         id: clinicId,
@@ -3444,8 +2535,6 @@ class CentralBackend {
         doctorName: doctorNameVal,
         specialty: mergedSettings.specialty,
         licenseKey: cleanKey,
-        edition,
-        editionName,
       },
       sessionToken,
       session: {
@@ -3453,24 +2542,15 @@ class CentralBackend {
         userId: adminSource.id,
         username: adminUsernameClean,
         displayName: adminDisplayName,
-        role: adminUserObj.role,
-        edition,
-        editionName,
-        clinicEdition: edition,
-        permissions: adminUserObj.permissions,
-        effectivePermissions: adminUserObj.effectivePermissions,
-        isClinicOwner: Boolean(adminUserObj.isClinicOwner),
+        role: adminSource.role,
         isLocked: false,
         lastActivityAt: now,
       },
       user: adminUserObj,
-      databaseData: permissions.sanitizeDatabaseForActor(migratedDatabase, { ...adminUserObj, clinicEdition: edition }),
+      databaseData: migratedDatabase,
       licenseData: {
         licenseKey: cleanKey,
         licenseType: authRow.license_type || null,
-        edition,
-        editionName,
-        maxDevices,
         status: authRow.license_status || 'active',
         expiresAt: authRow.license_expires_at || null,
         deviceId: cleanDevId,
@@ -3532,26 +2612,15 @@ class CentralBackend {
     // Employee login and device authorization (Second activation & remote login)
     router.post('/devices/authorize', (req, res) => {
       const result = this.authorizeDevice(req.body || {});
-      if (result?.forbidden) {
-        return res.status(result.statusCode || 403).json(result);
-      }
       res.json(result);
     });
-
-    const statusFor = (result, fallbackErrStatus = 400) => {
-      if (result?.success) return 200;
-      if (result?.statusCode) return result.statusCode;
-      if (result?.forbidden) return 403;
-      if (result?.valid === false || result?.authExpired) return 401;
-      return fallbackErrStatus;
-    };
 
     // Clinic data retrieval
     router.get('/data', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.getClinicData(token);
-      res.status(statusFor(result, 401)).json(result);
+      res.status(result.success ? 200 : 401).json(result);
     });
 
     // Clinic data synchronization (Push changes)
@@ -3570,55 +2639,47 @@ class CentralBackend {
       if (result.conflict) {
         return res.status(409).json(result);
       }
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 401).json(result);
     });
 
-    // List authorized devices (Admin / devices.view)
+    // List authorized devices (Admin)
     router.get('/devices', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.getClinicDevices(token);
-      res.status(statusFor(result, 403)).json(result);
+      res.status(result.success ? 200 : 403).json(result);
     });
 
-    // Revoke device (Admin / devices.revoke)
+    // Revoke device (Admin)
     router.post('/devices/revoke', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.revokeDevice(token, req.body?.deviceId);
-      res.status(statusFor(result, 403)).json(result);
+      res.status(result.success ? 200 : 403).json(result);
     });
 
-    // Create user (Admin / users.create)
+    // Create user (Admin)
     router.post('/users/create', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.createUserAccount(token, req.body?.user, req.body?.password);
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 400).json(result);
     });
 
-    // Update user role & granular permissions (Admin)
-    router.post('/users/update-access', (req, res) => {
-      const authHeader = req.headers['authorization'] || '';
-      const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-      const result = this.updateUserAccess(token, req.body || {});
-      res.status(statusFor(result, 400)).json(result);
-    });
-
-    // Toggle user status (Admin / users.toggle_active)
+    // Toggle user status (Admin)
     router.post('/users/toggle-active', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.toggleUserActiveStatus(token, req.body?.userId, req.body?.isActive);
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 400).json(result);
     });
 
-    // Delete user (Admin / users.delete)
+    // Delete user (Admin)
     router.post('/users/delete', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.deleteUserAccount(token, req.body?.userId);
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 400).json(result);
     });
 
     // Change user password
@@ -3626,7 +2687,7 @@ class CentralBackend {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.changeUserPassword(token, req.body || {});
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 400).json(result);
     });
 
     // Admin reset employee password
@@ -3634,7 +2695,7 @@ class CentralBackend {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.adminResetEmployeePassword(token, req.body || {});
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 400).json(result);
     });
 
     // Complete forced password change
@@ -3642,7 +2703,7 @@ class CentralBackend {
       const authHeader = req.headers['authorization'] || '';
       const token = (req.body?.temporaryToken || req.body?.token || authHeader.replace(/^Bearer\s+/i, '')).trim();
       const result = this.completeForcedPasswordChange({ ...(req.body || {}), token });
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 400).json(result);
     });
 
     // Validate session
@@ -3650,7 +2711,7 @@ class CentralBackend {
       const authHeader = req.headers['authorization'] || '';
       const token = (req.body?.token || authHeader.replace(/^Bearer\s+/i, '')).trim();
       const result = this.validateSession(token);
-      res.status(result.valid ? 200 : (result.statusCode || 401)).json(result);
+      res.status(result.valid ? 200 : 401).json(result);
     });
 
     // Logout session
@@ -3661,21 +2722,21 @@ class CentralBackend {
       res.status(200).json(result);
     });
 
-    // Delete record (Tombstoning + RBAC)
+    // Delete record (Tombstoning)
     router.post('/records/delete', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const { tableName, recordId } = req.body || {};
       const result = this.deleteRecord(token, tableName, recordId);
-      res.status(statusFor(result, 400)).json(result);
+      res.status(result.success ? 200 : 400).json(result);
     });
 
-    // Security Audit Logs (Admin / audit.view)
+    // Security Audit Logs (Admin)
     router.get('/audit-logs', (req, res) => {
       const authHeader = req.headers['authorization'] || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
       const result = this.getAuditLogs(token, Number(req.query?.limit || 50));
-      res.status(statusFor(result, 403)).json(result);
+      res.status(result.success ? 200 : 403).json(result);
     });
 
     // Local-to-Central Migration Preview & Execution
@@ -3688,9 +2749,6 @@ class CentralBackend {
       const result = await this.executeLocalMigration(req.body || {});
       if (result.conflict) {
         return res.status(409).json(result);
-      }
-      if (result.forbidden) {
-        return res.status(result.statusCode || 403).json(result);
       }
       res.status(result.success ? 200 : 400).json(result);
     });
