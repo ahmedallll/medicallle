@@ -200,6 +200,7 @@ class SupabaseSyncClient {
     this.realtimeRetryTimer = null;
     this.realtimeRetryCount = 0;
     this.lastLocalPushAt = 0;
+    this._reconnectPromise = null;
 
     if (this.supabaseUrl && this.supabasePublishableKey) {
       this._sdk = createElectronSupabaseClient(
@@ -420,26 +421,99 @@ class SupabaseSyncClient {
 
     if (res.status >= 500) {
       const serverMsg = parsedJson?.error || text;
-      throw new Error(`Erreur serveur Supabase (${res.status})${serverMsg ? `: ${serverMsg}` : ''}`);
+      const serverErr = new Error(`Erreur serveur Supabase (${res.status})${serverMsg ? `: ${serverMsg}` : ''}`);
+      serverErr.statusCode = res.status;
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        serverErr.isNetworkError = true;
+      }
+      throw serverErr;
     }
 
     if (parsedJson !== null) {
+      if (
+        res.status >= 400 &&
+        typeof parsedJson === 'object' &&
+        !Array.isArray(parsedJson) &&
+        parsedJson.statusCode === undefined
+      ) {
+        parsedJson.statusCode = res.status;
+      }
       return parsedJson;
     }
-    return { success: false, error: text || `HTTP ${res.status}` };
+    return {
+      success: false,
+      statusCode: res.status >= 400 ? res.status : undefined,
+      error: text || `HTTP ${res.status}`,
+    };
   }
 
   _bindSession({ token, refreshToken, expiresAt, user, clinic }) {
+    const prevUser = this.currentSession?.user || null;
+    const prevClinic = this.currentSession?.clinic || null;
+    const resolvedClinic = clinic || prevClinic;
+    const resolvedUser = user
+      ? {
+          ...user,
+          clinicId: resolvedClinic?.id || user?.clinicId || prevUser?.clinicId || null,
+        }
+      : prevUser;
     this.currentSession = {
       token,
       refreshToken: refreshToken || null,
       expiresAt: expiresAt || null,
-      user,
-      clinic,
+      user: resolvedUser,
+      clinic: resolvedClinic,
     };
 
-    if (clinic?.id) {
-      this.startRealtimeSync(clinic.id, token, refreshToken).catch(() => {});
+    if (resolvedClinic?.id) {
+      this.startRealtimeSync(resolvedClinic.id, token, refreshToken).catch(() => {});
+    }
+  }
+
+  getSessionAttribution() {
+    const clinicId =
+      this.currentSession?.clinic?.id ||
+      this.currentSession?.user?.clinicId ||
+      null;
+    const actorMemberId = this.currentSession?.user?.id || null;
+    const actorRole = this.currentSession?.user?.role || null;
+    return {
+      clinicId: clinicId ? String(clinicId) : null,
+      actorMemberId: actorMemberId ? String(actorMemberId) : null,
+      actorRole: actorRole ? String(actorRole) : null,
+    };
+  }
+
+  isConnectivityError(err) {
+    if (!err) return false;
+    if (err.isNetworkError === true) return true;
+    const status = Number(err.statusCode || err.status || 0);
+    if (status === 502 || status === 503 || status === 504) return true;
+    if (status >= 400 && status < 500) return false;
+    const name = String(err.name || '');
+    const code = String(err.code || err.cause?.code || '');
+    const msg = String(err.message || err || '');
+    if (name === 'AbortError' || name === 'TimeoutError' || name === 'TypeError') return true;
+    if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH/i.test(code)) {
+      return true;
+    }
+    if (/Erreur serveur Supabase \(50[234]\)/i.test(msg)) return true;
+    return /fetch failed|network|failed to fetch|timed out|timeout|socket|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN/i.test(msg);
+  }
+
+  _syncSessionUserFromDatabase(databaseData) {
+    if (!databaseData || !Array.isArray(databaseData.users) || !this.currentSession?.user?.id) {
+      return;
+    }
+    const updatedUser = databaseData.users.find((u) => u && u.id === this.currentSession.user.id);
+    if (updatedUser) {
+      this.currentSession.user = {
+        ...this.currentSession.user,
+        role: updatedUser.role || this.currentSession.user.role,
+        customPermissions: updatedUser.customPermissions ?? this.currentSession.user.customPermissions ?? null,
+        permissions: updatedUser.permissions ?? this.currentSession.user.permissions ?? null,
+        isActive: updatedUser.isActive !== undefined ? updatedUser.isActive : this.currentSession.user.isActive,
+      };
     }
   }
 
@@ -827,13 +901,18 @@ class SupabaseSyncClient {
 
       if (res && res.success) {
         if (typeof this.localDatabase.getPendingSyncQueue === 'function') {
-          const queue = this.localDatabase.getPendingSyncQueue();
+          const attr = this.getSessionAttribution();
+          const queue = this.localDatabase.getPendingSyncQueue({
+            clinicId: attr.clinicId,
+            actorMemberId: attr.actorMemberId,
+          });
           for (const item of queue) {
             if (item.action === 'sync_up') {
               this.localDatabase.removePendingSyncItem?.(item.id);
             }
           }
         }
+        this._syncSessionUserFromDatabase(res.data || localSnapshot);
         return { ...res, success: true, synced: true, pendingSync: false };
       }
 
@@ -854,11 +933,15 @@ class SupabaseSyncClient {
       };
     } catch (err) {
       if (localSnapshot && typeof this.localDatabase.enqueuePendingSync === 'function') {
+        const attr = this.getSessionAttribution();
         this.localDatabase.enqueuePendingSync({
           action: 'sync_up',
           payload: localSnapshot,
           baseVersion,
           lastError: err.message,
+          clinicId: attr.clinicId,
+          actorMemberId: attr.actorMemberId,
+          actorRole: attr.actorRole,
         });
       }
       return {
@@ -870,18 +953,42 @@ class SupabaseSyncClient {
     }
   }
 
-  async flushPendingSync(token) {
+  async flushPendingSync(token, options = {}) {
     const effectiveToken = token || this.currentSession?.token;
     if (!effectiveToken || typeof this.localDatabase.getPendingSyncQueue !== 'function') {
-      return { success: true, flushedCount: 0, remainingCount: 0 };
+      return { success: true, flushedCount: 0, remainingCount: 0, rejectedItems: [] };
     }
 
-    const queue = this.localDatabase.getPendingSyncQueue();
+    const sessionAttr = this.getSessionAttribution();
+    const targetClinicId = options.clinicId !== undefined ? options.clinicId : sessionAttr.clinicId;
+    const targetActorId = options.actorMemberId !== undefined ? options.actorMemberId : sessionAttr.actorMemberId;
+
+    if (
+      typeof this.localDatabase.hasForeignPendingSync === 'function' &&
+      this.localDatabase.hasForeignPendingSync(targetClinicId, targetActorId)
+    ) {
+      return {
+        success: false,
+        crossEmployeeBlocked: true,
+        error:
+          'Des modifications hors ligne appartiennent à un autre employé ou une autre clinique. Reconnectez-vous avec le compte auteur pour synchroniser en toute sécurité.',
+        flushedCount: 0,
+        remainingCount: this.localDatabase.getPendingSyncQueue().length,
+        rejectedItems: [],
+      };
+    }
+
+    const queue = this.localDatabase.getPendingSyncQueue({
+      status: 'pending',
+      clinicId: targetClinicId,
+      actorMemberId: targetActorId,
+    });
     if (!queue || queue.length === 0) {
-      return { success: true, flushedCount: 0, remainingCount: 0 };
+      return { success: true, flushedCount: 0, remainingCount: 0, rejectedItems: [] };
     }
 
     let flushedCount = 0;
+    const rejectedItems = [];
 
     for (const item of queue) {
       try {
@@ -891,23 +998,38 @@ class SupabaseSyncClient {
             this.localDatabase.removePendingSyncItem?.(item.id);
             flushedCount++;
           } else {
-            if (res?.isRevoked || /session|révoqu|invalide/i.test(String(res?.error || ''))) {
+            const isRevoked = Boolean(res?.isRevoked);
+            const isAuth = isRevoked || /session|révoqu|invalide|expir/i.test(String(res?.error || ''));
+            if (isAuth) {
               return {
                 success: false,
-                isRevoked: Boolean(res?.isRevoked),
+                isRevoked,
                 authExpired: true,
                 error: res?.error,
                 flushedCount,
                 remainingCount: this.localDatabase.getPendingSyncQueue().length,
+                rejectedItems,
               };
             }
-            this.localDatabase.removePendingSyncItem?.(item.id);
+            const reason = res?.error || 'Suppression refusée par le serveur Supabase.';
+            if (typeof this.localDatabase.markPendingSyncRejected === 'function') {
+              this.localDatabase.markPendingSyncRejected(item.id, reason);
+            } else {
+              this.localDatabase.markPendingSyncAttempt?.(item.id, reason);
+            }
+            rejectedItems.push({
+              id: item.id,
+              action: item.action,
+              tableName: item.tableName,
+              recordId: item.recordId,
+              reason,
+            });
           }
         } else if (item.action === 'sync_up') {
           const remoteRes = await this.makeRequest('/data', 'GET', null, effectiveToken);
           if (!remoteRes || !remoteRes.success || !remoteRes.data) {
             const isRevoked = Boolean(remoteRes?.isRevoked);
-            const isAuth = isRevoked || /session|révoqu|invalide/i.test(String(remoteRes?.error || ''));
+            const isAuth = isRevoked || /session|révoqu|invalide|expir/i.test(String(remoteRes?.error || ''));
             return {
               success: false,
               isRevoked,
@@ -915,12 +1037,19 @@ class SupabaseSyncClient {
               error: remoteRes?.error || "Impossible de récupérer l'état central.",
               flushedCount,
               remainingCount: this.localDatabase.getPendingSyncQueue().length,
+              rejectedItems,
             };
           }
 
-          const merged = this.mergeRemoteWithLocalSnapshot(
+          const currentLocalRes = this.localDatabase.getDatabase?.();
+          const currentLocal = currentLocalRes?.success ? currentLocalRes.data : null;
+          const localCandidate = currentLocal
+            ? this.mergeRemoteWithLocalSnapshot(currentLocal, item.payload, [])
+            : item.payload;
+
+          let merged = this.mergeRemoteWithLocalSnapshot(
             remoteRes.data,
-            item.payload,
+            localCandidate,
             remoteRes.deletedRecords || []
           );
           if (
@@ -929,12 +1058,11 @@ class SupabaseSyncClient {
           ) {
             this.localDatabase.purgeRecordsFromLocalDb(remoteRes.deletedRecords);
           }
-          this.localDatabase.saveDatabase(merged);
           if (Number.isInteger(remoteRes.version)) {
             this.setCentralSyncVersion(remoteRes.version);
           }
 
-          const pushRes = await this.makeRequest(
+          let pushRes = await this.makeRequest(
             '/data/sync',
             'POST',
             {
@@ -945,23 +1073,66 @@ class SupabaseSyncClient {
             effectiveToken
           );
 
-          if (pushRes && pushRes.success) {
-            if (pushRes.data) {
-              this.localDatabase.saveDatabase(pushRes.data);
+          if (pushRes && pushRes.conflict) {
+            const retryRemote = await this.makeRequest('/data', 'GET', null, effectiveToken);
+            if (retryRemote && retryRemote.success && retryRemote.data) {
+              merged = this.mergeRemoteWithLocalSnapshot(
+                retryRemote.data,
+                localCandidate,
+                retryRemote.deletedRecords || []
+              );
+              if (Number.isInteger(retryRemote.version)) {
+                this.setCentralSyncVersion(retryRemote.version);
+              }
+              pushRes = await this.makeRequest(
+                '/data/sync',
+                'POST',
+                {
+                  databaseData: merged,
+                  baseVersion: retryRemote.version,
+                  deletedRecords: [],
+                },
+                effectiveToken
+              );
             }
+          }
+
+          if (pushRes && pushRes.success) {
+            const authoritative = pushRes.data || merged;
+            this.localDatabase.saveDatabase(authoritative);
+            this._syncSessionUserFromDatabase(authoritative);
             if (Number.isInteger(pushRes.version)) {
               this.setCentralSyncVersion(pushRes.version);
             }
             this.localDatabase.removePendingSyncItem?.(item.id);
             flushedCount++;
           } else {
-            return {
-              success: false,
-              isRevoked: Boolean(pushRes?.isRevoked),
-              error: pushRes?.error || "Échec d'envoi de la synchronisation en attente.",
-              flushedCount,
-              remainingCount: this.localDatabase.getPendingSyncQueue().length,
-            };
+            const isRevoked = Boolean(pushRes?.isRevoked);
+            const isAuth = isRevoked || /session|révoqu|invalide|expir/i.test(String(pushRes?.error || ''));
+            if (isAuth) {
+              return {
+                success: false,
+                isRevoked,
+                authExpired: true,
+                error: pushRes?.error || "Session expirée lors de l'envoi des modifications.",
+                flushedCount,
+                remainingCount: this.localDatabase.getPendingSyncQueue().length,
+                rejectedItems,
+              };
+            }
+            const reason = pushRes?.error || "Échec d'envoi de la synchronisation en attente.";
+            if (typeof this.localDatabase.markPendingSyncRejected === 'function') {
+              this.localDatabase.markPendingSyncRejected(item.id, reason);
+            } else {
+              this.localDatabase.markPendingSyncAttempt?.(item.id, reason);
+            }
+            rejectedItems.push({
+              id: item.id,
+              action: item.action,
+              tableName: item.tableName,
+              recordId: item.recordId,
+              reason,
+            });
           }
         }
       } catch (err) {
@@ -972,14 +1143,19 @@ class SupabaseSyncClient {
           error: err.message,
           flushedCount,
           remainingCount: this.localDatabase.getPendingSyncQueue().length,
+          rejectedItems,
         };
       }
     }
 
+    const remaining = this.localDatabase.getPendingSyncQueue().length;
     return {
-      success: true,
+      success: rejectedItems.length === 0,
       flushedCount,
-      remainingCount: this.localDatabase.getPendingSyncQueue().length,
+      remainingCount: remaining,
+      rejectedItems,
+      partialRejection: rejectedItems.length > 0,
+      error: rejectedItems.length > 0 ? rejectedItems[0].reason : undefined,
     };
   }
 
@@ -991,7 +1167,7 @@ class SupabaseSyncClient {
       const pending = this.localDatabase.getPendingSyncQueue();
       if (pending.length > 0) {
         const flushRes = await this.flushPendingSync(effectiveToken);
-        if (!flushRes.success && (flushRes.isRevoked || flushRes.authExpired)) {
+        if (!flushRes.success && (flushRes.isRevoked || flushRes.authExpired || flushRes.crossEmployeeBlocked)) {
           return flushRes;
         }
       }
@@ -999,6 +1175,13 @@ class SupabaseSyncClient {
 
     const res = await this.makeRequest('/data', 'GET', null, effectiveToken);
     if (res.success) {
+      const remainingPending =
+        typeof this.localDatabase.getPendingSyncQueue === 'function'
+          ? this.localDatabase.getPendingSyncQueue()
+          : [];
+      const localBefore = this.localDatabase.getDatabase?.();
+      const localSnapshot = localBefore?.success ? localBefore.data : null;
+
       if (
         Array.isArray(res.deletedRecords) &&
         typeof this.localDatabase.purgeRecordsFromLocalDb === 'function'
@@ -1006,13 +1189,323 @@ class SupabaseSyncClient {
         this.localDatabase.purgeRecordsFromLocalDb(res.deletedRecords);
       }
       if (res.data) {
-        this.localDatabase.saveDatabase(res.data);
+        const nextDb =
+          remainingPending.length > 0 && localSnapshot
+            ? this.mergeRemoteWithLocalSnapshot(res.data, localSnapshot, res.deletedRecords || [])
+            : res.data;
+        this.localDatabase.saveDatabase(nextDb);
+        this._syncSessionUserFromDatabase(nextDb);
       }
       if (Number.isInteger(res.version)) {
         this.setCentralSyncVersion(res.version);
       }
     }
     return res;
+  }
+
+  /**
+   * Phase 1 Reconnect & Sync Orchestrator (Strict 6-step sequence):
+   * 1. Detect connectivity
+   * 2. Validate active Supabase session
+   * 3. Verify device & clinic license (when verifyLicenseFn provided)
+   * 4. Download remote changes safely (never overwriting local pending edits)
+   * 5. Merge & flush pending local changes safely (strictly actor-isolated)
+   * 6. Return unified status for UI + local sync state
+   */
+  async reconnectAndSync(token = null, options = {}) {
+    if (this._reconnectPromise) {
+      return this._reconnectPromise;
+    }
+
+    const run = async () => {
+      const effectiveToken = token || this.currentSession?.token;
+      const attr = this.getSessionAttribution();
+      const readQueueSummary = () => {
+        if (typeof this.localDatabase.getPendingSyncSummary === 'function') {
+          return this.localDatabase.getPendingSyncSummary(attr.clinicId, attr.actorMemberId);
+        }
+        const pending =
+          typeof this.localDatabase.getPendingSyncQueue === 'function'
+            ? this.localDatabase.getPendingSyncQueue()
+            : [];
+        return {
+          pendingCount: pending.length,
+          rejectedCount: 0,
+          hasForeignPending: false,
+          pendingItems: pending,
+          rejectedItems: [],
+        };
+      };
+
+      if (!effectiveToken) {
+        const summary = readQueueSummary();
+        if (options && options.isOfflineSession) {
+          try {
+            const health = await this.checkHealth();
+            if (health && (health.status === 'ok' || health.success)) {
+              return {
+                success: false,
+                online: true,
+                authMode: 'offline',
+                isOfflineSession: true,
+                reauthRequired: true,
+                status: 'reauth_required',
+                error: 'Reconnexion requise pour synchroniser.',
+                ...summary,
+              };
+            }
+          } catch {}
+          return {
+            success: false,
+            online: false,
+            authMode: 'offline',
+            isOfflineSession: true,
+            reauthRequired: false,
+            status: 'offline',
+            error: 'Mode hors ligne actif.',
+            ...summary,
+          };
+        }
+        return {
+          success: false,
+          online: false,
+          reauthRequired: true,
+          status: 'reauth_required',
+          error: 'Session requise pour synchroniser.',
+          ...summary,
+        };
+      }
+
+      // Step 1: Detect online connectivity
+      try {
+        const health = await this.checkHealth();
+        if (!health || (health.status !== 'ok' && !health.success)) {
+          const summary = readQueueSummary();
+          return {
+            success: false,
+            online: false,
+            status: 'offline',
+            error: health?.error || 'Serveur Supabase inaccessible.',
+            ...summary,
+          };
+        }
+      } catch (err) {
+        const summary = readQueueSummary();
+        return {
+          success: false,
+          online: false,
+          isNetworkError: true,
+          status: 'offline',
+          error: err?.message || 'Hors ligne',
+          ...summary,
+        };
+      }
+
+      // Step 2: Validate existing Supabase session
+      let valRes;
+      try {
+        valRes = await this.validateSession(effectiveToken);
+      } catch (err) {
+        const summary = readQueueSummary();
+        return {
+          success: false,
+          online: !this.isConnectivityError(err),
+          isNetworkError: this.isConnectivityError(err),
+          status: this.isConnectivityError(err) ? 'offline' : 'reauth_required',
+          error: err?.message || 'Erreur lors de la validation de session.',
+          ...summary,
+        };
+      }
+
+      if (!valRes || !valRes.valid) {
+        const isRevoked = Boolean(valRes?.isRevoked);
+        const summary = readQueueSummary();
+        return {
+          success: false,
+          online: true,
+          isRevoked,
+          authExpired: !isRevoked,
+          reauthRequired: true,
+          status: isRevoked ? 'revoked' : 'reauth_required',
+          error:
+            valRes?.error ||
+            (isRevoked
+              ? 'Ce poste ou cette session a été révoqué.'
+              : 'Session expirée. Reconnexion requise.'),
+          ...summary,
+        };
+      }
+
+      if (valRes.session?.user || valRes.user || valRes.clinic) {
+        this._bindSession({
+          token: effectiveToken,
+          refreshToken: this.currentSession?.refreshToken || null,
+          expiresAt: this.currentSession?.expiresAt || null,
+          user: valRes.user || valRes.session?.user || this.currentSession?.user,
+          clinic: valRes.clinic || valRes.session?.clinic || this.currentSession?.clinic,
+        });
+      }
+
+      // Step 3: Verify device & clinic license
+      if (typeof options.verifyLicenseFn === 'function') {
+        try {
+          const licRes = await options.verifyLicenseFn();
+          if (!licRes || !licRes.valid) {
+            const summary = readQueueSummary();
+            return {
+              success: false,
+              online: !licRes?.isUnavailable,
+              isRevoked: Boolean(licRes?.isRevoked),
+              reauthRequired: Boolean(licRes?.isRevoked || licRes?.isOfflineGraceExpired),
+              status: licRes?.isUnavailable
+                ? 'offline'
+                : licRes?.isRevoked
+                ? 'revoked'
+                : 'reauth_required',
+              error: licRes?.error || 'Vérification de licence échouée.',
+              ...summary,
+            };
+          }
+        } catch (err) {
+          const summary = readQueueSummary();
+          return {
+            success: false,
+            online: !this.isConnectivityError(err),
+            status: this.isConnectivityError(err) ? 'offline' : 'reauth_required',
+            error: err?.message || 'Erreur de vérification de licence.',
+            ...summary,
+          };
+        }
+      }
+
+      // Step 4: Download remote changes safely (never discard unsynced local edits)
+      let remoteRes;
+      try {
+        remoteRes = await this.makeRequest('/data', 'GET', null, effectiveToken);
+      } catch (err) {
+        const summary = readQueueSummary();
+        return {
+          success: false,
+          online: !this.isConnectivityError(err),
+          isNetworkError: this.isConnectivityError(err),
+          status: this.isConnectivityError(err) ? 'offline' : 'reauth_required',
+          error: err?.message || 'Impossible de télécharger les données distantes.',
+          ...summary,
+        };
+      }
+
+      if (!remoteRes || !remoteRes.success) {
+        const isRevoked = Boolean(remoteRes?.isRevoked);
+        const isAuth = isRevoked || /session|révoqu|invalide|expir/i.test(String(remoteRes?.error || ''));
+        const summary = readQueueSummary();
+        return {
+          success: false,
+          online: true,
+          isRevoked,
+          authExpired: isAuth,
+          reauthRequired: isAuth,
+          status: isRevoked ? 'revoked' : isAuth ? 'reauth_required' : 'online',
+          error: remoteRes?.error || 'Erreur lors du téléchargement des données.',
+          ...summary,
+        };
+      }
+
+      const preFlushSummary = readQueueSummary();
+      const localBeforeRes = this.localDatabase.getDatabase?.();
+      const localSnapshot = localBeforeRes?.success ? localBeforeRes.data : null;
+
+      if (
+        Array.isArray(remoteRes.deletedRecords) &&
+        typeof this.localDatabase.purgeRecordsFromLocalDb === 'function'
+      ) {
+        this.localDatabase.purgeRecordsFromLocalDb(remoteRes.deletedRecords);
+      }
+
+      if (remoteRes.data) {
+        const safePulled =
+          preFlushSummary.pendingCount > 0 && localSnapshot
+            ? this.mergeRemoteWithLocalSnapshot(
+                remoteRes.data,
+                localSnapshot,
+                remoteRes.deletedRecords || []
+              )
+            : remoteRes.data;
+        this.localDatabase.saveDatabase(safePulled);
+        this._syncSessionUserFromDatabase(safePulled);
+      }
+      if (Number.isInteger(remoteRes.version)) {
+        this.setCentralSyncVersion(remoteRes.version);
+      }
+
+      // Step 5: Merge & flush pending local changes safely (strictly isolated by clinicId + actorMemberId)
+      let flushedCount = 0;
+      let flushError = null;
+      let crossEmployeeBlocked = false;
+      if (preFlushSummary.pendingCount > 0) {
+        const flushRes = await this.flushPendingSync(effectiveToken, {
+          clinicId: attr.clinicId,
+          actorMemberId: attr.actorMemberId,
+        });
+        flushedCount = flushRes.flushedCount || 0;
+        if (flushRes.isRevoked || flushRes.authExpired) {
+          const summary = readQueueSummary();
+          return {
+            success: false,
+            online: true,
+            isRevoked: Boolean(flushRes.isRevoked),
+            authExpired: true,
+            reauthRequired: true,
+            status: flushRes.isRevoked ? 'revoked' : 'reauth_required',
+            error: flushRes.error,
+            flushedCount,
+            ...summary,
+          };
+        }
+        if (flushRes.isNetworkError) {
+          const summary = readQueueSummary();
+          return {
+            success: false,
+            online: false,
+            isNetworkError: true,
+            status: 'offline',
+            error: flushRes.error,
+            flushedCount,
+            ...summary,
+          };
+        }
+        if (flushRes.crossEmployeeBlocked) {
+          crossEmployeeBlocked = true;
+          flushError = flushRes.error;
+        } else if (flushRes.error) {
+          flushError = flushRes.error;
+        }
+      }
+
+      // Step 6: Compute final sync status
+      const finalSummary = readQueueSummary();
+      const finalVersion = this.getCentralSyncVersion();
+      const status = finalSummary.rejectedCount > 0
+        ? 'partial_rejection'
+        : crossEmployeeBlocked
+        ? 'cross_employee_pending'
+        : 'online';
+
+      return {
+        success: !crossEmployeeBlocked && finalSummary.rejectedCount === 0,
+        online: true,
+        status,
+        flushedCount,
+        crossEmployeeBlocked,
+        error: flushError || undefined,
+        version: finalVersion,
+        ...finalSummary,
+      };
+    };
+
+    this._reconnectPromise = run().finally(() => {
+      this._reconnectPromise = null;
+    });
+    return this._reconnectPromise;
   }
 
   async deleteRecord(token, tableName, recordId) {

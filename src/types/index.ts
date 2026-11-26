@@ -158,6 +158,7 @@ export interface Prescription {
   items: PrescriptionItem[];
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -181,6 +182,7 @@ export interface Medication {
   packaging?: string; // Conditionnement (e.g. "Boîte de 8")
   notes?: string;
   isFavorite?: boolean;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -214,6 +216,7 @@ export interface Appointment {
   status: AppointmentStatus;
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -243,6 +246,7 @@ export interface WaitingQueueEntry {
   completedAt?: string;
   priority: WaitingPriority;
   notes?: string;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -296,6 +300,7 @@ export interface MedicalDocument {
     requestedOpinion?: string;
   };
   createdAt: string;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -309,6 +314,7 @@ export interface MedicalAct {
   defaultPrice: number; // in DA
   category: 'CONSULTATION' | 'DIAGNOSTIC' | 'SOIN' | 'AUTRE';
   description?: string;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -361,6 +367,7 @@ export interface BillingRecord {
   paymentTransactions?: PaymentTransaction[];
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -380,6 +387,7 @@ export interface InternalMessage {
   urgency?: 'LOW' | 'NORMAL' | 'URGENT';
   isRead: boolean;
   readAt?: string;
+  updatedAt?: string;
   archived?: boolean;
   archivedAt?: string;
   archivedBy?: string;
@@ -507,6 +515,7 @@ export interface PatientVitalEntry {
   notes?: string;
   source: 'CONSULTATION' | 'STANDALONE';
   createdAt: string;
+  updatedAt?: string;
 }
 
 /** Reusable Clinical and Report Templates */
@@ -546,6 +555,7 @@ export interface LabAnalysisItem {
   defaultUnit?: string;
   normalRange?: string;
   fastingRequired?: boolean;
+  updatedAt?: string;
 }
 
 export interface LabPanel {
@@ -554,6 +564,7 @@ export interface LabPanel {
   description?: string;
   testIds: string[];
   isDefault?: boolean;
+  updatedAt?: string;
 }
 
 /** Medical Imaging & Document Attachments */

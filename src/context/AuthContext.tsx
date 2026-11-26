@@ -35,20 +35,29 @@ interface AuthContextType {
   canAccessModule: (module: string) => boolean;
   isAuthenticated: boolean;
   isLocked: boolean;
+  isOfflineSession: boolean;
+  authMode: 'online' | 'offline' | 'local';
   isSetupComplete: boolean;
   isCheckingSetup: boolean;
   forcedPasswordChangeState: ForcedPasswordChangeState | null;
-  login: (username: string, password: string) => Promise<{ success: boolean; mustChangePassword?: boolean; temporaryToken?: string; error?: string; message?: string }>;
+  login: (username: string, password: string) => Promise<{ success: boolean; mustChangePassword?: boolean; temporaryToken?: string; isOfflineSession?: boolean; authMode?: 'online' | 'offline' | 'local'; offlineExpiresAt?: string | null; offlineExpired?: boolean; rateLimited?: boolean; error?: string; message?: string }>;
   applyAuthResult: (res: {
     success: boolean;
     mustChangePassword?: boolean;
     temporaryToken?: string;
     token?: string;
+    authMode?: 'online' | 'offline' | 'local';
+    isOfflineSession?: boolean;
+    offlineSessionId?: string;
+    offlineExpiresAt?: string | null;
+    lastOnlineAuthAt?: string | null;
+    offlineExpired?: boolean;
+    rateLimited?: boolean;
     message?: string;
     session?: UserSession;
     user?: UserAccount;
     error?: string;
-  }, fallbackUsername?: string) => { success: boolean; mustChangePassword?: boolean; temporaryToken?: string; error?: string; message?: string };
+  }, fallbackUsername?: string) => { success: boolean; mustChangePassword?: boolean; temporaryToken?: string; isOfflineSession?: boolean; authMode?: 'online' | 'offline' | 'local'; offlineExpiresAt?: string | null; offlineExpired?: boolean; rateLimited?: boolean; error?: string; message?: string };
   logout: () => Promise<void>;
   lockSession: () => Promise<void>;
   unlockSession: (password: string) => Promise<{ success: boolean; error?: string }>;
@@ -120,6 +129,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         mustChangePassword?: boolean;
         temporaryToken?: string;
         token?: string;
+        authMode?: 'online' | 'offline' | 'local';
+        isOfflineSession?: boolean;
+        offlineSessionId?: string;
+        offlineExpiresAt?: string | null;
+        lastOnlineAuthAt?: string | null;
+        offlineExpired?: boolean;
+        rateLimited?: boolean;
         message?: string;
         session?: UserSession;
         user?: UserAccount;
@@ -169,8 +185,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (res.session) {
+          const isOfflineSess = Boolean(res.isOfflineSession || res.session.isOfflineSession);
+          const resolvedMode =
+            res.authMode ||
+            res.session.authMode ||
+            (isOfflineSess ? 'offline' : 'online');
           const normalizedSession: UserSession = {
             ...res.session,
+            authMode: resolvedMode,
+            isOfflineSession: isOfflineSess,
+            offlineSessionId: res.offlineSessionId || res.session.offlineSessionId,
+            offlineExpiresAt: res.offlineExpiresAt ?? res.session.offlineExpiresAt ?? null,
+            lastOnlineAuthAt: res.lastOnlineAuthAt ?? res.session.lastOnlineAuthAt ?? null,
             role: effectiveRole,
             customPermissions: effectiveCustom,
             permissions: effectivePerms,
@@ -178,10 +204,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setSession(normalizedSession);
           setCurrentUser(userObj);
           setForcedPasswordChangeState(null);
-          return { success: true };
+          return {
+            success: true,
+            isOfflineSession: isOfflineSess,
+            authMode: resolvedMode,
+            offlineExpiresAt: normalizedSession.offlineExpiresAt,
+          };
         }
       }
-      return { success: false, error: res.error || 'Identifiants incorrects.' };
+      return {
+        success: false,
+        offlineExpired: res.offlineExpired,
+        rateLimited: res.rateLimited,
+        error: res.error || 'Identifiants incorrects.',
+      };
     },
     []
   );
@@ -320,8 +356,72 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!session) return { success: false, error: 'Aucune session active.' };
     const res = await AuthService.unlockSession(session.token, password);
     if (res.success) {
-      setSession((prev) => (prev ? { ...prev, isLocked: false } : null));
+      const updatedRole = res.session?.role
+        ? normalizeUserRole(res.session.role, session.role)
+        : session.role;
+      const updatedCustom =
+        res.session?.customPermissions !== undefined
+          ? normalizeCustomPermissions(updatedRole, res.session.customPermissions)
+          : session.customPermissions ?? null;
+      const updatedPerms = resolvePermissions(
+        updatedRole,
+        res.session?.permissions ?? updatedCustom
+      );
+      setSession((prev) => {
+        if (!prev) return null;
+        const unlockedOffline =
+          res.isOfflineSession !== undefined
+            ? Boolean(res.isOfflineSession)
+            : Boolean(res.session?.isOfflineSession ?? prev.isOfflineSession);
+        const unlockedMode =
+          res.authMode ||
+          res.session?.authMode ||
+          (unlockedOffline ? 'offline' : 'online');
+        const nextSession: UserSession = {
+          ...prev,
+          ...(res.session || {}),
+          token: res.token || res.session?.token || prev.token,
+          authMode: unlockedMode,
+          isOfflineSession: unlockedOffline,
+          offlineSessionId: unlockedOffline
+            ? res.offlineSessionId || res.session?.offlineSessionId || prev.offlineSessionId
+            : undefined,
+          offlineExpiresAt: unlockedOffline
+            ? res.offlineExpiresAt ?? res.session?.offlineExpiresAt ?? prev.offlineExpiresAt ?? null
+            : null,
+          role: updatedRole,
+          customPermissions: updatedCustom,
+          permissions: updatedPerms,
+          isLocked: false,
+        };
+        try {
+          if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('mediflow_dz_session_v1')) {
+            sessionStorage.setItem('mediflow_dz_session_v1', JSON.stringify(nextSession));
+          }
+        } catch {}
+        return nextSession;
+      });
+      if (res.user) {
+        setCurrentUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...res.user,
+                role: updatedRole,
+                customPermissions: updatedCustom,
+                permissions: updatedPerms,
+              }
+            : prev
+        );
+      }
       return { success: true };
+    }
+    if (res.isRevoked && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('mediflow_auth_revoked', {
+          detail: { isRevoked: true, error: res.error },
+        })
+      );
     }
     return { success: false, error: res.error || 'Mot de passe incorrect.' };
   };
@@ -382,6 +482,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     canAccessModule,
     isAuthenticated: Boolean(session && !session.isLocked && !forcedPasswordChangeState),
     isLocked: Boolean(session?.isLocked),
+    isOfflineSession: Boolean(session?.isOfflineSession || session?.authMode === 'offline'),
+    authMode: session?.authMode || (session?.isOfflineSession ? 'offline' : 'online'),
     isSetupComplete,
     isCheckingSetup,
     forcedPasswordChangeState,

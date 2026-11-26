@@ -84,17 +84,67 @@ export interface LicenseVerifyResult {
   clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName: string };
 }
 
+export interface SyncRejectedItem {
+  id: number;
+  action: string;
+  tableName?: string | null;
+  recordId?: string | null;
+  reason?: string | null;
+  createdAt: string;
+}
+
+export interface SyncStatusSnapshot {
+  success: boolean;
+  mode: 'local' | 'remote';
+  provider?: 'local' | 'express' | 'supabase';
+  isRemote: boolean;
+  backendUrl?: string | null;
+  backendHostname?: string | null;
+  supabaseUrl?: string | null;
+  supabaseHostname?: string | null;
+  configSource?: string | null;
+  isExplicitOverride?: boolean;
+  overrideReason?: string | null;
+  configError?: string | null;
+  status:
+    | 'local'
+    | 'online'
+    | 'offline'
+    | 'pending'
+    | 'syncing'
+    | 'reauth_required'
+    | 'revoked'
+    | 'cross_employee_pending'
+    | 'partial_rejection';
+  online: boolean;
+  isSyncing: boolean;
+  pendingCount: number;
+  rejectedCount: number;
+  hasForeignPending: boolean;
+  rejectedItems: SyncRejectedItem[];
+  items: any[];
+  lastSyncAt: string | null;
+  lastError: string | null;
+  isRevoked: boolean;
+  reauthRequired: boolean;
+  reauthRequiredForSync?: boolean;
+  authMode?: 'online' | 'offline' | 'local';
+  isOfflineSession?: boolean;
+  offlineExpiresAt?: string | null;
+  offlineStorageAvailable?: boolean;
+}
+
 export interface ElectronAPI {
   isElectron: boolean;
   initDatabase: () => Promise<{ success: boolean; isEmpty?: boolean; isNewDatabase?: boolean; error?: string }>;
   getDatabase: () => Promise<{ success: boolean; data?: DatabaseSchema; isRevoked?: boolean; authExpired?: boolean; syncWarning?: string; error?: string }>;
-  saveDatabase: (db: DatabaseSchema) => Promise<{ success: boolean; synced?: boolean; pendingSync?: boolean; syncError?: string; isRevoked?: boolean; authExpired?: boolean; version?: number; error?: string }>;
+  saveDatabase: (db: DatabaseSchema) => Promise<{ success: boolean; synced?: boolean; pendingSync?: boolean; isOfflineSession?: boolean; syncError?: string; isRevoked?: boolean; authExpired?: boolean; version?: number; error?: string }>;
   exportBackup: () => Promise<{ success: boolean; data?: string; error?: string }>;
   restoreBackup: (jsonString: string) => Promise<{ success: boolean; data?: DatabaseSchema; error?: string }>;
   getDatabaseHealth: () => Promise<{ success: boolean; health?: ElectronDatabaseHealth; error?: string }>;
-  archiveRecord: (module: string, id: string, userId?: string, reason?: string) => Promise<{ success: boolean; data?: any; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
-  restoreRecord: (module: string, id: string, userId?: string) => Promise<{ success: boolean; data?: any; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
-  permanentDeleteRecord: (module: string, id: string, userRole?: string) => Promise<{ success: boolean; synced?: boolean; pendingSync?: boolean; isRevoked?: boolean; error?: string }>;
+  archiveRecord: (module: string, id: string, userId?: string, reason?: string) => Promise<{ success: boolean; data?: any; synced?: boolean; pendingSync?: boolean; isOfflineSession?: boolean; syncError?: string; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
+  restoreRecord: (module: string, id: string, userId?: string) => Promise<{ success: boolean; data?: any; synced?: boolean; pendingSync?: boolean; isOfflineSession?: boolean; syncError?: string; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
+  permanentDeleteRecord: (module: string, id: string, userRole?: string) => Promise<{ success: boolean; synced?: boolean; pendingSync?: boolean; isOfflineSession?: boolean; syncError?: string; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
   canDeleteRecord: (module: string, id: string) => Promise<{ canDelete: boolean; reason?: string }>;
   getArchivedRecords: (moduleName?: string) => Promise<{ success: boolean; results?: any[]; error?: string }>;
   exportRawRecovery: () => Promise<{ success: boolean; data?: string; error?: string }>;
@@ -223,23 +273,45 @@ export interface ElectronAPI {
     status?: string;
     error?: string;
   }>;
-  getClinicSyncStatus?: () => Promise<{
+  getClinicSyncStatus?: () => Promise<SyncStatusSnapshot>;
+  flushPendingSync?: () => Promise<{
     success: boolean;
-    mode: 'local' | 'remote';
-    provider?: 'local' | 'express' | 'supabase';
-    isRemote: boolean;
-    backendUrl?: string | null;
-    backendHostname?: string | null;
-    supabaseUrl?: string | null;
-    supabaseHostname?: string | null;
-    configSource?: string | null;
-    isExplicitOverride?: boolean;
-    overrideReason?: string | null;
-    configError?: string | null;
-    pendingCount: number;
-    items: any[];
+    flushedCount?: number;
+    remainingCount?: number;
+    rejectedCount?: number;
+    rejectedItems?: SyncRejectedItem[];
+    crossEmployeeBlocked?: boolean;
+    isRevoked?: boolean;
+    authExpired?: boolean;
+    reauthRequired?: boolean;
+    isOfflineSession?: boolean;
+    isOffline?: boolean;
+    status?: SyncStatusSnapshot;
+    error?: string;
   }>;
-  flushPendingSync?: () => Promise<{ success: boolean; flushedCount?: number; remainingCount?: number; isRevoked?: boolean; authExpired?: boolean; error?: string }>;
+  reconnectAndSync?: () => Promise<{
+    success: boolean;
+    flushedCount?: number;
+    remainingCount?: number;
+    rejectedCount?: number;
+    rejectedItems?: SyncRejectedItem[];
+    crossEmployeeBlocked?: boolean;
+    isRevoked?: boolean;
+    authExpired?: boolean;
+    reauthRequired?: boolean;
+    reauthRequiredForSync?: boolean;
+    isOfflineSession?: boolean;
+    authMode?: 'online' | 'offline' | 'local';
+    isOffline?: boolean;
+    version?: number;
+    status?: SyncStatusSnapshot;
+    error?: string;
+  }>;
+  dismissRejectedSyncItem?: (id: number) => Promise<{
+    success: boolean;
+    status?: SyncStatusSnapshot;
+    error?: string;
+  }>;
   uploadMedicalAttachment?: (payload: {
     patientId: string;
     attachmentId: string;
@@ -334,16 +406,17 @@ export interface ElectronAPI {
     version?: number;
     error?: string;
   }>;
-  onRemoteSyncUpdate?: (callback: (data: { type: 'clinic_data' | 'device_revoked'; version?: number; deviceId?: string }) => void) => () => void;
+  onRemoteSyncUpdate?: (callback: (data: { type: 'clinic_data' | 'device_revoked'; version?: number; deviceId?: string; error?: string }) => void) => () => void;
+  onSyncStatusChange?: (callback: (data: SyncStatusSnapshot) => void) => () => void;
 
   // Authentication & Password Recovery methods
   checkSetupStatus?: () => Promise<{ isInitialized: boolean; isSetupComplete: boolean; userCount: number; credCount?: number }>;
   setupInitialCabinet?: (payload: any) => Promise<{ success: boolean; sessionToken?: string; user?: any; emergencyRecoveryCode?: string; error?: string }>;
-  login?: (username: string, password: string) => Promise<{ success: boolean; token?: string; temporaryToken?: string; mustChangePassword?: boolean; session?: any; user?: any; error?: string; message?: string }>;
-  validateSession?: (token: string) => Promise<{ valid: boolean; session?: any; expired?: boolean }>;
+  login?: (username: string, password: string) => Promise<{ success: boolean; authMode?: 'online' | 'offline' | 'local'; isOfflineSession?: boolean; offlineSessionId?: string; offlineExpiresAt?: string | null; lastOnlineAuthAt?: string | null; offlineExpired?: boolean; rateLimited?: boolean; offlineErrorCode?: string; token?: string; temporaryToken?: string; mustChangePassword?: boolean; session?: any; user?: any; error?: string; message?: string }>;
+  validateSession?: (token: string) => Promise<{ valid: boolean; authMode?: 'online' | 'offline' | 'local'; isOfflineSession?: boolean; offlineSessionId?: string; offlineExpiresAt?: string | null; offlineExpired?: boolean; isRevoked?: boolean; session?: any; expired?: boolean; error?: string }>;
   logout?: (token: string) => Promise<{ success: boolean }>;
   lockSession?: (token: string) => Promise<{ success: boolean; error?: string }>;
-  unlockSession?: (token: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  unlockSession?: (token: string, password: string) => Promise<{ success: boolean; authMode?: 'online' | 'offline' | 'local'; isOfflineSession?: boolean; offlineSessionId?: string; offlineExpiresAt?: string | null; offlineExpired?: boolean; rateLimited?: boolean; offlineErrorCode?: string; token?: string; session?: any; user?: any; isRevoked?: boolean; isOffline?: boolean; error?: string }>;
   createUserAccount?: (token: string, user: any, password: string) => Promise<{ success: boolean; user?: any; version?: number; conflict?: boolean; error?: string }>;
   updateUserAccess?: (token: string, payload: { userId: string; role: string; customPermissions?: Record<string, boolean> | null }) => Promise<{ success: boolean; user?: any; version?: number; error?: string }>;
   changeUserPassword?: (token: string, payload: any) => Promise<{ success: boolean; error?: string }>;

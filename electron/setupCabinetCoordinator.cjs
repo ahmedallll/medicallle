@@ -186,7 +186,10 @@ async function executeSetupCabinet(payload, deps) {
 
     if (res && res.success) {
       if (typeof onSessionToken === 'function') {
-        onSessionToken(res.sessionToken);
+        onSessionToken(res.sessionToken, {
+          user: res.user || null,
+          clinic: res.clinic || null,
+        });
       }
       const localSetupRes = auth.setupInitialCabinetAndAdmin({
         ...payload,

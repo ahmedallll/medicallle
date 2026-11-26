@@ -685,6 +685,96 @@ function runMigrations(db) {
       console.error('Migration V11 failed:', err);
     }
   }
+
+  // Migration V12: Actor/Clinic Attribution, Idempotency & Rejection Status for Pending Sync Queue
+  if (!appliedVersions.has(12)) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS pending_sync_queue (
+          id TEXT PRIMARY KEY,
+          action TEXT NOT NULL,
+          table_name TEXT,
+          record_id TEXT,
+          payload TEXT,
+          base_version INTEGER,
+          created_at TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT
+        );
+      `);
+      const psqCols = db.prepare('PRAGMA table_info(pending_sync_queue)').all().map((c) => c.name);
+      if (!psqCols.includes('clinic_id')) {
+        db.exec('ALTER TABLE pending_sync_queue ADD COLUMN clinic_id TEXT;');
+      }
+      if (!psqCols.includes('actor_member_id')) {
+        db.exec('ALTER TABLE pending_sync_queue ADD COLUMN actor_member_id TEXT;');
+      }
+      if (!psqCols.includes('actor_role')) {
+        db.exec('ALTER TABLE pending_sync_queue ADD COLUMN actor_role TEXT;');
+      }
+      if (!psqCols.includes('status')) {
+        db.exec("ALTER TABLE pending_sync_queue ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';");
+      }
+      if (!psqCols.includes('op_fingerprint')) {
+        db.exec('ALTER TABLE pending_sync_queue ADD COLUMN op_fingerprint TEXT;');
+      }
+      if (!psqCols.includes('rejected_reason')) {
+        db.exec('ALTER TABLE pending_sync_queue ADD COLUMN rejected_reason TEXT;');
+      }
+      if (!psqCols.includes('updated_at')) {
+        db.exec('ALTER TABLE pending_sync_queue ADD COLUMN updated_at TEXT;');
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_psq_created ON pending_sync_queue(created_at);
+        CREATE INDEX IF NOT EXISTS idx_psq_status_actor ON pending_sync_queue(status, clinic_id, actor_member_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_psq_fingerprint ON pending_sync_queue(op_fingerprint);
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (12, datetime('now'));
+      `);
+      console.log('[Migration V12] Pending sync queue attribution & status columns applied successfully.');
+    } catch (err) {
+      console.error('Migration V12 failed:', err);
+    }
+  }
+
+  // Migration V13: Secure Encrypted Offline Employee Credentials & Rate-Limit State
+  if (!appliedVersions.has(13)) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS offline_member_credentials (
+          clinic_id TEXT NOT NULL,
+          member_id TEXT NOT NULL,
+          username TEXT NOT NULL,
+          display_name TEXT,
+          role TEXT NOT NULL,
+          permissions_json TEXT,
+          custom_permissions_json TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          must_change_password INTEGER NOT NULL DEFAULT 0,
+          password_verifier_hash TEXT NOT NULL,
+          salt TEXT NOT NULL,
+          device_id TEXT NOT NULL,
+          last_online_auth_at TEXT NOT NULL,
+          offline_expires_at TEXT NOT NULL,
+          encrypted_envelope TEXT NOT NULL,
+          failed_attempts INTEGER NOT NULL DEFAULT 0,
+          last_failed_at TEXT,
+          locked_until TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (clinic_id, member_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_omc_clinic_username ON offline_member_credentials(clinic_id, username);
+        CREATE INDEX IF NOT EXISTS idx_omc_device ON offline_member_credentials(device_id);
+        CREATE INDEX IF NOT EXISTS idx_omc_expires ON offline_member_credentials(offline_expires_at);
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (13, datetime('now'));
+      `);
+      console.log('[Migration V13] Secure offline_member_credentials schema applied successfully.');
+    } catch (err) {
+      console.error('Migration V13 failed:', err);
+    }
+  }
 }
 
 function removeAccents(str) {
@@ -1798,14 +1888,47 @@ const MODULE_TO_TABLE = {
   medications: 'medications',
   appointments: 'appointments',
   waiting_queue: 'waiting_queue',
+  waitingQueue: 'waiting_queue',
   medical_documents: 'medical_documents',
+  medicalDocuments: 'medical_documents',
   medical_acts: 'medical_acts',
+  medicalActs: 'medical_acts',
   billing: 'billing_records',
   billing_records: 'billing_records',
+  billingRecords: 'billing_records',
   messages: 'internal_messages',
   internal_messages: 'internal_messages',
+  internalMessages: 'internal_messages',
   users: 'users',
+  clinical_templates: 'clinical_templates',
+  clinicalTemplates: 'clinical_templates',
+  medical_attachments: 'medical_attachments',
+  medicalAttachments: 'medical_attachments',
+  patient_medical_history: 'patient_medical_history',
+  patient_medical_histories: 'patient_medical_history',
+  patientMedicalHistories: 'patient_medical_history',
+  patient_vitals: 'patient_vitals',
+  patient_vital_entries: 'patient_vitals',
+  patientVitalEntries: 'patient_vitals',
+  lab_catalogues: 'lab_catalogues',
+  labCatalogues: 'lab_catalogues',
+  lab_panels: 'lab_panels',
+  labPanels: 'lab_panels',
 };
+
+const ARCHIVABLE_TABLES_WITH_COLUMNS = new Set([
+  'patients',
+  'consultations',
+  'prescriptions',
+  'medications',
+  'appointments',
+  'waiting_queue',
+  'medical_documents',
+  'medical_acts',
+  'billing_records',
+  'internal_messages',
+  'users',
+]);
 
 /**
  * Checks whether an archived record can be safely permanently deleted without destroying
@@ -1964,6 +2087,9 @@ function canPermanentlyDeleteRecord(moduleName, recordId) {
 function archiveRecord(moduleName, recordId, userId = 'admin', reason = '') {
   if (!dbInstance) return { success: false, error: 'Base de données non disponible.' };
   const table = MODULE_TO_TABLE[moduleName] || moduleName;
+  if (!ARCHIVABLE_TABLES_WITH_COLUMNS.has(table)) {
+    return { success: false, error: `Module non archivable : ${moduleName}` };
+  }
 
   try {
     const row = dbInstance.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(recordId);
@@ -1981,6 +2107,7 @@ function archiveRecord(moduleName, recordId, userId = 'admin', reason = '') {
     parsed.archivedAt = now;
     parsed.archivedBy = userId || 'admin';
     parsed.archiveReason = reason || '';
+    parsed.updatedAt = now;
 
     const archiveTx = dbInstance.transaction(() => {
       dbInstance.prepare(`
@@ -2004,6 +2131,9 @@ function archiveRecord(moduleName, recordId, userId = 'admin', reason = '') {
 function restoreRecord(moduleName, recordId, userId = 'admin') {
   if (!dbInstance) return { success: false, error: 'Base de données non disponible.' };
   const table = MODULE_TO_TABLE[moduleName] || moduleName;
+  if (!ARCHIVABLE_TABLES_WITH_COLUMNS.has(table)) {
+    return { success: false, error: `Module non restaurable : ${moduleName}` };
+  }
 
   try {
     const row = dbInstance.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(recordId);
@@ -2016,7 +2146,9 @@ function restoreRecord(moduleName, recordId, userId = 'admin') {
       parsed = JSON.parse(row.data);
     } catch {}
 
+    const now = new Date().toISOString();
     parsed.archived = false;
+    parsed.updatedAt = now;
     delete parsed.archivedAt;
     delete parsed.archivedBy;
     delete parsed.archiveReason;
@@ -2038,17 +2170,25 @@ function restoreRecord(moduleName, recordId, userId = 'admin') {
 }
 
 /**
- * Permanently deletes an eligible record from SQLite after verifying dependency safety
+ * Permanently deletes an eligible record from SQLite after verifying RBAC permissions & dependency safety
  */
-function permanentlyDeleteRecord(moduleName, recordId, userRole = 'ADMIN') {
+function permanentlyDeleteRecord(moduleName, recordId, actorOrRole = 'ADMIN') {
   if (!dbInstance) return { success: false, error: 'Base de données non disponible.' };
   const table = MODULE_TO_TABLE[moduleName] || moduleName;
+  if (!table || !/^[a-z_]+$/i.test(table)) {
+    return { success: false, error: `Table inconnue : ${moduleName}` };
+  }
 
-  // Enforce ADMIN permission
-  if (userRole !== 'ADMIN') {
+  const rbac = require('./rbac.cjs');
+  const actor =
+    actorOrRole && typeof actorOrRole === 'object'
+      ? actorOrRole
+      : { role: actorOrRole || 'ADMIN' };
+
+  if (!rbac.canActorDeleteTable(actor, moduleName)) {
     return {
       success: false,
-      error: 'Autorisation refusée : Seul un administrateur peut supprimer définitivement un enregistrement archivé.',
+      error: 'Autorisation refusée : droits insuffisants pour supprimer définitivement cet enregistrement.',
     };
   }
 
@@ -2367,11 +2507,49 @@ function ensurePendingSyncQueueTable() {
         base_version INTEGER,
         created_at TEXT NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT
+        last_error TEXT,
+        clinic_id TEXT,
+        actor_member_id TEXT,
+        actor_role TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        op_fingerprint TEXT,
+        rejected_reason TEXT,
+        updated_at TEXT
       );
+    `);
+    const psqCols = dbInstance.prepare('PRAGMA table_info(pending_sync_queue)').all().map((c) => c.name);
+    if (!psqCols.includes('clinic_id')) dbInstance.exec('ALTER TABLE pending_sync_queue ADD COLUMN clinic_id TEXT;');
+    if (!psqCols.includes('actor_member_id')) dbInstance.exec('ALTER TABLE pending_sync_queue ADD COLUMN actor_member_id TEXT;');
+    if (!psqCols.includes('actor_role')) dbInstance.exec('ALTER TABLE pending_sync_queue ADD COLUMN actor_role TEXT;');
+    if (!psqCols.includes('status')) dbInstance.exec("ALTER TABLE pending_sync_queue ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';");
+    if (!psqCols.includes('op_fingerprint')) dbInstance.exec('ALTER TABLE pending_sync_queue ADD COLUMN op_fingerprint TEXT;');
+    if (!psqCols.includes('rejected_reason')) dbInstance.exec('ALTER TABLE pending_sync_queue ADD COLUMN rejected_reason TEXT;');
+    if (!psqCols.includes('updated_at')) dbInstance.exec('ALTER TABLE pending_sync_queue ADD COLUMN updated_at TEXT;');
+    dbInstance.exec(`
       CREATE INDEX IF NOT EXISTS idx_psq_created ON pending_sync_queue(created_at);
+      CREATE INDEX IF NOT EXISTS idx_psq_status_actor ON pending_sync_queue(status, clinic_id, actor_member_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_psq_fingerprint ON pending_sync_queue(op_fingerprint);
     `);
   } catch {}
+}
+
+function normalizeQueueAttr(val) {
+  if (val === undefined || val === null || String(val).trim() === '') return null;
+  return String(val).trim();
+}
+
+function buildPendingSyncFingerprint(item = {}) {
+  if (item.opFingerprint) return String(item.opFingerprint);
+  const action = item.action || 'sync_up';
+  const clinicId = normalizeQueueAttr(item.clinicId) || '';
+  const actorId = normalizeQueueAttr(item.actorMemberId) || '';
+  if (action === 'sync_up') {
+    return `sync_up:${clinicId}:${actorId}`;
+  }
+  if (action === 'delete_record') {
+    return `delete:${clinicId}:${actorId}:${item.tableName || ''}:${item.recordId || ''}`;
+  }
+  return `${action}:${clinicId}:${actorId}:${item.tableName || ''}:${item.recordId || ''}`;
 }
 
 function enqueuePendingSync(item = {}) {
@@ -2381,65 +2559,207 @@ function enqueuePendingSync(item = {}) {
     const action = item.action || 'sync_up';
     const now = new Date().toISOString();
     const serializedPayload = item.payload !== undefined ? JSON.stringify(item.payload) : null;
+    const clinicId = normalizeQueueAttr(item.clinicId);
+    const actorMemberId = normalizeQueueAttr(item.actorMemberId);
+    const actorRole = normalizeQueueAttr(item.actorRole);
+    const status = item.status === 'rejected' ? 'rejected' : 'pending';
+    const opFingerprint = buildPendingSyncFingerprint({
+      ...item,
+      action,
+      clinicId,
+      actorMemberId,
+    });
 
-    if (action === 'sync_up') {
-      const existing = dbInstance.prepare("SELECT id FROM pending_sync_queue WHERE action = 'sync_up' ORDER BY created_at DESC LIMIT 1").get();
+    if (action === 'sync_up' && status === 'pending') {
+      const existing = dbInstance
+        .prepare(
+          `SELECT id FROM pending_sync_queue
+           WHERE action = 'sync_up'
+             AND COALESCE(status, 'pending') = 'pending'
+             AND COALESCE(clinic_id, '') = COALESCE(?, '')
+             AND COALESCE(actor_member_id, '') = COALESCE(?, '')
+           ORDER BY created_at DESC LIMIT 1`
+        )
+        .get(clinicId, actorMemberId);
       if (existing) {
-        dbInstance.prepare(`
-          UPDATE pending_sync_queue
-          SET payload = ?, base_version = COALESCE(?, base_version), created_at = ?, last_error = ?
-          WHERE id = ?
-        `).run(serializedPayload, item.baseVersion ?? null, now, item.lastError || null, existing.id);
+        dbInstance
+          .prepare(
+            `UPDATE pending_sync_queue
+             SET payload = ?,
+                 base_version = COALESCE(?, base_version),
+                 actor_role = COALESCE(?, actor_role),
+                 op_fingerprint = ?,
+                 created_at = ?,
+                 updated_at = ?,
+                 last_error = ?
+             WHERE id = ?`
+          )
+          .run(
+            serializedPayload,
+            item.baseVersion ?? null,
+            actorRole,
+            opFingerprint,
+            now,
+            now,
+            item.lastError || null,
+            existing.id
+          );
         return { success: true, id: existing.id };
       }
     }
 
+    if (action === 'delete_record' && status === 'pending' && item.recordId) {
+      const existingDel = dbInstance
+        .prepare(
+          `SELECT id FROM pending_sync_queue
+           WHERE action = 'delete_record'
+             AND COALESCE(status, 'pending') = 'pending'
+             AND COALESCE(table_name, '') = COALESCE(?, '')
+             AND COALESCE(record_id, '') = COALESCE(?, '')
+             AND COALESCE(clinic_id, '') = COALESCE(?, '')
+             AND COALESCE(actor_member_id, '') = COALESCE(?, '')
+           LIMIT 1`
+        )
+        .get(item.tableName || null, item.recordId || null, clinicId, actorMemberId);
+      if (existingDel) {
+        dbInstance
+          .prepare(
+            `UPDATE pending_sync_queue
+             SET actor_role = COALESCE(?, actor_role),
+                 op_fingerprint = ?,
+                 updated_at = ?,
+                 last_error = ?
+             WHERE id = ?`
+          )
+          .run(actorRole, opFingerprint, now, item.lastError || null, existingDel.id);
+        return { success: true, id: existingDel.id, deduplicated: true };
+      }
+    }
+
     const id = item.id || `psq-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-    dbInstance.prepare(`
-      INSERT INTO pending_sync_queue (id, action, table_name, record_id, payload, base_version, created_at, attempts, last_error)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      action,
-      item.tableName || null,
-      item.recordId || null,
-      serializedPayload,
-      item.baseVersion ?? null,
-      now,
-      item.attempts || 0,
-      item.lastError || null
-    );
+    dbInstance
+      .prepare(
+        `INSERT INTO pending_sync_queue (
+          id, action, table_name, record_id, payload, base_version, created_at, attempts, last_error,
+          clinic_id, actor_member_id, actor_role, status, op_fingerprint, rejected_reason, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        action,
+        item.tableName || null,
+        item.recordId || null,
+        serializedPayload,
+        item.baseVersion ?? null,
+        now,
+        item.attempts || 0,
+        item.lastError || null,
+        clinicId,
+        actorMemberId,
+        actorRole,
+        status,
+        opFingerprint,
+        item.rejectedReason || null,
+        now
+      );
     return { success: true, id };
   } catch (err) {
     return { success: false, error: err.message };
   }
 }
 
-function getPendingSyncQueue() {
+function mapPendingSyncRow(r) {
+  let parsedPayload = null;
+  try {
+    if (r.payload) parsedPayload = JSON.parse(r.payload);
+  } catch {}
+  return {
+    id: r.id,
+    action: r.action,
+    tableName: r.table_name || null,
+    recordId: r.record_id || null,
+    payload: parsedPayload,
+    baseVersion: r.base_version ?? null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at || r.created_at,
+    attempts: r.attempts || 0,
+    lastError: r.last_error || null,
+    clinicId: r.clinic_id || null,
+    actorMemberId: r.actor_member_id || null,
+    actorRole: r.actor_role || null,
+    status: r.status || 'pending',
+    opFingerprint: r.op_fingerprint || null,
+    rejectedReason: r.rejected_reason || null,
+  };
+}
+
+function getPendingSyncQueue(filter = {}) {
   if (!dbInstance) return [];
   try {
     ensurePendingSyncQueueTable();
-    const rows = dbInstance.prepare('SELECT * FROM pending_sync_queue ORDER BY created_at ASC').all();
-    return rows.map((r) => {
-      let parsedPayload = null;
-      try {
-        if (r.payload) parsedPayload = JSON.parse(r.payload);
-      } catch {}
-      return {
-        id: r.id,
-        action: r.action,
-        tableName: r.table_name || null,
-        recordId: r.record_id || null,
-        payload: parsedPayload,
-        baseVersion: r.base_version ?? null,
-        createdAt: r.created_at,
-        attempts: r.attempts || 0,
-        lastError: r.last_error || null,
-      };
-    });
+    const clauses = [];
+    const params = [];
+    if (filter && filter.status && filter.status !== 'all') {
+      clauses.push("COALESCE(status, 'pending') = ?");
+      params.push(filter.status);
+    } else if (!filter || filter.status === undefined) {
+      // Preserve backward-compatible default: active pending items only
+      clauses.push("COALESCE(status, 'pending') = 'pending'");
+    }
+    if (filter && filter.clinicId) {
+      clauses.push('(clinic_id IS NULL OR clinic_id = ?)');
+      params.push(filter.clinicId);
+    }
+    if (filter && filter.actorMemberId) {
+      clauses.push('(actor_member_id IS NULL OR actor_member_id = ?)');
+      params.push(filter.actorMemberId);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = dbInstance
+      .prepare(`SELECT * FROM pending_sync_queue ${whereSql} ORDER BY created_at ASC`)
+      .all(...params);
+    return rows.map(mapPendingSyncRow);
   } catch {
     return [];
   }
+}
+
+function getAllPendingSyncEntries() {
+  return getPendingSyncQueue({ status: 'all' });
+}
+
+function hasForeignPendingSync(clinicId, actorMemberId) {
+  if (!dbInstance) return false;
+  try {
+    ensurePendingSyncQueueTable();
+    const pendingRows = dbInstance
+      .prepare("SELECT clinic_id, actor_member_id FROM pending_sync_queue WHERE COALESCE(status, 'pending') = 'pending'")
+      .all();
+    const normClinic = normalizeQueueAttr(clinicId);
+    const normActor = normalizeQueueAttr(actorMemberId);
+    return pendingRows.some((r) => {
+      if (r.clinic_id && normClinic && r.clinic_id !== normClinic) return true;
+      if (r.actor_member_id && normActor && r.actor_member_id !== normActor) return true;
+      return false;
+    });
+  } catch {
+    return false;
+  }
+}
+
+function getPendingSyncSummary(clinicId = null, actorMemberId = null) {
+  const all = getAllPendingSyncEntries();
+  const pending = all.filter((i) => i.status !== 'rejected');
+  const rejected = all.filter((i) => i.status === 'rejected');
+  const hasForeignPending = hasForeignPendingSync(clinicId, actorMemberId);
+  return {
+    pendingCount: pending.length,
+    rejectedCount: rejected.length,
+    hasForeignPending,
+    pendingItems: pending,
+    rejectedItems: rejected,
+  };
 }
 
 function removePendingSyncItem(id) {
@@ -2453,14 +2773,39 @@ function removePendingSyncItem(id) {
   }
 }
 
+function dismissRejectedSyncItem(id) {
+  return removePendingSyncItem(id);
+}
+
 function markPendingSyncAttempt(id, lastError = null) {
   if (!dbInstance || !id) return { success: false };
   try {
     ensurePendingSyncQueueTable();
-    dbInstance.prepare('UPDATE pending_sync_queue SET attempts = attempts + 1, last_error = ? WHERE id = ?').run(
-      lastError || null,
-      id
-    );
+    const now = new Date().toISOString();
+    dbInstance
+      .prepare('UPDATE pending_sync_queue SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?')
+      .run(lastError || null, now, id);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function markPendingSyncRejected(id, rejectedReason = 'Rejeté par le serveur.') {
+  if (!dbInstance || !id) return { success: false };
+  try {
+    ensurePendingSyncQueueTable();
+    const now = new Date().toISOString();
+    dbInstance
+      .prepare(
+        `UPDATE pending_sync_queue
+         SET status = 'rejected',
+             rejected_reason = ?,
+             last_error = ?,
+             updated_at = ?
+         WHERE id = ?`
+      )
+      .run(String(rejectedReason || 'Rejeté par le serveur.'), String(rejectedReason || 'Rejeté par le serveur.'), now, id);
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -2475,6 +2820,416 @@ function clearPendingSyncQueue() {
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
+  }
+}
+
+function ensureOfflineMemberCredentialsTable() {
+  if (!dbInstance) return;
+  try {
+    dbInstance.exec(`
+      CREATE TABLE IF NOT EXISTS offline_member_credentials (
+        clinic_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        display_name TEXT,
+        role TEXT NOT NULL,
+        permissions_json TEXT,
+        custom_permissions_json TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        must_change_password INTEGER NOT NULL DEFAULT 0,
+        password_verifier_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        last_online_auth_at TEXT NOT NULL,
+        offline_expires_at TEXT NOT NULL,
+        encrypted_envelope TEXT NOT NULL,
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        last_failed_at TEXT,
+        locked_until TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (clinic_id, member_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_omc_clinic_username ON offline_member_credentials(clinic_id, username);
+      CREATE INDEX IF NOT EXISTS idx_omc_device ON offline_member_credentials(device_id);
+      CREATE INDEX IF NOT EXISTS idx_omc_expires ON offline_member_credentials(offline_expires_at);
+    `);
+  } catch {}
+}
+
+function mapOfflineCredentialRow(row) {
+  if (!row) return null;
+  return {
+    clinicId: row.clinic_id,
+    memberId: row.member_id,
+    username: row.username,
+    displayName: row.display_name || null,
+    role: row.role,
+    permissionsJson: row.permissions_json || null,
+    customPermissionsJson: row.custom_permissions_json || null,
+    isActive: row.is_active === 1,
+    mustChangePassword: row.must_change_password === 1,
+    passwordVerifierHash: row.password_verifier_hash,
+    salt: row.salt,
+    deviceId: row.device_id,
+    lastOnlineAuthAt: row.last_online_auth_at,
+    offlineExpiresAt: row.offline_expires_at,
+    encryptedEnvelope: row.encrypted_envelope,
+    failedAttempts: Number(row.failed_attempts || 0),
+    lastFailedAt: row.last_failed_at || null,
+    lockedUntil: row.locked_until || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function upsertOfflineMemberCredential(record) {
+  if (!dbInstance || !record) return { success: false, error: 'Database not initialized' };
+  const clinicId = String(record.clinicId || '').trim();
+  const memberId = String(record.memberId || '').trim();
+  const username = String(record.username || '').trim().toLowerCase();
+  if (!clinicId || !memberId || !username) {
+    return { success: false, error: 'Missing required offline credential identifiers.' };
+  }
+  try {
+    ensureOfflineMemberCredentialsTable();
+    const nowIso = record.updatedAt || new Date().toISOString();
+    const existing = dbInstance
+      .prepare('SELECT created_at FROM offline_member_credentials WHERE clinic_id = ? AND member_id = ?')
+      .get(clinicId, memberId);
+    const createdAt = existing?.created_at || record.createdAt || nowIso;
+
+    dbInstance
+      .prepare(`
+        INSERT INTO offline_member_credentials (
+          clinic_id, member_id, username, display_name, role,
+          permissions_json, custom_permissions_json, is_active, must_change_password,
+          password_verifier_hash, salt, device_id, last_online_auth_at,
+          offline_expires_at, encrypted_envelope, failed_attempts,
+          last_failed_at, locked_until, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(clinic_id, member_id) DO UPDATE SET
+          username = excluded.username,
+          display_name = excluded.display_name,
+          role = excluded.role,
+          permissions_json = excluded.permissions_json,
+          custom_permissions_json = excluded.custom_permissions_json,
+          is_active = excluded.is_active,
+          must_change_password = excluded.must_change_password,
+          password_verifier_hash = excluded.password_verifier_hash,
+          salt = excluded.salt,
+          device_id = excluded.device_id,
+          last_online_auth_at = excluded.last_online_auth_at,
+          offline_expires_at = excluded.offline_expires_at,
+          encrypted_envelope = excluded.encrypted_envelope,
+          failed_attempts = excluded.failed_attempts,
+          last_failed_at = excluded.last_failed_at,
+          locked_until = excluded.locked_until,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        clinicId,
+        memberId,
+        username,
+        record.displayName || null,
+        record.role || 'SECRETARY',
+        record.permissionsJson || null,
+        record.customPermissionsJson || null,
+        record.isActive === false ? 0 : 1,
+        record.mustChangePassword ? 1 : 0,
+        String(record.passwordVerifierHash || ''),
+        String(record.salt || ''),
+        String(record.deviceId || ''),
+        String(record.lastOnlineAuthAt || nowIso),
+        String(record.offlineExpiresAt || nowIso),
+        String(record.encryptedEnvelope || ''),
+        Number(record.failedAttempts || 0),
+        record.lastFailedAt || null,
+        record.lockedUntil || null,
+        createdAt,
+        nowIso
+      );
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function getOfflineMemberCredentialByUsername(clinicId, username) {
+  if (!dbInstance) return null;
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanClinic = clinicId ? String(clinicId).trim() : null;
+  if (!cleanUser) return null;
+  try {
+    ensureOfflineMemberCredentialsTable();
+    let row = null;
+    if (cleanClinic) {
+      row = dbInstance
+        .prepare(
+          'SELECT * FROM offline_member_credentials WHERE clinic_id = ? AND LOWER(username) = ? LIMIT 1'
+        )
+        .get(cleanClinic, cleanUser);
+    } else {
+      const rows = dbInstance
+        .prepare('SELECT * FROM offline_member_credentials WHERE LOWER(username) = ?')
+        .all(cleanUser);
+      if (rows.length === 1) row = rows[0];
+    }
+    return mapOfflineCredentialRow(row);
+  } catch {
+    return null;
+  }
+}
+
+function getOfflineMemberCredentialByMemberId(clinicId, memberId) {
+  if (!dbInstance || !memberId) return null;
+  const cleanMember = String(memberId).trim();
+  const cleanClinic = clinicId ? String(clinicId).trim() : null;
+  try {
+    ensureOfflineMemberCredentialsTable();
+    let row = null;
+    if (cleanClinic) {
+      row = dbInstance
+        .prepare('SELECT * FROM offline_member_credentials WHERE clinic_id = ? AND member_id = ? LIMIT 1')
+        .get(cleanClinic, cleanMember);
+    } else {
+      const rows = dbInstance
+        .prepare('SELECT * FROM offline_member_credentials WHERE member_id = ?')
+        .all(cleanMember);
+      if (rows.length === 1) row = rows[0];
+    }
+    return mapOfflineCredentialRow(row);
+  } catch {
+    return null;
+  }
+}
+
+function listOfflineMemberCredentials(clinicId = null) {
+  if (!dbInstance) return [];
+  try {
+    ensureOfflineMemberCredentialsTable();
+    const rows = clinicId
+      ? dbInstance
+          .prepare('SELECT * FROM offline_member_credentials WHERE clinic_id = ? ORDER BY updated_at DESC')
+          .all(String(clinicId).trim())
+      : dbInstance
+          .prepare('SELECT * FROM offline_member_credentials ORDER BY updated_at DESC')
+          .all();
+    return rows.map(mapOfflineCredentialRow);
+  } catch {
+    return [];
+  }
+}
+
+function updateOfflineMemberAuthMetadata(clinicId, memberId, patch = {}) {
+  if (!dbInstance || !clinicId || !memberId) return { success: false };
+  try {
+    ensureOfflineMemberCredentialsTable();
+    const existing = getOfflineMemberCredentialByMemberId(clinicId, memberId);
+    if (!existing) return { success: false, error: 'Offline credential not found' };
+
+    const nextDisplayName = patch.displayName !== undefined ? patch.displayName : existing.displayName;
+    const nextRole = patch.role !== undefined ? patch.role : existing.role;
+    const nextPermissionsJson =
+      patch.permissionsJson !== undefined ? patch.permissionsJson : existing.permissionsJson;
+    const nextCustomPermissionsJson =
+      patch.customPermissionsJson !== undefined ? patch.customPermissionsJson : existing.customPermissionsJson;
+    const nextIsActive = patch.isActive !== undefined ? (patch.isActive ? 1 : 0) : existing.isActive ? 1 : 0;
+    const nextMustChange =
+      patch.mustChangePassword !== undefined
+        ? patch.mustChangePassword
+          ? 1
+          : 0
+        : existing.mustChangePassword
+        ? 1
+        : 0;
+    const nextEnvelope =
+      patch.encryptedEnvelope !== undefined ? patch.encryptedEnvelope : existing.encryptedEnvelope;
+    const nextOfflineExpiresAt =
+      patch.offlineExpiresAt !== undefined ? patch.offlineExpiresAt : existing.offlineExpiresAt;
+    const nowIso = patch.updatedAt || new Date().toISOString();
+
+    dbInstance
+      .prepare(`
+        UPDATE offline_member_credentials
+        SET display_name = ?,
+            role = ?,
+            permissions_json = ?,
+            custom_permissions_json = ?,
+            is_active = ?,
+            must_change_password = ?,
+            encrypted_envelope = ?,
+            offline_expires_at = ?,
+            updated_at = ?
+        WHERE clinic_id = ? AND member_id = ?
+      `)
+      .run(
+        nextDisplayName || null,
+        nextRole,
+        nextPermissionsJson || null,
+        nextCustomPermissionsJson || null,
+        nextIsActive,
+        nextMustChange,
+        nextEnvelope,
+        nextOfflineExpiresAt,
+        nowIso,
+        String(clinicId).trim(),
+        String(memberId).trim()
+      );
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function recordOfflineAuthFailure(clinicId, memberId, options = {}) {
+  if (!dbInstance || !clinicId || !memberId) return { failedAttempts: 0, lockedUntil: null };
+  const maxAttempts = Number(options.maxAttempts || 5);
+  const lockoutMs = Number(options.lockoutMs || 15 * 60 * 1000);
+  const nowMs = Number(options.nowMs ?? Date.now());
+  const nowIso = new Date(nowMs).toISOString();
+  try {
+    ensureOfflineMemberCredentialsTable();
+    const row = dbInstance
+      .prepare('SELECT failed_attempts, locked_until FROM offline_member_credentials WHERE clinic_id = ? AND member_id = ?')
+      .get(String(clinicId).trim(), String(memberId).trim());
+    if (!row) return { failedAttempts: 0, lockedUntil: null };
+
+    // If a prior lockout already expired, reset attempt counter cleanly before recording this failure
+    const prevLockedUntilMs = row.locked_until ? Date.parse(row.locked_until) : NaN;
+    const baseAttempts =
+      Number.isFinite(prevLockedUntilMs) && prevLockedUntilMs <= nowMs
+        ? 0
+        : Number(row.failed_attempts || 0);
+
+    const nextAttempts = baseAttempts + 1;
+    const lockedUntil = nextAttempts >= maxAttempts ? new Date(nowMs + lockoutMs).toISOString() : null;
+
+    dbInstance
+      .prepare(`
+        UPDATE offline_member_credentials
+        SET failed_attempts = ?,
+            last_failed_at = ?,
+            locked_until = ?,
+            updated_at = ?
+        WHERE clinic_id = ? AND member_id = ?
+      `)
+      .run(nextAttempts, nowIso, lockedUntil, nowIso, String(clinicId).trim(), String(memberId).trim());
+
+    return { failedAttempts: nextAttempts, lockedUntil };
+  } catch {
+    return { failedAttempts: 0, lockedUntil: null };
+  }
+}
+
+function resetOfflineAuthFailures(clinicId, memberId, nowMs = Date.now()) {
+  if (!dbInstance || !clinicId || !memberId) return { success: false };
+  try {
+    ensureOfflineMemberCredentialsTable();
+    const nowIso = new Date(Number(nowMs)).toISOString();
+    dbInstance
+      .prepare(`
+        UPDATE offline_member_credentials
+        SET failed_attempts = 0,
+            last_failed_at = NULL,
+            locked_until = NULL,
+            updated_at = ?
+        WHERE clinic_id = ? AND member_id = ?
+      `)
+      .run(nowIso, String(clinicId).trim(), String(memberId).trim());
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function deleteOfflineMemberCredential(clinicId, memberId) {
+  if (!dbInstance || !memberId) return { success: false };
+  try {
+    ensureOfflineMemberCredentialsTable();
+    if (clinicId) {
+      dbInstance
+        .prepare('DELETE FROM offline_member_credentials WHERE clinic_id = ? AND member_id = ?')
+        .run(String(clinicId).trim(), String(memberId).trim());
+    } else {
+      dbInstance
+        .prepare('DELETE FROM offline_member_credentials WHERE member_id = ?')
+        .run(String(memberId).trim());
+    }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function deleteOfflineMemberCredentialByUsername(clinicId, username) {
+  if (!dbInstance || !username) return { success: false };
+  const cleanUser = String(username).trim().toLowerCase();
+  try {
+    ensureOfflineMemberCredentialsTable();
+    if (clinicId) {
+      dbInstance
+        .prepare('DELETE FROM offline_member_credentials WHERE clinic_id = ? AND LOWER(username) = ?')
+        .run(String(clinicId).trim(), cleanUser);
+    } else {
+      dbInstance
+        .prepare('DELETE FROM offline_member_credentials WHERE LOWER(username) = ?')
+        .run(cleanUser);
+    }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function clearOfflineMemberCredentials(clinicId = null) {
+  if (!dbInstance) return { success: false };
+  try {
+    ensureOfflineMemberCredentialsTable();
+    if (clinicId) {
+      dbInstance.prepare('DELETE FROM offline_member_credentials WHERE clinic_id = ?').run(String(clinicId).trim());
+    } else {
+      dbInstance.prepare('DELETE FROM offline_member_credentials').run();
+    }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function getHydratedLocalClinic(licenseKey = null, clinicId = null) {
+  if (!dbInstance) return null;
+  try {
+    let clinicRow = null;
+    if (clinicId) {
+      clinicRow = dbInstance.prepare('SELECT * FROM clinics WHERE id = ? LIMIT 1').get(String(clinicId).trim());
+    }
+    if (!clinicRow && licenseKey) {
+      clinicRow = dbInstance
+        .prepare('SELECT * FROM clinics WHERE UPPER(license_key) = ? LIMIT 1')
+        .get(String(licenseKey).trim().toUpperCase());
+    }
+    if (!clinicRow) {
+      clinicRow = dbInstance.prepare('SELECT * FROM clinics LIMIT 1').get();
+    }
+    if (!clinicRow) return null;
+    const userCountRow = dbInstance.prepare('SELECT COUNT(*) as c FROM users').get();
+    if (!userCountRow || Number(userCountRow.c || 0) <= 0) return null;
+    let parsedData = {};
+    try {
+      parsedData = JSON.parse(clinicRow.data || '{}');
+    } catch {}
+    return {
+      ...parsedData,
+      id: clinicRow.id,
+      licenseKey: clinicRow.license_key,
+      clinicName: clinicRow.clinic_name,
+      doctorName: clinicRow.doctor_name,
+      ownerAdminId: clinicRow.owner_admin_id,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -2925,9 +3680,26 @@ module.exports = {
   purgeRecordsFromLocalDb,
   enqueuePendingSync,
   getPendingSyncQueue,
+  getAllPendingSyncEntries,
+  hasForeignPendingSync,
+  getPendingSyncSummary,
   removePendingSyncItem,
+  dismissRejectedSyncItem,
   markPendingSyncAttempt,
+  markPendingSyncRejected,
   clearPendingSyncQueue,
+  ensureOfflineMemberCredentialsTable,
+  upsertOfflineMemberCredential,
+  getOfflineMemberCredentialByUsername,
+  getOfflineMemberCredentialByMemberId,
+  listOfflineMemberCredentials,
+  updateOfflineMemberAuthMetadata,
+  recordOfflineAuthFailure,
+  resetOfflineAuthFailures,
+  deleteOfflineMemberCredential,
+  deleteOfflineMemberCredentialByUsername,
+  clearOfflineMemberCredentials,
+  getHydratedLocalClinic,
   resetActiveClinicDatabase,
   createLocalClinicResetBackup,
   restoreLocalClinicResetBackup,

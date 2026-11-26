@@ -347,10 +347,12 @@ export class ArchiveService {
             const listKey = MODULE_CONFIG[module].keyInDb;
             const target = (db[listKey] as any[]).find((item) => item.id === recordId);
             if (target) {
+              const now = new Date().toISOString();
               target.archived = true;
-              target.archivedAt = new Date().toISOString();
+              target.archivedAt = now;
               target.archivedBy = userId;
               target.archiveReason = reason;
+              target.updatedAt = now;
               StorageRepository.applySyncedDatabase(db);
             }
             return { success: true };
@@ -376,10 +378,12 @@ export class ArchiveService {
         };
       }
 
+      const now = new Date().toISOString();
       target.archived = true;
-      target.archivedAt = new Date().toISOString();
+      target.archivedAt = now;
       target.archivedBy = userId;
       target.archiveReason = reason || '';
+      target.updatedAt = now;
 
       const saveRes = await StorageRepository.saveDatabase(db);
       if (!saveRes.success) {
@@ -410,6 +414,7 @@ export class ArchiveService {
             const target = (db[listKey] as any[]).find((item) => item.id === recordId);
             if (target) {
               target.archived = false;
+              target.updatedAt = new Date().toISOString();
               delete target.archivedAt;
               delete target.archivedBy;
               delete target.archiveReason;
@@ -439,6 +444,7 @@ export class ArchiveService {
       }
 
       target.archived = false;
+      target.updatedAt = new Date().toISOString();
       delete target.archivedAt;
       delete target.archivedBy;
       delete target.archiveReason;

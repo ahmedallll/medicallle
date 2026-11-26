@@ -11,6 +11,10 @@ import {
   LogOut,
   Lock,
   Bot,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import { StorageRepository } from '../../services/storage';
 import { useTranslation } from '../../i18n/LanguageContext';
@@ -20,6 +24,7 @@ import { useAuth } from '../../context/AuthContext';
 import { LicenseCountdownBadge } from './LicenseCountdownBadge';
 import { calculateAge } from '../../utils/formatters';
 import { LanguageFlag } from './FlagIcons';
+import type { SyncStatusSnapshot } from '../../types/electron';
 
 interface TopBarProps {
   activeModule?: string;
@@ -32,6 +37,9 @@ interface TopBarProps {
   onSelectPatient?: (patientId: string) => void;
   onOpenCommandPalette?: () => void;
   onOpenShortcutsHelp?: () => void;
+  syncStatus?: SyncStatusSnapshot | null;
+  onManualSync?: () => void;
+  onReauthForSync?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -45,6 +53,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectPatient,
   onOpenCommandPalette,
   onOpenShortcutsHelp,
+  syncStatus = null,
+  onManualSync,
+  onReauthForSync,
 }) => {
   const { t, language, setLanguage, dir } = useTranslation();
   const { theme, toggleTheme } = useTheme();
@@ -110,9 +121,85 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <div dir={dir} className="z-30 sticky top-0 shrink-0 select-none">
       <header className="h-16 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 shadow-xs">
-        {/* Left: License countdown timer badge */}
+        {/* Left: License countdown timer badge & discreet sync status */}
         <div className="flex items-center gap-2.5 min-w-0 shrink-0">
           {licenseData && <LicenseCountdownBadge licenseData={licenseData} />}
+          {syncStatus && (syncStatus.isRemote || syncStatus.pendingCount > 0 || syncStatus.rejectedCount > 0) && (() => {
+            const isSyncing = Boolean(syncStatus.isSyncing || syncStatus.status === 'syncing');
+            const isReauth = Boolean(
+              syncStatus.reauthRequired ||
+                syncStatus.reauthRequiredForSync ||
+                syncStatus.status === 'reauth_required' ||
+                syncStatus.isRevoked
+            );
+            const isOfflineSess = Boolean(session?.isOfflineSession || syncStatus.isOfflineSession);
+            const isOffline = !syncStatus.online || syncStatus.status === 'offline';
+            const hasPending = syncStatus.pendingCount > 0;
+            const hasWarning = syncStatus.rejectedCount > 0 || syncStatus.hasForeignPending;
+
+            let label = t('sync.online', 'En ligne');
+            let badgeClasses =
+              'bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/70 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50';
+            let icon = <Wifi className="w-3.5 h-3.5 shrink-0" />;
+
+            if (isReauth) {
+              label = t('sync.reauthRequired', 'Reconnexion requise');
+              badgeClasses =
+                'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/60';
+              icon = <AlertTriangle className="w-3.5 h-3.5 shrink-0" />;
+            } else if (isSyncing) {
+              label = t('sync.syncing', 'Synchronisation en cours');
+              badgeClasses =
+                'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800';
+              icon = <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />;
+            } else if (isOffline || isOfflineSess) {
+              const baseOfflineLabel = isOfflineSess
+                ? t('sync.offlineSessionBadge', 'Hors ligne · Session locale')
+                : t('sync.offline', 'Hors ligne');
+              label = hasPending
+                ? `${baseOfflineLabel} · ${t('sync.pendingCount', '{count} en attente').replace('{count}', String(syncStatus.pendingCount))}`
+                : baseOfflineLabel;
+              badgeClasses =
+                'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/60';
+              icon = <WifiOff className="w-3.5 h-3.5 shrink-0" />;
+            } else if (hasPending) {
+              label = t('sync.pendingCount', '{count} en attente').replace(
+                '{count}',
+                String(syncStatus.pendingCount)
+              );
+              badgeClasses =
+                'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/60';
+              icon = <RefreshCw className="w-3.5 h-3.5 shrink-0" />;
+            } else if (hasWarning) {
+              label = t('sync.syncNow', 'Synchroniser maintenant');
+              badgeClasses =
+                'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/60';
+              icon = <AlertTriangle className="w-3.5 h-3.5 shrink-0" />;
+            }
+
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isReauth && isOfflineSess && onReauthForSync) {
+                    onReauthForSync();
+                    return;
+                  }
+                  onManualSync?.();
+                }}
+                disabled={isSyncing}
+                title={
+                  isReauth && isOfflineSess
+                    ? t('sync.reauthToSyncCta', 'Se reconnecter')
+                    : t('sync.syncNow', 'Synchroniser maintenant')
+                }
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-75 ${badgeClasses}`}
+              >
+                {icon}
+                <span>{label}</span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* Center: Live Patient Search & Command Palette */}

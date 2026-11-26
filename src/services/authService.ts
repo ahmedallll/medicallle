@@ -21,6 +21,11 @@ export interface UserSession {
   permissions?: Record<string, boolean>;
   isLocked: boolean;
   lastActivityAt: string;
+  authMode?: 'online' | 'offline' | 'local';
+  isOfflineSession?: boolean;
+  offlineSessionId?: string;
+  offlineExpiresAt?: string | null;
+  lastOnlineAuthAt?: string | null;
 }
 
 export interface SetupStatusResult {
@@ -77,6 +82,14 @@ export interface AuthOperationResult<T = void> {
   clinic?: any;
   licenseData?: any;
   databaseData?: any;
+  authMode?: 'online' | 'offline' | 'local';
+  isOfflineSession?: boolean;
+  offlineSessionId?: string;
+  offlineExpiresAt?: string | null;
+  lastOnlineAuthAt?: string | null;
+  offlineExpired?: boolean;
+  rateLimited?: boolean;
+  offlineErrorCode?: string;
 }
 
 const WEB_AUTH_STORAGE_KEY = 'mediflow_web_auth_session_v1';
@@ -419,7 +432,25 @@ export class AuthService {
   /**
    * Unlock session
    */
-  public static async unlockSession(token: string, password: string): Promise<{ success: boolean; error?: string }> {
+  public static async unlockSession(
+    token: string,
+    password: string
+  ): Promise<{
+    success: boolean;
+    token?: string;
+    session?: UserSession;
+    user?: any;
+    isRevoked?: boolean;
+    isOffline?: boolean;
+    authMode?: 'online' | 'offline' | 'local';
+    isOfflineSession?: boolean;
+    offlineSessionId?: string;
+    offlineExpiresAt?: string | null;
+    offlineExpired?: boolean;
+    rateLimited?: boolean;
+    offlineErrorCode?: string;
+    error?: string;
+  }> {
     if (this.isElectron) {
       return (window as any).electronAPI.unlockSession(token, password);
     }

@@ -30,7 +30,6 @@ const database = require('../electron/database.cjs');
 const localAuth = require('../electron/auth.cjs');
 const { CentralBackend } = require('../electron/centralBackend.cjs');
 const { SupabaseSyncClient } = require('../electron/supabaseSyncClient.cjs');
-const { prepareCentralConfig } = require('./prepare-central-config.cjs');
 const { prepareSupabaseConfig } = require('./prepare-supabase-config.cjs');
 
 console.log('=========================================================================');
@@ -748,7 +747,7 @@ async function runTests() {
       () => prepareSupabaseConfig({ outPath: packagedCfgPath, env: { MEDIFLOW_SUPABASE_URL: 'https://demo.supabase.co', MEDIFLOW_SUPABASE_PUBLISHABLE_KEY: serviceRoleJwt } }),
       /secrète|service_role/i
     );
-    const prepSupa = prepareCentralConfig({
+    const prepSupa = prepareSupabaseConfig({
       outPath: packagedCfgPath,
       env: { MEDIFLOW_SUPABASE_URL: 'https://clinic-prod.supabase.co/', MEDIFLOW_SUPABASE_PUBLISHABLE_KEY: anonJwt },
     });

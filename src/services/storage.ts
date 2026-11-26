@@ -749,6 +749,7 @@ export class StorageRepository {
           paymentMethod: 'ESPECES',
           status: newConsultation.billingStatus,
           createdAt: now,
+          updatedAt: now,
         };
         db.billingRecords.unshift(billingRecord);
       }
@@ -758,6 +759,7 @@ export class StorageRepository {
       if (queueIdx !== -1) {
         db.waitingQueue[queueIdx].status = 'COMPLETED';
         db.waitingQueue[queueIdx].completedAt = now;
+        db.waitingQueue[queueIdx].updatedAt = now;
       }
 
       // If patient had an appointment today, mark as completed
@@ -765,6 +767,7 @@ export class StorageRepository {
       const apptIdx = db.appointments.findIndex((a) => a.patientId === newConsultation.patientId && a.date === todayStr && a.status !== 'COMPLETED' && a.status !== 'CANCELLED');
       if (apptIdx !== -1) {
         db.appointments[apptIdx].status = 'COMPLETED';
+        db.appointments[apptIdx].updatedAt = now;
       }
 
       const saveRes = await this.saveDatabase(db);
@@ -864,12 +867,14 @@ export class StorageRepository {
       }
 
       const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
       const newPrescription: Prescription = {
         ...prescriptionData,
         type: this.normalizePrescriptionType(prescriptionData.type),
         id: `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('ORD'),
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
 
       db.prescriptions.unshift(newPrescription);
@@ -879,6 +884,7 @@ export class StorageRepository {
         const cs = db.consultations.find((c) => c.id === newPrescription.consultationId);
         if (cs) {
           cs.linkedPrescriptionId = newPrescription.id;
+          cs.updatedAt = now;
         }
       }
 
@@ -916,6 +922,7 @@ export class StorageRepository {
       }
 
       const patientName = `${patient.lastName.toUpperCase()} ${patient.firstName}`;
+      const now = new Date().toISOString();
 
       const updatedPrescription: Prescription = {
         ...existing,
@@ -923,6 +930,7 @@ export class StorageRepository {
         id: existing.id, // Preserve original ID
         reference: existing.reference, // Preserve original reference
         createdAt: existing.createdAt, // Preserve original creation timestamp
+        updatedAt: now,
         patientId: targetPatientId,
         patientName,
         type: this.normalizePrescriptionType(updates.type ?? existing.type),
@@ -936,6 +944,7 @@ export class StorageRepository {
         const cs = db.consultations.find((c) => c.id === updatedPrescription.consultationId);
         if (cs) {
           cs.linkedPrescriptionId = updatedPrescription.id;
+          cs.updatedAt = now;
         }
       }
 
@@ -972,6 +981,7 @@ export class StorageRepository {
         ...medData,
         genericName: medData.genericName?.trim() || '',
         id: `med-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        updatedAt: new Date().toISOString(),
       };
 
       db.medications.unshift(newMed);
@@ -990,7 +1000,7 @@ export class StorageRepository {
       const idx = db.medications.findIndex((m) => m.id === id);
       if (idx === -1) return { success: false, error: 'Médicament introuvable.' };
 
-      const updated = { ...db.medications[idx], ...updates };
+      const updated = { ...db.medications[idx], ...updates, updatedAt: new Date().toISOString() };
       db.medications[idx] = updated;
 
       const saveRes = await this.saveDatabase(db);
@@ -1005,6 +1015,7 @@ export class StorageRepository {
       const med = db.medications.find((m) => m.id === id);
       if (med) {
         med.isFavorite = !med.isFavorite;
+        med.updatedAt = new Date().toISOString();
         return this.saveDatabase(db);
       }
       return { success: false, error: 'Médicament introuvable.' };
@@ -1016,7 +1027,10 @@ export class StorageRepository {
       const db = this.cloneDatabase(this.getDatabase());
       const med = db.medications.find((m) => m.id === id);
       if (med) {
+        const now = new Date().toISOString();
         med.archived = true;
+        med.archivedAt = now;
+        med.updatedAt = now;
         return this.saveDatabase(db);
       }
       return { success: false, error: 'Médicament introuvable.' };
@@ -1059,11 +1073,13 @@ export class StorageRepository {
         };
       }
 
+      const now = new Date().toISOString();
       const newAppt: Appointment = {
         ...apptData,
         id: `rdv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('RDV'),
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
 
       db.appointments.push(newAppt);
@@ -1085,7 +1101,7 @@ export class StorageRepository {
       const idx = db.appointments.findIndex((a) => a.id === id);
       if (idx === -1) return { success: false, error: 'Rendez-vous introuvable.' };
 
-      const updated = { ...db.appointments[idx], ...updates };
+      const updated = { ...db.appointments[idx], ...updates, updatedAt: new Date().toISOString() };
       db.appointments[idx] = updated;
 
       const saveRes = await this.saveDatabase(db);
@@ -1103,7 +1119,9 @@ export class StorageRepository {
       const appt = db.appointments.find((a) => a.id === id);
       if (!appt) return { success: false, error: 'Rendez-vous introuvable.' };
 
+      const now = new Date().toISOString();
       appt.status = status;
+      appt.updatedAt = now;
 
       // If marked as ARRIVED, automatically add to waiting queue if not already there
       if (status === 'ARRIVED') {
@@ -1122,7 +1140,8 @@ export class StorageRepository {
             patientName: appt.patientName,
             appointmentId: appt.id,
             isWalkIn: false,
-            arrivalTime: new Date().toISOString(),
+            arrivalTime: now,
+            updatedAt: now,
             status: 'WAITING',
             priority: 'NORMAL',
             notes: appt.reason,
@@ -1155,11 +1174,13 @@ export class StorageRepository {
         ? Math.max(...db.waitingQueue.map((q) => q.ticketNumber || 0)) + 1
         : 1;
 
+      const now = new Date().toISOString();
       const newEntry: WaitingQueueEntry = {
         ...entryData,
         id: `wait-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         ticketNumber: nextTicket,
-        arrivalTime: new Date().toISOString(),
+        arrivalTime: now,
+        updatedAt: now,
         status: 'WAITING',
       };
 
@@ -1181,6 +1202,7 @@ export class StorageRepository {
 
       entry.status = status;
       const now = new Date().toISOString();
+      entry.updatedAt = now;
 
       if (status === 'CALLED') {
         entry.calledAt = now;
@@ -1204,8 +1226,10 @@ export class StorageRepository {
         return { success: true, data: null };
       }
 
+      const now = new Date().toISOString();
       waiting.status = 'CALLED';
-      waiting.calledAt = new Date().toISOString();
+      waiting.calledAt = now;
+      waiting.updatedAt = now;
 
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };
@@ -1232,12 +1256,14 @@ export class StorageRepository {
       }
 
       const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
       const newDoc: MedicalDocument = {
         ...docData,
         content: docData.content ?? '',
         id: `doc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('DOC'),
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
 
       db.medicalDocuments.unshift(newDoc);
@@ -1264,7 +1290,7 @@ export class StorageRepository {
       const idx = db.medicalDocuments.findIndex((d) => d.id === id);
       if (idx === -1) return { success: false, error: 'Document introuvable.' };
 
-      const updated = { ...db.medicalDocuments[idx], ...updates };
+      const updated = { ...db.medicalDocuments[idx], ...updates, updatedAt: new Date().toISOString() };
       db.medicalDocuments[idx] = updated;
 
       const saveRes = await this.saveDatabase(db);
@@ -1289,6 +1315,7 @@ export class StorageRepository {
       const newAct: MedicalAct = {
         ...actData,
         id: `act-${Date.now()}`,
+        updatedAt: new Date().toISOString(),
       };
 
       db.medicalActs.push(newAct);
@@ -1304,7 +1331,7 @@ export class StorageRepository {
       const idx = db.medicalActs.findIndex((a) => a.id === id);
       if (idx === -1) return { success: false, error: 'Acte introuvable.' };
 
-      const updated = { ...db.medicalActs[idx], ...updates };
+      const updated = { ...db.medicalActs[idx], ...updates, updatedAt: new Date().toISOString() };
       db.medicalActs[idx] = updated;
 
       const saveRes = await this.saveDatabase(db);
@@ -1328,11 +1355,13 @@ export class StorageRepository {
       }
 
       const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
       const newBill: BillingRecord = {
         ...billData,
         id: `fac-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('FAC'),
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
 
       db.billingRecords.unshift(newBill);
@@ -1360,6 +1389,7 @@ export class StorageRepository {
         ...existing,
         ...updates,
         balanceDue,
+        updatedAt: new Date().toISOString(),
       };
       db.billingRecords[idx] = updated;
 
@@ -1384,10 +1414,12 @@ export class StorageRepository {
       }
 
       const db = this.cloneDatabase(this.getDatabase());
+      const now = new Date().toISOString();
       const newMsg: InternalMessage = {
         ...msgData,
         id: `msg-${Date.now()}`,
-        date: new Date().toISOString(),
+        date: now,
+        updatedAt: now,
         isRead: false,
       };
 
@@ -1403,8 +1435,10 @@ export class StorageRepository {
       const db = this.cloneDatabase(this.getDatabase());
       const msg = db.internalMessages.find((m) => m.id === id);
       if (msg) {
+        const now = new Date().toISOString();
         msg.isRead = true;
-        msg.readAt = new Date().toISOString();
+        msg.readAt = now;
+        msg.updatedAt = now;
         return this.saveDatabase(db);
       }
       return { success: false, error: 'Message introuvable.' };
@@ -1526,6 +1560,7 @@ export class StorageRepository {
     const patient = db.patients.find((p) => p.id === data.patientId);
     const patientName = patient ? `${patient.lastName.toUpperCase()} ${patient.firstName}` : data.patientName || 'Patient';
 
+    const now = new Date().toISOString();
     if (existingIdx !== -1) {
       const existing = db.prescriptions[existingIdx];
       const updated: Prescription = {
@@ -1533,6 +1568,7 @@ export class StorageRepository {
         ...data,
         patientName,
         type: this.normalizePrescriptionType(data.type ?? existing.type),
+        updatedAt: now,
       };
       db.prescriptions[existingIdx] = updated;
       this.saveDatabase(db);
@@ -1544,7 +1580,8 @@ export class StorageRepository {
         reference: this.generateUniqueRef('ORD'),
         patientName,
         type: this.normalizePrescriptionType(data.type),
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
       db.prescriptions.unshift(newPrescription);
       this.saveDatabase(db);
@@ -1558,6 +1595,7 @@ export class StorageRepository {
 
     const commercialName = data.brandName || data.commercialName || 'Médicament';
     const genericName = data.genericName || data.dci || '';
+    const now = new Date().toISOString();
 
     if (existingIdx !== -1) {
       const updated: Medication = {
@@ -1565,6 +1603,7 @@ export class StorageRepository {
         ...data,
         brandName: commercialName,
         genericName,
+        updatedAt: now,
       };
       db.medications[existingIdx] = updated;
       this.saveDatabase(db);
@@ -1579,6 +1618,7 @@ export class StorageRepository {
         route: data.route || 'Orale',
         category: data.category || 'Général',
         isFavorite: !!data.isFavorite,
+        updatedAt: now,
       };
       db.medications.unshift(newMed);
       this.saveDatabase(db);
@@ -1598,6 +1638,7 @@ export class StorageRepository {
     const patient = db.patients.find((p) => p.id === data.patientId);
     const patientName = patient ? `${patient.lastName.toUpperCase()} ${patient.firstName}` : data.patientName || 'Patient';
     const patientPhone = patient?.phone || data.patientPhone || '';
+    const now = new Date().toISOString();
 
     if (existingIdx !== -1) {
       const updated: Appointment = {
@@ -1606,6 +1647,7 @@ export class StorageRepository {
         patientName,
         patientPhone,
         startTime: data.time || data.startTime || db.appointments[existingIdx].startTime,
+        updatedAt: now,
       };
       db.appointments[existingIdx] = updated;
       this.saveDatabase(db);
@@ -1618,7 +1660,8 @@ export class StorageRepository {
         patientName,
         patientPhone,
         startTime: data.time || data.startTime || '09:00',
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
       db.appointments.push(newAppt);
       this.saveDatabase(db);
@@ -1647,12 +1690,14 @@ export class StorageRepository {
     const existingIdx = data.id ? db.medicalDocuments.findIndex((d) => d.id === data.id) : -1;
     const patient = db.patients.find((p) => p.id === data.patientId);
     const patientName = patient ? `${patient.lastName.toUpperCase()} ${patient.firstName}` : data.patientName || 'Patient';
+    const now = new Date().toISOString();
 
     if (existingIdx !== -1) {
       const updated: MedicalDocument = {
         ...db.medicalDocuments[existingIdx],
         ...data,
         patientName,
+        updatedAt: now,
       };
       db.medicalDocuments[existingIdx] = updated;
       this.saveDatabase(db);
@@ -1663,7 +1708,8 @@ export class StorageRepository {
         id: `doc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         reference: this.generateUniqueRef('DOC'),
         patientName,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
       db.medicalDocuments.unshift(newDoc);
       this.saveDatabase(db);
@@ -1678,6 +1724,7 @@ export class StorageRepository {
     const patientName = patient ? `${patient.lastName.toUpperCase()} ${patient.firstName}` : data.patientName || 'Patient';
 
     const balanceDue = Math.max(0, data.totalAmount - data.amountPaid);
+    const now = new Date().toISOString();
 
     if (existingIdx !== -1) {
       const updated: BillingRecord = {
@@ -1685,6 +1732,7 @@ export class StorageRepository {
         ...data,
         patientName,
         balanceDue,
+        updatedAt: now,
       };
       db.billingRecords[existingIdx] = updated;
       this.saveDatabase(db);
@@ -1696,7 +1744,8 @@ export class StorageRepository {
         reference: this.generateUniqueRef('FAC'),
         patientName,
         balanceDue,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
       db.billingRecords.unshift(newBill);
       this.saveDatabase(db);
@@ -1713,11 +1762,13 @@ export class StorageRepository {
   public static saveInternalMessage(data: any): InternalMessage {
     const db = this.cloneDatabase(this.getDatabase());
     const existingIdx = data.id ? db.internalMessages.findIndex((m) => m.id === data.id) : -1;
+    const now = new Date().toISOString();
 
     if (existingIdx !== -1) {
       const updated: InternalMessage = {
         ...db.internalMessages[existingIdx],
         ...data,
+        updatedAt: now,
       };
       db.internalMessages[existingIdx] = updated;
       this.saveDatabase(db);
@@ -1725,7 +1776,8 @@ export class StorageRepository {
     } else {
       const newMsg: InternalMessage = {
         id: `msg-${Date.now()}`,
-        date: new Date().toISOString(),
+        date: now,
+        updatedAt: now,
         fromUser: data.fromUser || data.senderName || 'Secrétariat',
         toUser: data.toUser || 'Médecin',
         senderRole: data.senderRole || 'SECRETAIRE',
@@ -1754,6 +1806,7 @@ export class StorageRepository {
       defaultPrice: Number(data.defaultPrice ?? data.price ?? 0),
       category: data.category || 'CONSULTATION',
       description: data.description,
+      updatedAt: new Date().toISOString(),
     };
     db.medicalActs.push(newAct);
     this.saveDatabase(db);
@@ -1850,6 +1903,7 @@ export class StorageRepository {
           id: `rdv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           reference: this.generateUniqueRef('RDV'),
           createdAt: now,
+          updatedAt: now,
         };
         db.appointments.push(newAppt);
         importedCount++;
@@ -1905,6 +1959,7 @@ export class StorageRepository {
           id: `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           reference: this.generateUniqueRef('ORD'),
           createdAt: now,
+          updatedAt: now,
         };
         db.prescriptions.unshift(newPrescription);
         importedCount++;
@@ -1930,6 +1985,7 @@ export class StorageRepository {
           id: `doc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           reference: this.generateUniqueRef('DOC'),
           createdAt: now,
+          updatedAt: now,
         };
         db.medicalDocuments.unshift(newDoc);
         importedCount++;
@@ -1958,6 +2014,7 @@ export class StorageRepository {
           reference: this.generateUniqueRef('FAC'),
           balanceDue,
           createdAt: now,
+          updatedAt: now,
         };
         db.billingRecords.unshift(newBill);
         importedCount++;
@@ -1989,10 +2046,12 @@ export class StorageRepository {
       }
       const db = this.cloneDatabase(this.getDatabase());
       if (!db.patientMedicalHistories) db.patientMedicalHistories = [];
+      const now = new Date().toISOString();
       const newEntry: PatientMedicalHistoryEntry = {
         ...entry,
         id: `pmh-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
         modifications: [],
       };
       db.patientMedicalHistories.unshift(newEntry);
@@ -2087,10 +2146,12 @@ export class StorageRepository {
       if (!vital.patientId) return { success: false, error: 'Patient requis.' };
       const db = this.cloneDatabase(this.getDatabase());
       if (!db.patientVitalEntries) db.patientVitalEntries = [];
+      const now = new Date().toISOString();
       const newEntry: PatientVitalEntry = {
         ...vital,
         id: `vit-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
         source: vital.source || 'STANDALONE',
       };
       db.patientVitalEntries.unshift(newEntry);
@@ -2133,16 +2194,18 @@ export class StorageRepository {
         db.clinicalTemplates = [...DEFAULT_CLINICAL_TEMPLATES];
       }
       let saved: ClinicalTemplate;
+      const now = new Date().toISOString();
       if (tpl.id) {
         const idx = db.clinicalTemplates.findIndex((t) => t.id === tpl.id);
         if (idx !== -1) {
-          saved = { ...db.clinicalTemplates[idx], ...tpl, updatedAt: new Date().toISOString() };
+          saved = { ...db.clinicalTemplates[idx], ...tpl, updatedAt: now };
           db.clinicalTemplates[idx] = saved;
         } else {
           saved = {
             ...tpl,
             id: tpl.id,
-            createdAt: new Date().toISOString(),
+            createdAt: now,
+            updatedAt: now,
           };
           db.clinicalTemplates.unshift(saved);
         }
@@ -2150,7 +2213,8 @@ export class StorageRepository {
         saved = {
           ...tpl,
           id: `tpl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-          createdAt: new Date().toISOString(),
+          createdAt: now,
+          updatedAt: now,
         };
         db.clinicalTemplates.unshift(saved);
       }
@@ -2167,6 +2231,7 @@ export class StorageRepository {
       const idx = db.clinicalTemplates.findIndex((t) => t.id === id);
       if (idx !== -1) {
         db.clinicalTemplates[idx].archived = true;
+        db.clinicalTemplates[idx].updatedAt = new Date().toISOString();
       }
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };
@@ -2219,10 +2284,12 @@ export class StorageRepository {
         return { success: false, error: 'Fichier et patient requis.' };
       }
       const attachmentId = `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const now = new Date().toISOString();
       let persistedAttachment: MedicalAttachment = {
         ...attachment,
         id: attachmentId,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
 
       if (
@@ -2298,14 +2365,15 @@ export class StorageRepository {
       const db = this.cloneDatabase(this.getDatabase());
       if (!db.labCatalogues || db.labCatalogues.length === 0) db.labCatalogues = [...DEFAULT_LAB_CATALOGUE];
       const idx = db.labCatalogues.findIndex((l) => l.id === item.id);
+      const stampedItem: LabAnalysisItem = { ...item, updatedAt: new Date().toISOString() };
       if (idx !== -1) {
-        db.labCatalogues[idx] = item;
+        db.labCatalogues[idx] = stampedItem;
       } else {
-        db.labCatalogues.push(item);
+        db.labCatalogues.push(stampedItem);
       }
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };
-      return { success: true, data: item };
+      return { success: true, data: stampedItem };
     });
   }
 
@@ -2319,14 +2387,15 @@ export class StorageRepository {
       const db = this.cloneDatabase(this.getDatabase());
       if (!db.labPanels || db.labPanels.length === 0) db.labPanels = [...DEFAULT_LAB_PANELS];
       const idx = db.labPanels.findIndex((p) => p.id === panel.id);
+      const stampedPanel: LabPanel = { ...panel, updatedAt: new Date().toISOString() };
       if (idx !== -1) {
-        db.labPanels[idx] = panel;
+        db.labPanels[idx] = stampedPanel;
       } else {
-        db.labPanels.push(panel);
+        db.labPanels.push(stampedPanel);
       }
       const saveRes = await this.saveDatabase(db);
       if (!saveRes.success) return { success: false, error: saveRes.error };
-      return { success: true, data: panel };
+      return { success: true, data: stampedPanel };
     });
   }
 
@@ -2398,6 +2467,7 @@ export class StorageRepository {
         balanceDue: newBalanceDue,
         status: newStatus,
         paymentTransactions: [...(bill.paymentTransactions || []), newTx],
+        updatedAt: now,
       };
       db.billingRecords[idx] = updatedBill;
 
@@ -2406,6 +2476,7 @@ export class StorageRepository {
         const cIdx = db.consultations.findIndex((c) => c.id === bill.consultationId);
         if (cIdx !== -1) {
           db.consultations[cIdx].billingStatus = newStatus;
+          db.consultations[cIdx].updatedAt = now;
         }
       }
 

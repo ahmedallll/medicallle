@@ -57,6 +57,20 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'license.hoursUnit': 'h',
     'license.minsUnit': 'min',
 
+    // Sync & Offline Continuity
+    'sync.online': 'En ligne',
+    'sync.offline': 'Hors ligne',
+    'sync.pendingCount': '{count} en attente',
+    'sync.syncing': 'Synchronisation en cours',
+    'sync.reauthRequired': 'Reconnexion requise',
+    'sync.offlineSessionBadge': 'Hors ligne · Session locale',
+    'sync.reauthToSyncBanner': 'Connexion Internet rétablie — reconnectez-vous en ligne pour synchroniser vos modifications en attente.',
+    'sync.reauthToSyncCta': 'Se reconnecter',
+    'sync.syncNow': 'Synchroniser maintenant',
+    'sync.rejectedWarning': 'Certaines modifications hors ligne ont été refusées par le serveur :',
+    'sync.crossEmployeeWarning': "Des modifications hors ligne d'un autre compte sont en attente sur ce poste.",
+    'sync.dismiss': 'Ignorer',
+
     // Common Buttons & Actions
     'common.save': 'Enregistrer',
     'common.cancel': 'Annuler',
@@ -2016,6 +2030,20 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'license.daysUnit': 'ي',
     'license.hoursUnit': 'س',
     'license.minsUnit': 'د',
+
+    // Sync & Offline Continuity
+    'sync.online': 'متصل',
+    'sync.offline': 'غير متصل',
+    'sync.pendingCount': '{count} قيد الانتظار',
+    'sync.syncing': 'جارٍ المزامنة...',
+    'sync.reauthRequired': 'يلزم إعادة تسجيل الدخول',
+    'sync.offlineSessionBadge': 'دون اتصال · جلسة محلية',
+    'sync.reauthToSyncBanner': 'تم استعادة الاتصال بالإنترنت — أعد تسجيل الدخول عبر الإنترنت لمزامنة تعديلاتك المعلقة.',
+    'sync.reauthToSyncCta': 'إعادة تسجيل الدخول',
+    'sync.syncNow': 'مزامنة الآن',
+    'sync.rejectedWarning': 'تم رفض بعض التعديلات غير المتصلة من الخادم:',
+    'sync.crossEmployeeWarning': 'توجد تعديلات غير متصلة لحساب موظف آخر بانتظار المزامنة على هذا الجهاز.',
+    'sync.dismiss': 'تجاهل',
 
     // Common Buttons & Actions
     'common.save': 'حفظ',

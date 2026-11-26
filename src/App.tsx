@@ -4,10 +4,11 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, RefreshCw, X } from 'lucide-react';
 import { StorageRepository } from './services/storage';
 import { AuthService } from './services/authService';
 import { Patient, Consultation } from './types';
+import type { SyncStatusSnapshot } from './types/electron';
 import { TopBar } from './components/common/TopBar';
 import { Sidebar } from './components/common/Sidebar';
 import { StartupSplashScreen } from './components/common/StartupSplashScreen';
@@ -149,7 +150,9 @@ function AppBootGate() {
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     const handleRevoked = () => {
-      checkLicense();
+      clearLocalAuthState();
+      void refreshSetupStatus();
+      void checkLicense();
     };
     window.addEventListener('mediflow_auth_revoked', handleRevoked);
     const unsubRemote = window.electronAPI?.onRemoteSyncUpdate?.((evt) => {
@@ -161,7 +164,7 @@ function AppBootGate() {
       window.removeEventListener('mediflow_auth_revoked', handleRevoked);
       if (typeof unsubRemote === 'function') unsubRemote();
     };
-  }, [checkLicense]);
+  }, [checkLicense, clearLocalAuthState, refreshSetupStatus]);
 
   const isBootstrapping = (!isStorageReady && !initError) || isVerifying || isCheckingSetup;
 
@@ -299,7 +302,7 @@ function AccessDeniedView({ role }: { role: string }) {
 }
 
 function MainContent() {
-  const { role, session, canAccessModule, hasPermission, syncSessionMember } = useAuth();
+  const { role, session, isOfflineSession, logout, canAccessModule, hasPermission, syncSessionMember } = useAuth();
   const validModules = [
     'dashboard',
     'patients',
@@ -387,11 +390,92 @@ function MainContent() {
   // Global modals state & coordination
   const [dataRefreshKey, setDataRefreshKey] = useState(0);
   const [remoteSyncKey, setRemoteSyncKey] = useState(0);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot | null>(null);
+  const isManualSyncingRef = useRef(false);
+  const hasDispatchedRevocationRef = useRef(false);
+
+  const handleManualSync = useCallback(async () => {
+    if (!window.electronAPI?.reconnectAndSync || isManualSyncingRef.current) return;
+    isManualSyncingRef.current = true;
+    try {
+      const res = await window.electronAPI.reconnectAndSync();
+      if (res?.status) {
+        setSyncStatus(res.status);
+      } else if (window.electronAPI?.getClinicSyncStatus) {
+        const latest = await window.electronAPI.getClinicSyncStatus();
+        if (latest) setSyncStatus(latest);
+      }
+      if (res?.isRevoked) {
+        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: true, error: res.error } }));
+        return;
+      }
+      if (res?.success) {
+        const initRes = await StorageRepository.init();
+        if (initRes?.success) {
+          window.dispatchEvent(new CustomEvent('mediflow_settings_changed'));
+          window.dispatchEvent(new CustomEvent('mediflow_data_imported'));
+          setRemoteSyncKey((k) => k + 1);
+          setDataRefreshKey((k) => k + 1);
+        }
+      }
+    } catch {
+      // ignore transient IPC error
+    } finally {
+      isManualSyncingRef.current = false;
+    }
+  }, []);
+
+  const handleDismissRejectedItem = useCallback(async (id: number) => {
+    try {
+      const res = await window.electronAPI?.dismissRejectedSyncItem?.(id);
+      if (res?.status) {
+        setSyncStatus(res.status);
+      } else if (window.electronAPI?.getClinicSyncStatus) {
+        const latest = await window.electronAPI.getClinicSyncStatus();
+        if (latest) setSyncStatus(latest);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
+    let mounted = true;
+    if (window.electronAPI?.getClinicSyncStatus) {
+      void window.electronAPI.getClinicSyncStatus().then((snap) => {
+        if (mounted && snap) {
+          setSyncStatus(snap);
+        }
+      }).catch(() => {});
+    }
+
+    const unsubSync = window.electronAPI?.onSyncStatusChange?.((snap) => {
+      if (!mounted || !snap) return;
+      setSyncStatus(snap);
+      if (snap.isRevoked && !hasDispatchedRevocationRef.current) {
+        hasDispatchedRevocationRef.current = true;
+        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: true, error: snap.lastError } }));
+      } else if (!snap.isRevoked) {
+        hasDispatchedRevocationRef.current = false;
+      }
+    });
+
+    const handleOnline = () => {
+      void handleManualSync();
+    };
+    const handleOffline = () => {
+      setSyncStatus((prev) =>
+        prev && prev.isRemote
+          ? { ...prev, online: false, status: 'offline' }
+          : prev
+      );
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
     const unsub = window.electronAPI?.onRemoteSyncUpdate?.((evt) => {
       if (evt?.type === 'device_revoked') {
-        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked'));
+        window.dispatchEvent(new CustomEvent('mediflow_auth_revoked', { detail: { isRevoked: true, error: evt?.error } }));
         return;
       }
       if (evt?.type === 'clinic_data') {
@@ -406,9 +490,13 @@ function MainContent() {
       }
     });
     return () => {
+      mounted = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (typeof unsubSync === 'function') unsubSync();
       if (typeof unsub === 'function') unsub();
     };
-  }, []);
+  }, [handleManualSync]);
 
   useEffect(() => {
     if (!session?.userId) return;
@@ -1029,6 +1117,11 @@ function MainContent() {
         onSelectPatient={handleOpenPatientProfile}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenShortcutsHelp={() => setIsHelpModalOpen(true)}
+        syncStatus={syncStatus}
+        onManualSync={handleManualSync}
+        onReauthForSync={() => {
+          void logout();
+        }}
       />
 
       {/* Main Workspace */}
@@ -1061,6 +1154,63 @@ function MainContent() {
               >
                 <X className="w-3.5 h-3.5" />
               </button>
+            </div>
+          )}
+
+          {(isOfflineSession || syncStatus?.isOfflineSession) &&
+            (syncStatus?.reauthRequired ||
+              syncStatus?.reauthRequiredForSync ||
+              syncStatus?.status === 'reauth_required') && (
+              <div className="max-w-7xl mx-auto mb-4 p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-100 text-xs font-medium flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2.5">
+                  <RefreshCw className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                  <span>
+                    {t(
+                      'sync.reauthToSyncBanner',
+                      'Connexion Internet rétablie — reconnectez-vous en ligne pour synchroniser vos modifications en attente.'
+                    )}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold shrink-0 cursor-pointer transition-colors"
+                >
+                  {t('sync.reauthToSyncCta', 'Se reconnecter')}
+                </button>
+              </div>
+            )}
+
+          {syncStatus?.hasForeignPending && (
+            <div className="max-w-7xl mx-auto mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-medium flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>{t('sync.crossEmployeeWarning', "Des modifications hors ligne d'un autre compte sont en attente sur ce poste.")}</span>
+            </div>
+          )}
+
+          {syncStatus && syncStatus.rejectedCount > 0 && (
+            <div className="max-w-7xl mx-auto mb-4 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs space-y-2">
+              <div className="font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <span>{t('sync.rejectedWarning', 'Certaines modifications hors ligne ont été refusées par le serveur :')}</span>
+              </div>
+              <div className="space-y-1.5 ps-6">
+                {(syncStatus.rejectedItems || []).map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 bg-white/70 dark:bg-slate-900/60 px-2.5 py-1.5 rounded-lg border border-rose-200/70 dark:border-rose-800/70">
+                    <span className="truncate">
+                      <span className="font-semibold">{item.tableName || item.action}</span>
+                      {item.reason ? ` — ${item.reason}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDismissRejectedItem(item.id)}
+                      className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:underline shrink-0 cursor-pointer"
+                    >
+                      {t('sync.dismiss', 'Ignorer')}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

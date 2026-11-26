@@ -35,6 +35,8 @@
     "test:supabase-session-security": "tsx scripts/test-supabase-session-security.ts",
     "test:supabase-multidevice": "tsx scripts/test-supabase-multidevice-staging.ts",
     "test:supabase-rbac": "tsx scripts/test-electron-supabase-integration-and-rbac.ts",
+    "test:phase1-offline": "tsx scripts/test-phase1-offline-continuity.ts",
+    "test:phase2-offline-auth": "node scripts/test-phase2-offline-auth.cjs",
     "test:ai-assistant": "tsx scripts/test-ai-assistant-upgrade.ts",
     "test": "npm run test:shortcuts && npm run test:license && npm run test:updater && npm run test:i18n && npm run test:vision && npm run test:ai-assistant && npm run test:archive && npm run test:logo && npm run test:medical && npm run test:recovery && npm run test:icon && npm run test:users && npm run test:clinic-licensing && npm run test:three-computers && npm run test:ipc-multidevice && npm run test:e2e-multidevice && npm run test:central-config && npm run test:device-reset && npm run test:rollback",
     "lint": "tsc --noEmit",

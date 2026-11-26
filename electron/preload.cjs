@@ -89,6 +89,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getClinicConnectionStatus: () => ipcRenderer.invoke('clinic:get-connection-status'),
   getClinicSyncStatus: () => ipcRenderer.invoke('clinic:get-sync-status'),
   flushPendingSync: () => ipcRenderer.invoke('clinic:flush-pending-sync'),
+  reconnectAndSync: () => ipcRenderer.invoke('clinic:reconnect-and-sync'),
+  dismissRejectedSyncItem: (id) => ipcRenderer.invoke('clinic:dismiss-rejected-sync-item', id),
   uploadMedicalAttachment: (payload) => ipcRenderer.invoke('attachments:upload', payload),
   getMedicalAttachmentUrl: (storagePath) => ipcRenderer.invoke('attachments:get-url', { storagePath }),
   deleteMedicalAttachment: (storagePath) => ipcRenderer.invoke('attachments:delete', { storagePath }),
@@ -101,6 +103,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('clinic:remote-sync-update', handler);
     return () => ipcRenderer.removeListener('clinic:remote-sync-update', handler);
+  },
+  onSyncStatusChange: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('clinic:sync-status-updated', handler);
+    return () => ipcRenderer.removeListener('clinic:sync-status-updated', handler);
   },
   courierGetCredentialStatus: (provider) =>
     ipcRenderer.invoke('courier:get-credential-status', provider),
