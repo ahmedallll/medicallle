@@ -15,13 +15,10 @@ import {
   Trash2,
   X,
   HardDriveDownload,
-  ShieldCheck,
-  LogIn,
 } from 'lucide-react';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { LanguageFlag } from './FlagIcons';
 import { MediFlowLogo } from './MediFlowLogo';
-import logoImg from '../../assets/logo.webp';
 import { AuthService } from '../../services/authService';
 
 export interface StartupSplashScreenProps {
@@ -253,6 +250,10 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
       );
     }
 
+    if (rawMsg && !/invalid|invalide|introuvable|not found|غير صالح/.test(normalized)) {
+      return rawMsg;
+    }
+
     return t(
       'license.invalidError',
       'Clé de licence invalide. Vérifiez la clé puis réessayez.'
@@ -345,7 +346,6 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
     setActiveExistingClinic(null);
     setStaffUsername('');
     setStaffPassword('');
-    setShowStaffPassword(false);
     setStaffError(null);
     if (onCancelExistingClinicActivation) {
       onCancelExistingClinicActivation();
@@ -395,7 +395,6 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
       setActiveExistingClinic(null);
       setStaffUsername('');
       setStaffPassword('');
-      setShowStaffPassword(false);
       setStaffError(null);
       setLocalError(null);
       setIsConflictDetected(false);
@@ -454,20 +453,19 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
 
   return (
     <div
-      className="w-screen h-screen overflow-y-auto flex flex-col items-center select-none bg-[#F4F7FB] text-slate-900 font-sans antialiased relative px-4 pt-14 pb-6 sm:px-6 sm:py-6"
+      className="w-screen h-screen overflow-y-auto flex flex-col items-center justify-center select-none bg-gradient-to-br from-slate-50 via-blue-50/50 to-indigo-50/40 text-slate-900 font-sans antialiased relative p-4"
       dir={dir}
     >
       {/* Top Language Switcher */}
-      <div className="absolute top-4 end-6 sm:top-5 sm:end-8 z-20 flex items-center gap-3">
+      <div className="absolute top-6 end-8 z-20 flex items-center gap-3">
         <button
           type="button"
           onClick={() => setLanguage(language === 'fr' ? 'ar' : 'fr')}
-          className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer shadow-xs flex items-center gap-2 text-xs font-semibold"
+          className="p-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer shadow-sm flex items-center justify-center"
           title={language === 'fr' ? 'Passer en Arabe (العربية)' : 'Passer en Français (FR)'}
           aria-label={language === 'fr' ? 'Passer en Arabe' : 'Passer en Français'}
         >
-          <LanguageFlag lang={language === 'fr' ? 'ar' : 'fr'} className="w-5 h-3.5 rounded-xs" />
-          <span>{language === 'fr' ? 'العربية' : 'Français'}</span>
+          <LanguageFlag lang={language === 'fr' ? 'ar' : 'fr'} className="w-5 h-3.5" />
         </button>
       </div>
 
@@ -475,7 +473,7 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="relative z-10 max-w-lg w-full mx-auto my-auto text-center bg-white text-slate-900 rounded-3xl p-10 shadow-2xl border border-slate-200/80"
+          className="relative z-10 max-w-lg w-full mx-auto text-center bg-white text-slate-900 rounded-3xl p-10 shadow-2xl border border-slate-200/80"
         >
           <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 shadow-inner">
             <Check className="h-10 w-10" strokeWidth={3} />
@@ -495,238 +493,144 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
         </div>
       ) : activeExistingClinic ? (
         /* SECOND ACTIVATION — EXISTING CLINIC EMPLOYEE LOGIN */
-        <div className="relative z-10 max-w-[880px] w-full mx-auto my-auto bg-white text-slate-900 rounded-2xl shadow-[0_12px_36px_-12px_rgba(15,23,42,0.12)] border border-slate-200/90 overflow-hidden animate-in fade-in duration-200">
-          <div className="grid grid-cols-1 md:grid-cols-12">
-            {/* Left Identity Panel — Full Uncropped Logo & Existing Cabinet Context */}
-            <div className="md:col-span-5 bg-slate-50/90 border-b md:border-b-0 md:border-e border-slate-200/80 p-6 sm:p-7 flex flex-col justify-between gap-6">
-              <div className="space-y-5">
-                {/* Complete MediFlow DZ Logo with generous breathing space */}
-                <div className="py-1 flex items-center justify-start">
-                  <img
-                    src={logoImg}
-                    alt="MediFlow DZ"
-                    className="h-11 sm:h-12 w-auto max-w-[220px] object-contain select-none"
-                  />
-                </div>
-
-                {/* Cabinet Association Details */}
-                <div className="pt-5 border-t border-slate-200/80 space-y-3.5 text-start">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>
-                      {language === 'ar'
-                        ? 'رخصة مفعّلة ومرتبطة بعيادة مسجلة'
-                        : 'Licence associée à ce cabinet'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 text-[#1265F4] flex items-center justify-center shrink-0 mt-0.5">
-                      <Building2 className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-medium text-slate-500">
-                        {language === 'ar' ? 'العيادة الطبية' : 'Cabinet médical'}
-                      </p>
-                      <h2
-                        data-testid="existing-clinic-name"
-                        className="text-base sm:text-lg font-bold text-slate-900 leading-snug break-words"
-                      >
-                        {activeExistingClinic.clinicName}
-                      </h2>
-                      {activeExistingClinic.doctorName && (
-                        <p className="text-xs text-slate-600 mt-0.5 truncate">
-                          {activeExistingClinic.doctorName}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 text-start pt-2 border-t border-slate-200/60">
-                <h1 className="text-sm font-bold text-slate-800 leading-snug">
-                  {language === 'ar'
-                    ? 'هذه الرخصة مرتبطة بعيادة مسجلة بالفعل.'
-                    : 'Cette licence est déjà associée à une clinique.'}
-                </h1>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {language === 'ar'
-                    ? 'إذا كنت موظفاً تمت إضافتك من طرف مسؤول العيادة، يرجى تسجيل الدخول باستخدام معلومات الحساب التي تم تزويدك بها.'
-                    : "Si vous êtes un membre du personnel autorisé, veuillez vous connecter avec les identifiants fournis par l'administrateur."}
-                </p>
-              </div>
+        <div className="relative z-10 max-w-xl w-full mx-auto bg-white text-slate-900 rounded-3xl p-8 md:p-10 shadow-2xl border border-slate-200/80 animate-in fade-in duration-300">
+          {/* Logo & Header */}
+          <div className="text-center mb-6">
+            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-4 shadow-inner">
+              <MediFlowLogo size={44} />
             </div>
 
-            {/* Right Authentication Form Panel */}
-            <div className="md:col-span-7 bg-white p-6 sm:p-7 lg:p-8 flex flex-col justify-center">
-              <div className="mb-5 text-start">
-                <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-                  {language === 'ar' ? 'تسجيل دخول الموظفين' : 'Connexion du personnel'}
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  {language === 'ar'
-                    ? 'دخول المسؤول أو الطبيب أو السكرتير إلى مساحة عمل العيادة'
-                    : 'Accès Administrateur, Médecin ou Secrétaire'}
-                </p>
-              </div>
-
-              {staffError && (
-                <div
-                  role="alert"
-                  className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5 font-medium"
-                >
-                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                  <div className="leading-relaxed break-words flex-1 text-start">
-                    {staffError}
-                  </div>
-                </div>
+            {/* Clinic identification badge */}
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-50 border border-blue-200 rounded-full text-xs font-semibold text-blue-700 mb-3">
+              <Building2 className="w-3.5 h-3.5" />
+              <span>{activeExistingClinic.clinicName}</span>
+              {activeExistingClinic.doctorName && (
+                <span className="text-slate-400">• {activeExistingClinic.doctorName}</span>
               )}
-
-              <form onSubmit={handleStaffLogin} className="space-y-4">
-                <div>
-                  <label
-                    htmlFor="existing-clinic-username"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5 text-start"
-                  >
-                    {t('auth.username', "Nom d'utilisateur")}
-                  </label>
-                  <div className="relative group">
-                    <span className="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3.5 text-slate-400 group-focus-within:text-[#1265F4] transition-colors">
-                      <User className="w-4 h-4" />
-                    </span>
-                    <input
-                      id="existing-clinic-username"
-                      type="text"
-                      value={staffUsername}
-                      onChange={(e) => {
-                        setStaffUsername(e.target.value);
-                        if (staffError) setStaffError(null);
-                      }}
-                      placeholder={t('auth.usernamePlaceholder', 'ex: docteur, secretaire, admin')}
-                      autoComplete="username"
-                      disabled={staffSubmitting}
-                      className="w-full h-11 ps-10 pe-3.5 text-sm bg-slate-50/70 border border-slate-300 rounded-xl focus:bg-white focus:ring-3 focus:ring-[#1265F4]/15 focus:border-[#1265F4] focus:outline-none text-slate-900 placeholder:text-slate-400 transition-colors disabled:opacity-60"
-                      autoFocus
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="existing-clinic-password"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5 text-start"
-                  >
-                    {t('auth.password', 'Mot de passe')}
-                  </label>
-                  <div className="relative group">
-                    <span className="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3.5 text-slate-400 group-focus-within:text-[#1265F4] transition-colors">
-                      <Lock className="w-4 h-4" />
-                    </span>
-                    <input
-                      id="existing-clinic-password"
-                      type={showStaffPassword ? 'text' : 'password'}
-                      value={staffPassword}
-                      onChange={(e) => {
-                        setStaffPassword(e.target.value);
-                        if (staffError) setStaffError(null);
-                      }}
-                      placeholder="••••••••••••"
-                      autoComplete="current-password"
-                      disabled={staffSubmitting}
-                      className={`w-full h-11 ps-10 pe-11 text-sm bg-slate-50/70 border border-slate-300 rounded-xl focus:bg-white focus:ring-3 focus:ring-[#1265F4]/15 focus:border-[#1265F4] focus:outline-none text-slate-900 placeholder:text-slate-400 transition-colors disabled:opacity-60 ${
-                        showStaffPassword ? 'font-sans' : 'font-mono tracking-wider'
-                      }`}
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowStaffPassword(!showStaffPassword)}
-                      disabled={staffSubmitting}
-                      aria-label={
-                        showStaffPassword
-                          ? t('auth.hidePassword', 'Masquer le mot de passe')
-                          : t('auth.showPassword', 'Afficher le mot de passe')
-                      }
-                      title={
-                        showStaffPassword
-                          ? t('auth.hidePassword', 'Masquer le mot de passe')
-                          : t('auth.showPassword', 'Afficher le mot de passe')
-                      }
-                      className="absolute inset-y-0 end-1.5 my-auto w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1265F4] transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-1.5 flex flex-col gap-2">
-                  <button
-                    type="submit"
-                    disabled={staffSubmitting || !staffUsername.trim() || !staffPassword}
-                    className={`w-full h-11 px-5 font-semibold text-sm rounded-xl transition-all flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1265F4] whitespace-nowrap ${
-                      staffSubmitting
-                        ? 'bg-[#1265F4]/90 text-white cursor-wait shadow-sm'
-                        : 'bg-[#1265F4] hover:bg-[#0F56D9] active:bg-[#0C47B8] disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed text-white shadow-sm hover:shadow-md cursor-pointer'
-                    }`}
-                  >
-                    {staffSubmitting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
-                        <span>{language === 'ar' ? 'جارٍ التحقق والتوصيل...' : 'Connexion et liaison au cabinet...'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <LogIn className="w-4 h-4 shrink-0 rtl:rotate-180" />
-                        <span>{language === 'ar' ? 'تسجيل الدخول إلى العيادة' : 'Se connecter à la clinique'}</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCancelExistingClinic}
-                    disabled={staffSubmitting}
-                    className="w-full h-9 px-4 text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180 shrink-0" />
-                    <span>{language === 'ar' ? 'استخدام مفتاح رخصة آخر' : 'Utiliser une autre clé de licence'}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          {/* Compact Secondary Device Reset Footer Strip */}
-          <div
-            data-testid="startup-device-reset-section"
-            className="border-t border-slate-200/80 bg-slate-50/70 px-6 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5"
-          >
-            <div className="flex items-center gap-2 text-xs text-slate-600 text-start">
-              <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-              <span>
-                {language === 'ar'
-                  ? 'هل هذا الجهاز مرتبط بعيادة سابقة؟ يمكنك إعادة تعيينه محلياً.'
-                  : 'Ce poste contient le profil local d’une autre clinique ?'}
-              </span>
             </div>
 
-            <button
-              type="button"
-              data-testid="startup-device-reset-open-btn"
-              onClick={handleOpenResetModal}
-              disabled={isResettingDevice || staffSubmitting || isSubmitting}
-              className="shrink-0 py-1.5 px-3 bg-white hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 hover:border-rose-600 font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>{language === 'ar' ? 'إعادة تعيين هذا الجهاز' : 'Réinitialiser cet appareil'}</span>
-            </button>
+            {/* Exact Required Title */}
+            <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug">
+              {language === 'ar'
+                ? 'هذه الرخصة مرتبطة بعيادة مسجلة بالفعل.'
+                : 'Cette licence est déjà associée à une clinique.'}
+            </h1>
+
+            {/* Exact Required Instruction */}
+            <p className="text-xs md:text-sm text-slate-500 mt-2 leading-relaxed max-w-md mx-auto">
+              {language === 'ar'
+                ? 'إذا كنت موظفاً تمت إضافتك من طرف مسؤول العيادة، يرجى تسجيل الدخول باستخدام معلومات الحساب التي تم تزويدك بها.'
+                : "Si vous êtes un membre du personnel autorisé, veuillez vous connecter avec les identifiants fournis par l'administrateur."}
+            </p>
           </div>
+
+          {activeError && !staffError && (
+            <div className="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start justify-between gap-2.5 font-medium shadow-xs">
+              <div className="flex items-start gap-2.5 flex-1">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="leading-relaxed break-words flex-1">
+                  {activeError}
+                </div>
+              </div>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-800 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3 shrink-0" />
+                  <span>{language === 'ar' ? 'إعادة المحاولة' : 'Réessayer'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {staffError && (
+            <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5 font-medium shadow-xs">
+              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+              <div className="leading-relaxed break-words flex-1">
+                {staffError}
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleStaffLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                {language === 'ar' ? 'اسم المستخدم (Identifiant)' : "Identifiant d'utilisateur"}
+              </label>
+              <div className="relative">
+                <User className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
+                <input
+                  type="text"
+                  value={staffUsername}
+                  onChange={(e) => setStaffUsername(e.target.value)}
+                  placeholder={language === 'ar' ? 'مثال: dr_karim أو secretaire' : 'Ex: dr_karim ou secretaire'}
+                  className="w-full ps-9 pe-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#1265F4]/20 focus:border-[#1265F4] focus:outline-none text-slate-900"
+                  autoFocus
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                {language === 'ar' ? 'كلمة المرور (Mot de passe)' : 'Mot de passe'}
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 absolute start-3 top-3 text-slate-400" />
+                <input
+                  type={showStaffPassword ? 'text' : 'password'}
+                  value={staffPassword}
+                  onChange={(e) => setStaffPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="w-full ps-9 pe-10 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#1265F4]/20 focus:border-[#1265F4] focus:outline-none text-slate-900 font-mono"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowStaffPassword(!showStaffPassword)}
+                  aria-label={showStaffPassword ? t('common.hidePassword') : t('common.showPassword')}
+                  className="absolute end-3 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-2 flex flex-col gap-2.5">
+              <button
+                type="submit"
+                disabled={staffSubmitting || !staffUsername.trim() || !staffPassword}
+                className="w-full py-3 px-6 bg-[#1265F4] hover:bg-blue-600 active:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {staffSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
+                    <span>{language === 'ar' ? 'جارٍ التحقق والتوصيل...' : 'Connexion et liaison au cabinet...'}</span>
+                  </>
+                ) : (
+                  <span>{language === 'ar' ? 'تسجيل الدخول إلى العيادة' : 'Se connecter à la clinique'}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCancelExistingClinic}
+                className="w-full py-2 px-4 text-xs font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                <span>{language === 'ar' ? 'استخدام مفتاح رخصة آخر' : 'Utiliser une autre clé de licence'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Secondary Danger Zone Action below Existing Clinic Employee Login Form */}
+          {renderDeviceResetDangerSection()}
         </div>
       ) : !isLicenseRequired ? (
         /* NORMAL STARTUP INITIALIZATION */
-        <div className="relative z-10 max-w-md w-full mx-auto my-auto text-center bg-white text-slate-900 rounded-3xl p-10 shadow-2xl border border-slate-200/80 space-y-6">
+        <div className="relative z-10 max-w-md w-full mx-auto text-center bg-white text-slate-900 rounded-3xl p-10 shadow-2xl border border-slate-200/80 space-y-6">
           <div className="w-20 h-20 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto shadow-inner">
             <MediFlowLogo size={56} />
           </div>
@@ -770,7 +674,7 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
         </div>
       ) : (
         /* LIGHT BACKGROUND LICENSE ACTIVATION SCREEN WITH LOGO & DEVICE ID */
-        <div className="relative z-10 max-w-xl w-full mx-auto my-auto bg-white text-slate-900 rounded-3xl p-8 md:p-10 shadow-2xl border border-slate-200/80 animate-in fade-in duration-300">
+        <div className="relative z-10 max-w-xl w-full mx-auto bg-white text-slate-900 rounded-3xl p-8 md:p-10 shadow-2xl border border-slate-200/80 animate-in fade-in duration-300">
           {/* Logo & Header */}
           <div className="text-center mb-6">
             <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-4 shadow-inner">
@@ -922,8 +826,8 @@ export const StartupSplashScreen: React.FC<StartupSplashScreenProps> = ({
                 </li>
                 <li className="font-semibold text-emerald-700">
                   {language === 'ar'
-                    ? 'لن يتم حذف العيادات أو التراخيص أو الموظفين أو ملفات المرضى الموجودة على الخادم المركزي للعيادة.'
-                    : 'Les cliniques, licences, employés et dossiers patients enregistrés sur le serveur central ne seront pas supprimés.'}
+                    ? 'لن يتم حذف العيادات أو التراخيص أو الموظفين أو ملفات المرضى الموجودة على Supabase.'
+                    : 'Les cliniques, licences, employés et dossiers patients existants sur Supabase ne seront pas supprimés.'}
                 </li>
               </ul>
             </div>

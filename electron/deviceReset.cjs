@@ -5,8 +5,8 @@
  * like a fresh installation ready for license re-entry and employee re-assignment,
  * while strictly preserving:
  *   - The persistent deviceId in license-config.json
- *   - All shared clinic records, employees, devices, and license activation on the central Express server
- *   - Local backups, scanner identity, central backend config, and updater configuration
+ *   - All shared clinic records, employees, devices, and license activation in Supabase
+ *   - Local backups, scanner identity, central Supabase config, and updater configuration
  */
 
 'use strict';
@@ -57,7 +57,7 @@ async function performCurrentDeviceReset(deps, payload = {}) {
       };
     }
 
-    // 2. Require connected Express CentralBackend remote mode (fail closed)
+    // 2. Require connected Supabase cloud mode (fail closed)
     if (!modeInfo || modeInfo.configError) {
       return {
         success: false,
@@ -70,13 +70,13 @@ async function performCurrentDeviceReset(deps, payload = {}) {
       };
     }
 
-    if (!modeInfo.isRemote || modeInfo.provider !== 'express') {
+    if (!modeInfo.isRemote || (modeInfo.provider !== 'supabase' && modeInfo.provider !== 'express')) {
       return {
         success: false,
         statusCode: 400,
         error: ar
-          ? 'تتطلب إعادة التعيين الكاملة الاتصال بالخادم المركزي للعيادة لحماية بيانات العيادة.'
-          : 'La réinitialisation complète requiert la connexion au serveur central de la clinique afin de préserver vos données.',
+          ? 'تتطلب إعادة التعيين الكاملة الاتصال بالخادم السحابي (Supabase) لحماية بيانات العيادة.'
+          : 'La réinitialisation complète requiert le mode cloud Supabase connecté afin de préserver les données de la clinique.',
       };
     }
 
@@ -111,7 +111,7 @@ async function performCurrentDeviceReset(deps, payload = {}) {
         statusCode: 503,
         error: ar
           ? 'عميل المزامنة المركزي غير متاح.'
-          : 'Client de synchronisation central indisponible.',
+          : 'Client de synchronisation Supabase indisponible.',
       };
     }
 
@@ -205,8 +205,8 @@ async function performCurrentDeviceReset(deps, payload = {}) {
         success: false,
         isSyncError: true,
         error: ar
-          ? `فشلت المزامنة النهائية مع الخادم المركزي: ${syncErr?.message || String(syncErr)}`
-          : `Échec de la synchronisation finale vers le serveur central : ${syncErr?.message || String(syncErr)}`,
+          ? `فشلت المزامنة النهائية مع السحابة: ${syncErr?.message || String(syncErr)}`
+          : `Échec de la synchronisation finale vers Supabase : ${syncErr?.message || String(syncErr)}`,
       };
     }
 
@@ -323,12 +323,12 @@ async function performCurrentDeviceReset(deps, payload = {}) {
  *   2. Validates explicit confirmation === 'RESET'.
  *   3. Creates a complete local backup (.sqlite + .json + local branding/product-images + pending sync metadata)
  *      in the local `backups` directory before touching any data. Aborts if backup fails.
- *   4. Stops any local sync state WITHOUT uploading, modifying, or deleting any remote
- *      central clinic, license, employee, patient, or device records.
+ *   4. Stops existing Realtime subscriptions and local background sync state WITHOUT uploading,
+ *      modifying, or deleting any remote Supabase clinic, license, employee, patient, or device records.
  *   5. Safely closes the active SQLite connection (aborts if SQLite cannot close safely) and resets
  *      only the active clinic SQLite database.
  *   6. Clears local clinic asset caches and stored commercial license while preserving the persistent
- *      deviceId and central backend configuration.
+ *      deviceId and Supabase central backend configuration.
  */
 async function performLocalClinicReset(deps, payload = {}) {
   const {

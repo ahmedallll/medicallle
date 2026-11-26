@@ -84,41 +84,73 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setPendingSetupToken(result.setupAuthorizationToken || null);
         setVerifyError(null);
 
-        const isExisting = Boolean(result.isExistingClinic || result.requiresEmployeeLogin);
+        const isExisting = Boolean(
+          result.isExistingClinic ||
+          result.requiresEmployeeLogin ||
+          resolvedLicenseData?.isExistingClinic
+        );
         setIsExistingClinicLicense(isExisting);
 
-        if (result.isExistingClinic && result.requiresEmployeeLogin && result.clinic) {
+        if (isExisting && result.requiresEmployeeLogin) {
+          const resolvedClinic = result.clinic || resolvedLicenseData?.clinic;
           setExistingClinicActivation({
-            clinicName: result.clinic.clinicName,
-            doctorName: result.clinic.doctorName,
-            licenseKey: (resolvedLicenseData?.licenseKey || (result.clinic as any)?.licenseKey || '').trim().toUpperCase(),
+            clinicName: resolvedClinic?.clinicName || 'Cabinet Médical',
+            doctorName: resolvedClinic?.doctorName,
+            licenseKey: (resolvedLicenseData?.licenseKey || (resolvedClinic as any)?.licenseKey || '').trim().toUpperCase(),
           });
         } else {
           setExistingClinicActivation(null);
         }
       } else {
+        const stored = await LicenseService.getStoredLicense().catch(() => null);
+        const preserveExistingClinic = Boolean(
+          result.isUnavailable && (result.isExistingClinic || stored?.isExistingClinic)
+        );
         setIsValid(false);
-        setLicenseData(null);
         setIsOfflineGrace(false);
         setPendingSetupToken(null);
-        setExistingClinicActivation(null);
-        setIsExistingClinicLicense(false);
+        if (preserveExistingClinic) {
+          const fallbackData = result.licenseData || stored || null;
+          const preservedClinic = result.clinic || fallbackData?.clinic;
+          setLicenseData(fallbackData);
+          setIsExistingClinicLicense(true);
+          setExistingClinicActivation({
+            clinicName: preservedClinic?.clinicName || 'Cabinet Médical',
+            doctorName: preservedClinic?.doctorName,
+            licenseKey: (fallbackData?.licenseKey || (preservedClinic as any)?.licenseKey || '').trim().toUpperCase(),
+          });
+        } else {
+          setLicenseData(null);
+          setExistingClinicActivation(null);
+          setIsExistingClinicLicense(false);
+        }
         setVerifyError(result.error || 'Licence invalide ou révoquée.');
       }
 
       setIsVerifying(false);
       return result;
     } catch (err: any) {
+      const stored = await LicenseService.getStoredLicense().catch(() => null);
       setIsValid(false);
-      setLicenseData(null);
       setIsOfflineGrace(false);
       setPendingSetupToken(null);
-      setExistingClinicActivation(null);
-      setIsExistingClinicLicense(false);
+      if (stored?.isExistingClinic && stored.licenseKey) {
+        setLicenseData(stored);
+        setIsExistingClinicLicense(true);
+        setExistingClinicActivation({
+          clinicName: stored.clinic?.clinicName || 'Cabinet Médical',
+          doctorName: stored.clinic?.doctorName,
+          licenseKey: stored.licenseKey.trim().toUpperCase(),
+        });
+      } else {
+        setLicenseData(null);
+        setExistingClinicActivation(null);
+        setIsExistingClinicLicense(false);
+      }
       const errMsg = err?.message || 'Erreur lors de la vérification de la licence.';
       setVerifyError(errMsg);
       setIsVerifying(false);
-      return { valid: false, error: errMsg };
+      return { valid: false, isUnavailable: true, error: errMsg };
     }
   }, []);
 
@@ -159,10 +191,11 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setVerifyError(null);
         setIsActivating(false);
 
-        if ((result.requiresEmployeeLogin || result.isExistingClinic) && result.clinic) {
+        if (result.requiresEmployeeLogin || result.isExistingClinic) {
+          const resolvedClinic = result.clinic || resolvedLicenseData?.clinic;
           const info: ExistingClinicActivationInfo = {
-            clinicName: result.clinic.clinicName,
-            doctorName: result.clinic.doctorName,
+            clinicName: resolvedClinic?.clinicName || 'Cabinet Médical',
+            doctorName: resolvedClinic?.doctorName,
             licenseKey: key.trim().toUpperCase(),
           };
           setExistingClinicActivation(info);
@@ -170,7 +203,7 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
             success: true,
             isExistingClinic: true,
             requiresEmployeeLogin: true,
-            clinic: result.clinic,
+            clinic: resolvedClinic || info,
           };
         } else {
           setExistingClinicActivation(null);

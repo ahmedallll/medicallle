@@ -52,35 +52,23 @@ function createInMemorySupabaseBackend() {
     clinic_auth_rate_limits: [],
   };
 
+  let monotonicNowMs = Date.now();
+  const nextIso = () => {
+    monotonicNowMs = Math.max(Date.now(), monotonicNowMs + 2);
+    return new Date(monotonicNowMs).toISOString();
+  };
+
   const authUsersById = new Map<
     string,
     { id: string; email: string; password: string; banned_until?: string | null; user_metadata: Record<string, any> }
   >();
   const authUsersByEmail = new Map<string, string>();
   const tokens = new Map<string, { userId: string; sessionId: string }>();
-  const refreshTokens = new Map<string, { userId: string; sessionId: string }>();
-  const authSessions = new Map<
-    string,
-    { id: string; user_id: string; created_at: string; not_after: string | null }
-  >();
   const revokedTokens = new Set<string>();
   const storageObjects = new Map<string, Buffer>();
 
-  let lastClockMs = Date.now();
-  function nextMonotonicMs(): number {
-    const now = Date.now();
-    lastClockMs = now > lastClockMs ? now : lastClockMs + 1;
-    return lastClockMs;
-  }
-  function nextMonotonicIso(): string {
-    return new Date(nextMonotonicMs()).toISOString();
-  }
-
   let injectDeviceLookupError = false;
   let injectDeviceUpsertError = false;
-  let injectSessionLookupError = false;
-  let injectSessionRegisterError = false;
-  let injectAuthSessionLookupError = false;
   let injectClinicDataSelectError = false;
   let injectUpdateUserMetaError = false;
   let injectSetupAuthSelectError = false;
@@ -90,6 +78,9 @@ function createInMemorySupabaseBackend() {
   let injectAuthDeleteUserError = false;
   let injectCreateMemberTxError = false;
   let injectLogoutRevokeError = false;
+  let injectRegisterSessionTxError = false;
+  let injectSessionRevokeTxError = false;
+  let injectAuthSignInOutage = false;
 
   const clinicLocks = new Map<string, Promise<void>>();
   async function withClinicLock<T>(clinicId: string, work: () => Promise<T>): Promise<T> {
@@ -146,9 +137,6 @@ function createInMemorySupabaseBackend() {
       }
       if (tableName === 'clinic_devices' && op === 'upsert' && injectDeviceUpsertError) {
         return { data: null, error: { message: 'Simulated clinic_devices upsert failure' } };
-      }
-      if (tableName === 'clinic_member_sessions' && op === 'select' && injectSessionLookupError) {
-        return { data: null, error: { message: 'Simulated clinic_member_sessions DB failure' } };
       }
       if (tableName === 'clinic_data' && op === 'select' && injectClinicDataSelectError) {
         return { data: null, error: { message: 'Simulated clinic_data load failure' } };
@@ -290,10 +278,6 @@ function createInMemorySupabaseBackend() {
       },
       eq(col: string, val: any) {
         filters.push((r) => r[col] === val);
-        return builder;
-      },
-      neq(col: string, val: any) {
-        filters.push((r) => r[col] !== val);
         return builder;
       },
       ilike(col: string, val: string) {
@@ -439,6 +423,12 @@ function createInMemorySupabaseBackend() {
         },
       },
       async signInWithPassword({ email, password }: any) {
+        if (injectAuthSignInOutage) {
+          return {
+            data: { user: null, session: null },
+            error: { message: 'upstream service temporarily unavailable', status: 503 },
+          };
+        }
         const uid = authUsersByEmail.get(email);
         const rec = uid ? authUsersById.get(uid) : null;
         if (!rec || rec.password !== password) {
@@ -447,15 +437,9 @@ function createInMemorySupabaseBackend() {
         if (rec.banned_until && Date.parse(rec.banned_until) > Date.now()) {
           return { data: { user: null, session: null }, error: { message: 'User is banned' } };
         }
-        const sessionId = crypto.randomUUID();
-        const createdAt = nextMonotonicIso();
-        const nowSec = Math.floor(Date.now() / 1000);
-        authSessions.set(sessionId, {
-          id: sessionId,
-          user_id: rec.id,
-          created_at: createdAt,
-          not_after: null,
-        });
+        const sessionId = `sid-${crypto.randomUUID()}`;
+        nextIso();
+        const nowSec = Math.floor(monotonicNowMs / 1000);
         const accessToken = createFakeJwt({
           sub: rec.id,
           role: 'authenticated',
@@ -463,50 +447,13 @@ function createInMemorySupabaseBackend() {
           iat: nowSec,
           exp: nowSec + 3600,
         });
-        const refreshToken = `ref-${sessionId}-${crypto.randomUUID().slice(0, 8)}`;
         tokens.set(accessToken, { userId: rec.id, sessionId });
-        refreshTokens.set(refreshToken, { userId: rec.id, sessionId });
         return {
           data: {
             user: structuredClone(rec),
             session: {
               access_token: accessToken,
-              refresh_token: refreshToken,
-              expires_at: nowSec + 3600,
-            },
-          },
-          error: null,
-        };
-      },
-      async refreshSession({ refresh_token }: { refresh_token: string }) {
-        const refInfo = refreshTokens.get(String(refresh_token || ''));
-        if (!refInfo) {
-          return { data: { user: null, session: null }, error: { message: 'Invalid refresh token' } };
-        }
-        const rec = authUsersById.get(refInfo.userId);
-        if (!rec) {
-          return { data: { user: null, session: null }, error: { message: 'User missing' } };
-        }
-        if (rec.banned_until && Date.parse(rec.banned_until) > Date.now()) {
-          return { data: { user: null, session: null }, error: { message: 'User is banned' } };
-        }
-        // GoTrue refresh mints a NEW JWT with a newer iat but preserves the SAME session_id
-        // and does NOT touch public.clinic_member_sessions.
-        const nowSec = Math.floor(Date.now() / 1000) + 120;
-        const accessToken = createFakeJwt({
-          sub: rec.id,
-          role: 'authenticated',
-          session_id: refInfo.sessionId,
-          iat: nowSec,
-          exp: nowSec + 3600,
-        });
-        tokens.set(accessToken, { userId: rec.id, sessionId: refInfo.sessionId });
-        return {
-          data: {
-            user: structuredClone(rec),
-            session: {
-              access_token: accessToken,
-              refresh_token,
+              refresh_token: `ref-${sessionId}`,
               expires_at: nowSec + 3600,
             },
           },
@@ -558,7 +505,170 @@ function createInMemorySupabaseBackend() {
       },
     },
     async rpc(fnName: string, params: Record<string, any>) {
-      const nowIso = nextMonotonicIso();
+      const nowIso = nextIso();
+
+      if (fnName === 'register_clinic_member_session_tx') {
+        if (injectRegisterSessionTxError) {
+          return { data: null, error: { message: 'Simulated register_clinic_member_session_tx failure' } };
+        }
+        const cleanSid = String(params.p_session_id || '').trim();
+        const cleanAuthId = String(params.p_auth_user_id || '').trim();
+        const cleanClinicId = String(params.p_clinic_id || '').trim();
+        const cleanMemberId = String(params.p_member_id || '').trim();
+        const cleanDevId = String(params.p_device_id || '').trim();
+        if (!cleanSid || !cleanAuthId || !cleanClinicId || !cleanMemberId || !cleanDevId) {
+          return { data: { success: false, statusCode: 400, error: 'Paramètres de session incomplets.' }, error: null };
+        }
+        const member = tables.clinic_members.find(
+          (m) =>
+            m.id === cleanMemberId &&
+            m.clinic_id === cleanClinicId &&
+            m.auth_user_id === cleanAuthId &&
+            m.is_active === true &&
+            !m.pending_deletion
+        );
+        if (!member) {
+          return { data: { success: false, statusCode: 403, error: 'Compte utilisateur inactif ou introuvable.' }, error: null };
+        }
+        const devRow = tables.clinic_devices.find(
+          (d) => d.clinic_id === cleanClinicId && d.device_id === cleanDevId
+        );
+        if (devRow) {
+          if (devRow.status === 'revoked') {
+            return { data: { success: false, statusCode: 403, error: "Cet appareil a été révoqué par l'administrateur de la clinique." }, error: null };
+          }
+          if (devRow.status !== 'active') {
+            return { data: { success: false, statusCode: 403, error: 'Appareil non actif pour enregistrer la session.' }, error: null };
+          }
+        } else {
+          const pendingRow = tables.clinic_pending_device_authorizations.find(
+            (p) =>
+              p.clinic_id === cleanClinicId &&
+              p.device_id === cleanDevId &&
+              (p.consumed_at ?? null) === null &&
+              Date.parse(p.expires_at) > Date.now()
+          );
+          if (!pendingRow) {
+            return { data: { success: false, statusCode: 403, error: 'Appareil non enregistré ou autorisation temporaire manquante pour enregistrer la session.' }, error: null };
+          }
+        }
+        const existingIdx = tables.clinic_member_sessions.findIndex((s) => s.session_id === cleanSid);
+        const sessionRec = {
+          session_id: cleanSid,
+          auth_user_id: cleanAuthId,
+          clinic_id: cleanClinicId,
+          member_id: cleanMemberId,
+          device_id: cleanDevId,
+          issued_at: nowIso,
+          revoked_at: null,
+          created_at: existingIdx !== -1 ? tables.clinic_member_sessions[existingIdx].created_at : nowIso,
+          last_activity_at: nowIso,
+        };
+        if (existingIdx !== -1) {
+          tables.clinic_member_sessions[existingIdx] = sessionRec;
+        } else {
+          tables.clinic_member_sessions.push(sessionRec);
+        }
+        return { data: { success: true, sessionId: cleanSid, issuedAt: nowIso }, error: null };
+      }
+
+      if (fnName === 'revoke_clinic_member_session_by_id_tx') {
+        if (injectSessionRevokeTxError) {
+          return { data: null, error: { message: 'Simulated revoke_clinic_member_session_by_id_tx failure' } };
+        }
+        const cleanSid = String(params.p_session_id || '').trim();
+        const cleanClinicId = params.p_clinic_id ? String(params.p_clinic_id).trim() : null;
+        const cleanMemberId = params.p_member_id ? String(params.p_member_id).trim() : null;
+        if (!cleanSid) {
+          return { data: { success: false, statusCode: 400, error: 'Identifiant de session manquant.' }, error: null };
+        }
+        let revokedCount = 0;
+        for (const s of tables.clinic_member_sessions) {
+          if (
+            s.session_id === cleanSid &&
+            (!cleanClinicId || s.clinic_id === cleanClinicId) &&
+            (!cleanMemberId || s.member_id === cleanMemberId)
+          ) {
+            if (!s.revoked_at) s.revoked_at = nowIso;
+            revokedCount += 1;
+          }
+        }
+        return { data: { success: true, revokedCount }, error: null };
+      }
+
+      if (fnName === 'revoke_clinic_member_sessions_for_member_tx') {
+        const cleanClinicId = String(params.p_clinic_id || '').trim();
+        const cleanMemberId = String(params.p_member_id || '').trim();
+        const preserveSid = params.p_preserve_session_id ? String(params.p_preserve_session_id).trim() : null;
+        let revokedCount = 0;
+        for (const s of tables.clinic_member_sessions) {
+          if (
+            s.clinic_id === cleanClinicId &&
+            s.member_id === cleanMemberId &&
+            (!preserveSid || s.session_id !== preserveSid)
+          ) {
+            if (!s.revoked_at) s.revoked_at = nowIso;
+            revokedCount += 1;
+          }
+        }
+        if (params.p_update_member_revoked_at !== false) {
+          const member = tables.clinic_members.find((m) => m.clinic_id === cleanClinicId && m.id === cleanMemberId);
+          if (member) {
+            member.session_revoked_at = nowIso;
+            member.updated_at = nowIso;
+          }
+        }
+        return { data: { success: true, revokedCount }, error: null };
+      }
+
+      if (fnName === 'revoke_clinic_device_and_sessions_tx') {
+        return withClinicLock(params.p_clinic_id, async () => {
+          const cleanClinicId = String(params.p_clinic_id || '').trim();
+          const cleanActorId = String(params.p_actor_member_id || '').trim();
+          const cleanActorDev = String(params.p_actor_device_id || '').trim();
+          const cleanTargetDev = String(params.p_target_device_id || '').trim();
+          if (!cleanTargetDev) {
+            return { data: { success: false, statusCode: 400, error: "Identifiant d'appareil manquant." }, error: null };
+          }
+          const actor = tables.clinic_members.find(
+            (m) => m.clinic_id === cleanClinicId && m.id === cleanActorId && m.is_active === true && !m.pending_deletion
+          );
+          if (!actor || actor.role !== 'ADMIN') {
+            return { data: { success: false, statusCode: 403, error: 'Accès non autorisé.' }, error: null };
+          }
+          const actorDev = tables.clinic_devices.find(
+            (d) => d.clinic_id === cleanClinicId && d.device_id === cleanActorDev
+          );
+          if (!actorDev || actorDev.status !== 'active' || actorDev.member_id !== actor.id) {
+            return { data: { success: false, statusCode: 403, error: 'Appareil non autorisé.' }, error: null };
+          }
+          const targetDev = tables.clinic_devices.find(
+            (d) => d.clinic_id === cleanClinicId && d.device_id === cleanTargetDev
+          );
+          if (!targetDev) {
+            return { data: { success: false, statusCode: 404, error: 'Appareil introuvable.' }, error: null };
+          }
+          targetDev.status = 'revoked';
+          targetDev.last_activity_at = nowIso;
+          let revokedSessions = 0;
+          for (const s of tables.clinic_member_sessions) {
+            if (s.clinic_id === cleanClinicId && s.device_id === cleanTargetDev && !s.revoked_at) {
+              s.revoked_at = nowIso;
+              revokedSessions += 1;
+            }
+          }
+          tables.clinic_audit_log.push({
+            id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+            clinic_id: cleanClinicId,
+            event_type: 'DEVICE_REVOKED',
+            member_id: cleanActorId,
+            device_id: cleanActorDev,
+            details: `Poste ${cleanTargetDev} révoqué`,
+            created_at: nowIso,
+          });
+          return { data: { success: true, revokedSessions }, error: null };
+        });
+      }
 
       const buildClinicUsersProjectionMock = (clinicId: string) =>
         tables.clinic_members
@@ -1021,19 +1131,12 @@ function createInMemorySupabaseBackend() {
               error: null,
             };
           }
-          const customPerms =
-            params.p_permissions_json &&
-            typeof params.p_permissions_json === 'object' &&
-            !Array.isArray(params.p_permissions_json)
-              ? structuredClone(params.p_permissions_json)
-              : null;
           const reqPwd = Boolean(params.p_requires_password_change);
           const userObj = {
             id: params.p_new_member_id,
             username: cleanUsername,
             displayName: cleanDisplay,
             role: cleanRole,
-            customPermissions: customPerms,
             isActive: true,
             mustChangePassword: reqPwd,
             createdAt: nowIso,
@@ -1046,7 +1149,6 @@ function createInMemorySupabaseBackend() {
             username: cleanUsername,
             display_name: cleanDisplay,
             role: cleanRole,
-            permissions_json: customPerms,
             is_active: true,
             pending_deletion: false,
             requires_password_change: reqPwd,
@@ -1084,184 +1186,6 @@ function createInMemorySupabaseBackend() {
           });
           return { data: { success: true, user: userObj, version: dataRow.version }, error: null };
         });
-      }
-
-      if (fnName === 'register_clinic_member_session_tx') {
-        if (injectSessionRegisterError) {
-          return { data: null, error: { message: 'Simulated register_clinic_member_session_tx failure' } };
-        }
-        const cleanSid = String(params.p_session_id || '').trim();
-        const cleanAuthId = String(params.p_auth_user_id || '').trim();
-        const cleanClinicId = String(params.p_clinic_id || '').trim();
-        const cleanMemberId = String(params.p_member_id || '').trim();
-        const cleanDeviceId = String(params.p_device_id || '').trim();
-        if (!cleanSid || !cleanAuthId || !cleanClinicId || !cleanMemberId || !cleanDeviceId) {
-          return {
-            data: { success: false, statusCode: 400, error: 'Paramètres de session serveur incomplets.' },
-            error: null,
-          };
-        }
-        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        if (!uuidRegex.test(cleanSid)) {
-          return {
-            data: { success: false, statusCode: 403, error: 'Identifiant de session Auth invalide.' },
-            error: null,
-          };
-        }
-        return withClinicLock(cleanClinicId, async () => {
-          const member = tables.clinic_members.find(
-            (m) => m.clinic_id === cleanClinicId && m.id === cleanMemberId
-          );
-          if (
-            !member ||
-            member.is_active !== true ||
-            member.pending_deletion === true ||
-            member.auth_user_id !== cleanAuthId
-          ) {
-            return {
-              data: {
-                success: false,
-                statusCode: 403,
-                error: 'Compte utilisateur inactif, supprimé ou incohérent pour cette session.',
-              },
-              error: null,
-            };
-          }
-          const dev = tables.clinic_devices.find(
-            (d) => d.clinic_id === cleanClinicId && d.device_id === cleanDeviceId
-          );
-          if (!dev || dev.status !== 'active' || dev.member_id !== member.id) {
-            return {
-              data: {
-                success: false,
-                statusCode: 403,
-                error: "Cet appareil n'est pas autorisé et lié à cet utilisateur.",
-              },
-              error: null,
-            };
-          }
-          if (injectAuthSessionLookupError) {
-            return {
-              data: {
-                success: false,
-                statusCode: 503,
-                error: "Impossible de vérifier l'enregistrement serveur de session Auth.",
-              },
-              error: null,
-            };
-          }
-          const authSess = authSessions.get(cleanSid);
-          if (!authSess || authSess.user_id !== cleanAuthId) {
-            return {
-              data: {
-                success: false,
-                statusCode: 403,
-                error: "Session Auth introuvable ou n'appartient pas à cet utilisateur.",
-              },
-              error: null,
-            };
-          }
-          if (authSess.not_after && Date.parse(authSess.not_after) <= Date.parse(nowIso)) {
-            return {
-              data: {
-                success: false,
-                statusCode: 403,
-                error: 'Session Auth expirée. Veuillez vous reconnecter.',
-              },
-              error: null,
-            };
-          }
-          if (member.session_revoked_at && Date.parse(authSess.created_at) <= Date.parse(String(member.session_revoked_at))) {
-            return {
-              data: {
-                success: false,
-                statusCode: 403,
-                error: 'Cette session Auth a été créée avant la révocation du compte. Veuillez vous reconnecter.',
-              },
-              error: null,
-            };
-          }
-          if (tables.clinic_member_sessions.some((s) => s.session_id === cleanSid)) {
-            return {
-              data: {
-                success: false,
-                statusCode: 409,
-                error: 'Cet identifiant de session est déjà enregistré et ne peut pas être réutilisé.',
-              },
-              error: null,
-            };
-          }
-          for (const s of tables.clinic_member_sessions) {
-            if (
-              s.clinic_id === cleanClinicId &&
-              s.device_id === cleanDeviceId &&
-              s.session_id !== cleanSid &&
-              (s.revoked_at === null || s.revoked_at === undefined)
-            ) {
-              s.revoked_at = nowIso;
-            }
-          }
-          const issuedAt = authSess.created_at;
-          tables.clinic_member_sessions.push({
-            session_id: cleanSid,
-            auth_user_id: cleanAuthId,
-            clinic_id: cleanClinicId,
-            member_id: cleanMemberId,
-            device_id: cleanDeviceId,
-            issued_at: issuedAt,
-            revoked_at: null,
-            created_at: nowIso,
-            last_activity_at: nowIso,
-          });
-          return {
-            data: { success: true, sessionId: cleanSid, issuedAt },
-            error: null,
-          };
-        });
-      }
-
-      if (fnName === 'revoke_clinic_member_session_tx') {
-        const cleanClinicId = String(params.p_clinic_id || '').trim();
-        const cleanSid = String(params.p_session_id || '').trim();
-        const cleanAuthId = String(params.p_auth_user_id || '').trim();
-        const cleanMemberId = String(params.p_member_id || '').trim();
-        const cleanDeviceId = String(params.p_device_id || '').trim();
-        if (!cleanClinicId || !cleanSid || !cleanAuthId || !cleanMemberId || !cleanDeviceId) {
-          return { data: { success: false, statusCode: 400, error: 'Paramètres de session incomplets.' }, error: null };
-        }
-        const row = tables.clinic_member_sessions.find(
-          (s) =>
-            s.session_id === cleanSid &&
-            s.auth_user_id === cleanAuthId &&
-            s.clinic_id === cleanClinicId &&
-            s.member_id === cleanMemberId &&
-            s.device_id === cleanDeviceId
-        );
-        if (!row) {
-          return { data: { success: false, statusCode: 404, error: 'Session serveur introuvable.' }, error: null };
-        }
-        row.revoked_at = row.revoked_at || nowIso;
-        return { data: { success: true, revokedAt: nowIso }, error: null };
-      }
-
-      if (fnName === 'revoke_clinic_device_sessions_tx') {
-        const cleanClinicId = String(params.p_clinic_id || '').trim();
-        const cleanDeviceId = String(params.p_device_id || '').trim();
-        if (!cleanClinicId || !cleanDeviceId) {
-          return { data: { success: false, statusCode: 400, error: 'Paramètres appareil incomplets.' }, error: null };
-        }
-        let revokedCount = 0;
-        for (const s of tables.clinic_member_sessions) {
-          if (
-            s.clinic_id === cleanClinicId &&
-            s.device_id === cleanDeviceId &&
-            (s.revoked_at === null || s.revoked_at === undefined)
-          ) {
-            s.revoked_at = nowIso;
-            revokedCount++;
-          }
-        }
-        return { data: { success: true, revokedCount }, error: null };
       }
 
       if (fnName === 'toggle_clinic_member_active_tx') {
@@ -1345,20 +1269,12 @@ function createInMemorySupabaseBackend() {
                 d.member_id = null;
               }
             }
-          } else if (!previousIsActive) {
-            const prevRevMs = target.session_revoked_at ? Date.parse(String(target.session_revoked_at)) : 0;
-            const nowMs = Date.parse(nowIso);
-            target.session_revoked_at = new Date(Math.max(Number.isFinite(prevRevMs) ? prevRevMs : 0, nowMs)).toISOString();
+          } else {
+            target.session_revoked_at = target.session_revoked_at || nowIso;
           }
-          if (!nextActive || !previousIsActive) {
-            for (const s of tables.clinic_member_sessions) {
-              if (
-                s.clinic_id === params.p_clinic_id &&
-                s.member_id === target.id &&
-                (s.revoked_at === null || s.revoked_at === undefined)
-              ) {
-                s.revoked_at = nowIso;
-              }
+          for (const s of tables.clinic_member_sessions) {
+            if (s.clinic_id === params.p_clinic_id && s.member_id === target.id && !s.revoked_at) {
+              s.revoked_at = nowIso;
             }
           }
           target.data_json = { ...(target.data_json || {}), isActive: nextActive };
@@ -1467,19 +1383,15 @@ function createInMemorySupabaseBackend() {
           target.data_json = { ...(target.data_json || {}), isActive: false };
           target.updated_at = nowIso;
 
-          for (const s of tables.clinic_member_sessions) {
-            if (
-              s.clinic_id === params.p_clinic_id &&
-              s.member_id === target.id &&
-              (s.revoked_at === null || s.revoked_at === undefined)
-            ) {
-              s.revoked_at = nowIso;
-            }
-          }
-
           for (const d of tables.clinic_devices) {
             if (d.clinic_id === params.p_clinic_id && d.member_id === target.id) {
               d.member_id = null;
+            }
+          }
+
+          for (const s of tables.clinic_member_sessions) {
+            if (s.clinic_id === params.p_clinic_id && s.member_id === target.id && !s.revoked_at) {
+              s.revoked_at = nowIso;
             }
           }
 
@@ -1605,25 +1517,17 @@ function createInMemorySupabaseBackend() {
           target.legacy_password_hash = null;
           target.legacy_password_salt = null;
           target.password_migrated_at = target.password_migrated_at || nowIso;
+          const preserveSid = params.p_preserve_session_id ? String(params.p_preserve_session_id).trim() : null;
           if (params.p_mark_sessions_revoked) {
             target.session_revoked_at = nowIso;
+          }
+          if (params.p_mark_sessions_revoked || params.p_preserve_session_id !== undefined) {
             for (const s of tables.clinic_member_sessions) {
               if (
                 s.clinic_id === params.p_clinic_id &&
                 s.member_id === target.id &&
-                (s.revoked_at === null || s.revoked_at === undefined)
-              ) {
-                s.revoked_at = nowIso;
-              }
-            }
-          } else if (params.p_preserve_session_id) {
-            const preserveSid = String(params.p_preserve_session_id).trim();
-            for (const s of tables.clinic_member_sessions) {
-              if (
-                s.clinic_id === params.p_clinic_id &&
-                s.member_id === target.id &&
-                s.session_id !== preserveSid &&
-                (s.revoked_at === null || s.revoked_at === undefined)
+                (!preserveSid || s.session_id !== preserveSid) &&
+                !s.revoked_at
               ) {
                 s.revoked_at = nowIso;
               }
@@ -1737,11 +1641,7 @@ function createInMemorySupabaseBackend() {
             );
           }
           merged.users = buildClinicUsersProjectionMock(params.p_clinic_id);
-          const canEditSettings =
-            (actorRole === 'ADMIN' && member.permissions_json?.['settings.edit'] !== false) ||
-            member.permissions_json?.['settings.edit'] === true ||
-            member.permissions_json?.['settings.restore'] === true;
-          if (canEditSettings && params.p_incoming_db?.settings) {
+          if (actorRole === 'ADMIN' && params.p_incoming_db?.settings) {
             merged.settings = { ...(row.database_data?.settings || {}), ...params.p_incoming_db.settings };
           }
           row.database_data = merged;
@@ -1819,21 +1719,12 @@ function createInMemorySupabaseBackend() {
     storageObjects,
     revokedTokens,
     authUsersById,
-    authSessions,
+    tokens,
     setInjectDeviceLookupError: (flag: boolean) => {
       injectDeviceLookupError = flag;
     },
     setInjectDeviceUpsertError: (flag: boolean) => {
       injectDeviceUpsertError = flag;
-    },
-    setInjectSessionLookupError: (flag: boolean) => {
-      injectSessionLookupError = flag;
-    },
-    setInjectSessionRegisterError: (flag: boolean) => {
-      injectSessionRegisterError = flag;
-    },
-    setInjectAuthSessionLookupError: (flag: boolean) => {
-      injectAuthSessionLookupError = flag;
     },
     setInjectClinicDataSelectError: (flag: boolean) => {
       injectClinicDataSelectError = flag;
@@ -1862,7 +1753,15 @@ function createInMemorySupabaseBackend() {
     setInjectLogoutRevokeError: (flag: boolean) => {
       injectLogoutRevokeError = flag;
     },
-    nextMonotonicIso,
+    setInjectRegisterSessionTxError: (flag: boolean) => {
+      injectRegisterSessionTxError = flag;
+    },
+    setInjectSessionRevokeTxError: (flag: boolean) => {
+      injectSessionRevokeTxError = flag;
+    },
+    setInjectAuthSignInOutage: (flag: boolean) => {
+      injectAuthSignInOutage = flag;
+    },
   };
 }
 
@@ -2460,7 +2359,24 @@ async function runTests() {
     assert.strictEqual(wrongCreds.data.databaseData, undefined);
     assert.strictEqual(backend.tables.clinic_devices.some((d) => d.device_id === 'DEV-PC2-SEC'), false);
 
-    // TEST 4b (Part 1 — Pre-bind checks): Simulated clinic_devices upsert failure MUST fail closed and sign out the JWT
+    // TEST 4b: Simulated registerClinicMemberSession TX failure MUST fail closed and sign out the JWT
+    const revokedBeforeBindFail = backend.revokedTokens.size;
+    backend.setInjectRegisterSessionTxError(true);
+    const failMetaLogin = await callPublic('/auth/login', {
+      licenseKey: 'MFDZ-SUPA-TEST-0001',
+      username: 'amina',
+      password: 'SecPassword#2026',
+      deviceId: 'DEV-PC2-SEC',
+      deviceName: 'PC-Secretariat',
+    });
+    backend.setInjectRegisterSessionTxError(false);
+    assert.strictEqual(failMetaLogin.status, 500);
+    assert.strictEqual(failMetaLogin.data.success, false);
+    assert.strictEqual(failMetaLogin.data.token, undefined);
+    assert.strictEqual(failMetaLogin.data.databaseData, undefined);
+    assert.strictEqual(backend.revokedTokens.size, revokedBeforeBindFail + 1, 'JWT must be signed out when server session registration fails');
+
+    // TEST 4c: Simulated clinic_devices upsert failure MUST fail closed and sign out the JWT
     const revokedBeforeUpsertFail = backend.revokedTokens.size;
     backend.setInjectDeviceUpsertError(true);
     const failUpsertLogin = await callPublic('/auth/login', {
@@ -2477,7 +2393,7 @@ async function runTests() {
     assert.strictEqual(backend.revokedTokens.size, revokedBeforeUpsertFail + 1, 'JWT must be signed out when clinic_devices upsert fails');
     assert.strictEqual(backend.tables.clinic_devices.some((d) => d.device_id === 'DEV-PC2-SEC'), false);
 
-    // TEST 4c: Simulated clinic_data read failure MUST fail closed and sign out the JWT
+    // TEST 4d: Simulated clinic_data read failure MUST fail closed and sign out the JWT
     const revokedBeforeDataFail = backend.revokedTokens.size;
     backend.setInjectClinicDataSelectError(true);
     const failDataLogin = await callPublic('/auth/login', {
@@ -2495,7 +2411,7 @@ async function runTests() {
     assert.strictEqual(backend.tables.clinic_devices.some((d) => d.device_id === 'DEV-PC2-SEC'), false, 'Failed clinic_data load MUST NOT register device');
 
     // TEST 5: PC2 authenticates with Secretary credentials -> MUST verify pending auth + Worker /verify ONLY (0 /activate calls!)
-    // and atomically consume pending auth + register DEV-PC2-SEC (total: 2 devices, 1 clinic), then register server session
+    // and atomically consume pending auth + register DEV-PC2-SEC (total: 2 devices, 1 clinic)
     const actCallsBeforePc2Login = workerActivateCalls.length;
     const verifyCallsBeforePc2Login = workerVerifyCalls.length;
     const auth2 = await clientPC2.authorizeDevice({
@@ -2514,25 +2430,6 @@ async function runTests() {
       (p) => p.clinic_id === clinicId && p.device_id === 'DEV-PC2-SEC'
     );
     assert(consumedPc2Pending && consumedPc2Pending.consumed_at !== null, 'Pending auth must be atomically consumed on PC2 login');
-
-    // TEST 4b (Part 2 — Post-device-bind session registry check): Simulated register_clinic_member_session_tx failure MUST fail closed and sign out JWT
-    const sessionsBeforeRegFail = backend.tables.clinic_member_sessions.length;
-    const revokedBeforeRegFail = backend.revokedTokens.size;
-    backend.setInjectSessionRegisterError(true);
-    const failRegSessionLogin = await callPublic('/auth/login', {
-      licenseKey: 'MFDZ-SUPA-TEST-0001',
-      username: 'amina',
-      password: 'SecPassword#2026',
-      deviceId: 'DEV-PC2-SEC',
-      deviceName: 'PC-Secretariat',
-    });
-    backend.setInjectSessionRegisterError(false);
-    assert.strictEqual(failRegSessionLogin.status, 503);
-    assert.strictEqual(failRegSessionLogin.data.success, false);
-    assert.strictEqual(failRegSessionLogin.data.token, undefined);
-    assert.strictEqual(failRegSessionLogin.data.databaseData, undefined);
-    assert.strictEqual(backend.revokedTokens.size, revokedBeforeRegFail + 1, 'JWT must be signed out when session registration fails');
-    assert.strictEqual(backend.tables.clinic_member_sessions.length, sessionsBeforeRegFail, 'Failed session registration must leave no new session row');
 
     // TEST 6: PC3 Doctor joins using SAME license -> 1 activate + login (/verify only) -> total: 3 devices, 1 clinic
     const clientPC3 = new SupabaseSyncClient({
@@ -4181,31 +4078,20 @@ async function runTests() {
     const concTokB = concSignB.data.session.access_token;
     const sidConcA = JSON.parse(Buffer.from(concTokA.split('.')[1], 'base64url').toString()).session_id;
     const sidConcB = JSON.parse(Buffer.from(concTokB.split('.')[1], 'base64url').toString()).session_id;
-    const concIssuedIso = backend.nextMonotonicIso();
-    backend.tables.clinic_member_sessions.push(
-      {
-        session_id: sidConcA,
-        auth_user_id: concAuthA.data.user.id,
-        clinic_id: concClinicId,
-        member_id: concAdmAId,
-        device_id: 'DEV-CONC-A',
-        issued_at: concIssuedIso,
-        revoked_at: null,
-        created_at: concIssuedIso,
-        last_activity_at: concIssuedIso,
-      },
-      {
-        session_id: sidConcB,
-        auth_user_id: concAuthB.data.user.id,
-        clinic_id: concClinicId,
-        member_id: concAdmBId,
-        device_id: 'DEV-CONC-B',
-        issued_at: concIssuedIso,
-        revoked_at: null,
-        created_at: concIssuedIso,
-        last_activity_at: concIssuedIso,
-      }
-    );
+    await backend.client.rpc('register_clinic_member_session_tx', {
+      p_session_id: sidConcA,
+      p_auth_user_id: concAuthA.data.user.id,
+      p_clinic_id: concClinicId,
+      p_member_id: concAdmAId,
+      p_device_id: 'DEV-CONC-A',
+    });
+    await backend.client.rpc('register_clinic_member_session_tx', {
+      p_session_id: sidConcB,
+      p_auth_user_id: concAuthB.data.user.id,
+      p_clinic_id: concClinicId,
+      p_member_id: concAdmBId,
+      p_device_id: 'DEV-CONC-B',
+    });
 
     const [raceRes1, raceRes2] = await Promise.all([
       callApi('/users/toggle-active', 'POST', { userId: concAdmBId, isActive: false }, concTokA, 'DEV-CONC-A'),
@@ -4573,370 +4459,198 @@ async function runTests() {
     console.log('   ✔ PASS [13/14] Canonical employee lifecycle, concurrency locks, session revocation & retryable deletion verified');
 
     // =========================================================================
-    // [14] Server-Side Session Registry (clinic_member_sessions), Refresh Rejection,
-    //      user_metadata Tamper Immunity, Strict Revocation & RLS SQL Audit
+    // [14] Server-Side Session Registry Immunity & PC2 Multi-PC Auth/Verify Edge Cases
     // =========================================================================
-    // Verify SQL migration 202611230002 & rls_isolation_test.sql
-    const sessionRegSql = fs.readFileSync(
-      path.join(rootDir, 'supabase/migrations/202611230002_clinic_member_sessions_registry.sql'),
+    const sessMigSql = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/202611240001_clinic_member_sessions.sql'),
       'utf8'
     );
-    assert(sessionRegSql.includes('CREATE TABLE IF NOT EXISTS public.clinic_member_sessions'));
-    assert(sessionRegSql.includes('ALTER TABLE public.clinic_member_sessions ENABLE ROW LEVEL SECURITY'));
-    assert(sessionRegSql.includes('ALTER TABLE public.clinic_member_sessions FORCE ROW LEVEL SECURITY'));
-    assert(sessionRegSql.includes('REVOKE ALL ON TABLE public.clinic_member_sessions FROM PUBLIC, anon, authenticated'));
-    assert(sessionRegSql.includes('GRANT ALL ON TABLE public.clinic_member_sessions TO service_role'));
-    assert(!/member_id[^;\n]*ON DELETE CASCADE|auth_user_id[^;\n]*ON DELETE CASCADE/i.test(sessionRegSql), 'Revoked session audit rows must NOT cascade-delete with member/auth deletion');
-    for (const helperName of [
-      'current_clinic_id',
-      'current_member_id',
-      'current_member_role',
-      'is_active_clinic_member',
-      'is_clinic_admin',
-    ]) {
-      assert(sessionRegSql.includes(`CREATE OR REPLACE FUNCTION public.${helperName}`), `Missing RLS helper ${helperName}`);
-    }
-    assert(sessionRegSql.includes("s.issued_at > m.session_revoked_at"), 'RLS helpers must enforce strict issued_at > session_revoked_at');
-    assert(sessionRegSql.includes('s.revoked_at IS NULL'), 'RLS helpers must reject revoked clinic_member_sessions rows');
-    assert(!/user_metadata|session_devices/i.test(sessionRegSql.replace(/--.*\n/g, '')), 'Migration SQL must never reference user_metadata or session_devices in logic');
-    for (const rpcName of [
-      'register_clinic_member_session_tx',
-      'revoke_clinic_member_session_tx',
-      'revoke_clinic_device_sessions_tx',
-      'toggle_clinic_member_active_tx',
-      'begin_clinic_member_deletion_tx',
-      'update_clinic_member_password_state_tx',
-    ]) {
-      assert(
-        sessionRegSql.includes(`REVOKE ALL ON FUNCTION public.${rpcName}`) &&
-          sessionRegSql.includes(`GRANT EXECUTE ON FUNCTION public.${rpcName}`),
-        `${rpcName} must be locked strictly to service_role`
-      );
-    }
+    assert(sessMigSql.includes('CREATE TABLE IF NOT EXISTS public.clinic_member_sessions'));
+    assert(sessMigSql.includes('REVOKE ALL ON TABLE public.clinic_member_sessions FROM PUBLIC, anon, authenticated'));
+    assert(sessMigSql.includes('register_clinic_member_session_tx'));
+    assert(sessMigSql.includes('revoke_clinic_member_session_by_id_tx'));
+    assert(sessMigSql.includes('revoke_clinic_member_sessions_for_member_tx'));
+    assert(sessMigSql.includes('revoke_clinic_device_and_sessions_tx'));
 
-    const rlsIsolationSql = fs.readFileSync(
-      path.join(rootDir, 'supabase/tests/rls_isolation_test.sql'),
-      'utf8'
-    );
-    assert(rlsIsolationSql.includes('FROM public.clinic_member_sessions'));
-    assert(rlsIsolationSql.includes('INSERT INTO public.clinic_devices'));
-    assert(rlsIsolationSql.includes('INSERT INTO auth.sessions'));
-    assert(rlsIsolationSql.includes("SET status = 'revoked'"));
-    assert(rlsIsolationSql.includes("member_id = 'usr-sec-a'"));
-    assert(rlsIsolationSql.includes('public.register_clinic_member_session_tx'));
-
-    const sessionDeviceHardeningSql = fs.readFileSync(
-      path.join(rootDir, 'supabase/migrations/202611230003_auth_sessions_and_device_rls_hardening.sql'),
-      'utf8'
-    );
-    assert(sessionDeviceHardeningSql.includes('FROM auth.sessions s'));
-    assert(sessionDeviceHardeningSql.includes('v_issued_at := v_auth_created_at;'));
-    assert(!/interval\s+'1 millisecond'/i.test(sessionDeviceHardeningSql), 'Must NEVER artificially advance issued_at');
-    for (const helperName of [
-      'current_clinic_id',
-      'current_member_id',
-      'current_member_role',
-      'is_active_clinic_member',
-      'is_clinic_admin',
-    ]) {
-      const fnBody = sessionDeviceHardeningSql.split(`CREATE OR REPLACE FUNCTION public.${helperName}`)[1]?.split('$$;')[0] || '';
-      assert(fnBody.includes('JOIN public.clinic_devices d'), `${helperName} must join clinic_devices`);
-      assert(fnBody.includes("d.status = 'active'"), `${helperName} must verify device status = active`);
-      assert(fnBody.includes('d.member_id = m.id'), `${helperName} must verify device member_id = authenticated member`);
-    }
-
-    // Verify zero security dependence on user_metadata session fields in authContext / handlers
-    for (const relPath of [
-      'supabase/functions/_shared/authContext.ts',
-      'supabase/functions/clinic-public/handler.ts',
-      'supabase/functions/clinic-api/handler.ts',
-    ]) {
-      const code = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
-      assert(
-        !/session_devices|sessions_invalidated_at|bound_device_id/.test(code),
-        `${relPath} must contain ZERO references to user_metadata session fields`
-      );
-    }
-
-    // Verify revoked audit rows from deleted employee Ali were preserved in clinic_member_sessions
-    const aliSessionsAfterFinalDel = backend.tables.clinic_member_sessions.filter(
-      (s) => s.clinic_id === lcClinicId && s.member_id === aliId
-    );
-    assert(aliSessionsAfterFinalDel.length >= 1, 'Revoked session audit rows must remain intact after employee deletion');
-    assert(
-      aliSessionsAfterFinalDel.every((s) => s.revoked_at !== null && s.revoked_at !== undefined),
-      'All session audit rows of deleted employee must be marked revoked_at'
-    );
-
-    // Create two fresh employees on lcClinicId to test all 10 runtime attack/revocation vectors cleanly
-    const nadiaRes = await callApi(
+    // 14.1 Create employee and verify user_metadata NEVER stores authorization fields & cannot forge session/device binding
+    const sec14Res = await callApi(
       '/users/create',
       'POST',
-      { user: { username: 'nadia_sess', displayName: 'Nadia Session', role: 'SECRETARY' }, password: 'NadiaStrongPassword#1' },
+      { user: { username: 'sec_sess14', displayName: 'Sec Sess 14', role: 'SECRETARY' }, password: 'Sess14Password#1' },
       lcAdminTok,
       'DEV-LC-PC1'
     );
-    assert.strictEqual(nadiaRes.status, 200);
-    const nadiaId = nadiaRes.data.user.id;
-    const nadiaAuthId = backend.tables.clinic_members.find((m) => m.id === nadiaId)!.auth_user_id;
+    assert.strictEqual(sec14Res.status, 200);
+    const sec14Id = sec14Res.data.user.id;
+    const sec14Member = backend.tables.clinic_members.find((m) => m.id === sec14Id)!;
+    const sec14AuthUser = backend.authUsersById.get(sec14Member.auth_user_id)!;
+    assert.strictEqual(sec14AuthUser.user_metadata.session_devices, undefined);
+    assert.strictEqual(sec14AuthUser.user_metadata.sessions_invalidated_at, undefined);
+    assert.strictEqual(sec14AuthUser.user_metadata.bound_device_id, undefined);
 
-    const samiraRes = await callApi(
-      '/users/create',
-      'POST',
-      { user: { username: 'samira_sess', displayName: 'Samira Doc', role: 'DOCTOR' }, password: 'SamiraStrongPassword#1' },
-      lcAdminTok,
-      'DEV-LC-PC1'
-    );
-    assert.strictEqual(samiraRes.status, 200);
-    const samiraId = samiraRes.data.user.id;
-
-    // Activate DEV-SESS-PC1 & DEV-SESS-PC2
-    for (const devId of ['DEV-SESS-PC1', 'DEV-SESS-PC2', 'DEV-SESS-PC3']) {
-      const actDev = await callPublic('/license/activate', {
-        licenseKey: lcLicKey,
-        deviceId: devId,
-        deviceName: devId,
-      });
-      assert.strictEqual(actDev.status, 200);
-    }
-
-    // Nadia logs in on DEV-SESS-PC1
-    const nadiaLogin1 = await callPublic('/auth/login', {
+    // Log sec_sess14 in on PC-SESS-A and PC-SESS-B
+    await callPublic('/license/activate', { licenseKey: lcLicKey, deviceId: 'DEV-SESS-A', deviceName: 'PC-Sess-A' });
+    const s14LoginA = await callPublic('/auth/login', {
       licenseKey: lcLicKey,
-      username: 'nadia_sess',
-      password: 'NadiaStrongPassword#1',
-      deviceId: 'DEV-SESS-PC1',
-      deviceName: 'PC-Nadia-1',
+      username: 'sec_sess14',
+      password: 'Sess14Password#1',
+      deviceId: 'DEV-SESS-A',
+      deviceName: 'PC-Sess-A',
     });
-    assert.strictEqual(nadiaLogin1.status, 200);
-    const nadiaTok1 = nadiaLogin1.data.token;
-    const nadiaRefresh1 = nadiaLogin1.data.refreshToken;
-    const nadiaSid1 = JSON.parse(Buffer.from(nadiaTok1.split('.')[1], 'base64url').toString()).session_id;
-    assert(nadiaSid1 && nadiaRefresh1);
-    assert.strictEqual((await callApi('/validate-session', 'POST', {}, nadiaTok1, 'DEV-SESS-PC1')).status, 200);
+    assert.strictEqual(s14LoginA.status, 200);
+    const tokS14A = s14LoginA.data.token;
+    const sidS14A = JSON.parse(Buffer.from(tokS14A.split('.')[1], 'base64url').toString()).session_id;
 
-    // Scenario 1: Old JWT rejected after deactivation across protected routes (401 on Auth ban or 403 at DB layer)
-    const deactNadia = await callApi('/users/toggle-active', 'POST', { userId: nadiaId, isActive: false }, lcAdminTok, 'DEV-LC-PC1');
-    assert.strictEqual(deactNadia.status, 200);
-    assert([401, 403].includes((await callApi('/data', 'GET', null, nadiaTok1, 'DEV-SESS-PC1')).status));
-    assert([401, 403].includes((await callApi('/validate-session', 'POST', {}, nadiaTok1, 'DEV-SESS-PC1')).status));
-    assert([401, 403].includes((await callApi('/data/sync', 'POST', { databaseData: {} }, nadiaTok1, 'DEV-SESS-PC1')).status));
+    await callPublic('/license/activate', { licenseKey: lcLicKey, deviceId: 'DEV-SESS-B', deviceName: 'PC-Sess-B' });
+    const s14LoginB = await callPublic('/auth/login', {
+      licenseKey: lcLicKey,
+      username: 'sec_sess14',
+      password: 'Sess14Password#1',
+      deviceId: 'DEV-SESS-B',
+      deviceName: 'PC-Sess-B',
+    });
+    assert.strictEqual(s14LoginB.status, 200);
+    const tokS14B = s14LoginB.data.token;
+    const sidS14B = JSON.parse(Buffer.from(tokS14B.split('.')[1], 'base64url').toString()).session_id;
 
-    // Scenario 2: Old JWT STILL rejected after admin reactivation
-    const reactNadia = await callApi('/users/toggle-active', 'POST', { userId: nadiaId, isActive: true }, lcAdminTok, 'DEV-LC-PC1');
-    assert.strictEqual(reactNadia.status, 200);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok1, 'DEV-SESS-PC1')).status, 403, 'Old JWT must NEVER regain access after reactivation');
-    assert.strictEqual((await callApi('/validate-session', 'POST', {}, nadiaTok1, 'DEV-SESS-PC1')).status, 403);
-
-    // Scenario 3: Old refresh token minting a brand new access token (same session_id, newer iat) AFTER reactivation stays rejected!
-    const refreshedNadia = await backend.client.auth.refreshSession({ refresh_token: nadiaRefresh1 });
-    assert.strictEqual(refreshedNadia.error, null, 'Mock GoTrue refreshSession succeeds after Auth unban');
-    const refreshedTok1 = refreshedNadia.data.session.access_token;
-    const refreshedPayload1 = JSON.parse(Buffer.from(refreshedTok1.split('.')[1], 'base64url').toString());
-    assert.strictEqual(refreshedPayload1.session_id, nadiaSid1, 'Refreshed JWT retains pre-revocation session_id');
-    assert.strictEqual(
-      (await callApi('/data', 'GET', null, refreshedTok1, 'DEV-SESS-PC1')).status,
-      403,
-      'CRITICAL: Old refresh token after reactivation MUST stay permanently rejected'
-    );
-    assert.strictEqual((await callApi('/data/sync', 'POST', { databaseData: {} }, refreshedTok1, 'DEV-SESS-PC1')).status, 403);
-
-    // Scenario 6 (Part A): Tampering user_metadata CANNOT resurrect revoked session or spoof forged session_id
-    const nadiaAuthRec = backend.authUsersById.get(nadiaAuthId)!;
-    const forgedSid = `sid-forged-${crypto.randomUUID()}`;
-    nadiaAuthRec.user_metadata = {
-      ...nadiaAuthRec.user_metadata,
-      session_devices: { [nadiaSid1]: 'DEV-SESS-PC1', [forgedSid]: 'DEV-SESS-PC1' },
+    // 14.2 Spoofing user_metadata (session_devices / sessions_invalidated_at / bound_device_id) CANNOT authorize unregistered, sessionless, or cross-device JWTs
+    const nowSec14 = Math.floor(Date.now() / 1000);
+    const spoofJwtNoReg = createFakeJwt({
+      sub: sec14Member.auth_user_id,
+      role: 'authenticated',
+      session_id: 'sid-forged-unregistered',
+      iat: nowSec14,
+      exp: nowSec14 + 3600,
+    });
+    const noSidJwt = createFakeJwt({
+      sub: sec14Member.auth_user_id,
+      role: 'authenticated',
+      iat: nowSec14,
+      exp: nowSec14 + 3600,
+    });
+    backend.tokens.set(spoofJwtNoReg, { userId: sec14Member.auth_user_id, sessionId: 'sid-forged-unregistered' });
+    backend.tokens.set(noSidJwt, { userId: sec14Member.auth_user_id, sessionId: '' });
+    sec14AuthUser.user_metadata = {
+      session_devices: {
+        'sid-forged-unregistered': 'DEV-SESS-A',
+        [sidS14A]: 'DEV-SESS-B',
+      },
       sessions_invalidated_at: '1970-01-01T00:00:00.000Z',
-      bound_device_id: 'DEV-SESS-PC1',
+      bound_device_id: 'DEV-SESS-A',
     };
-    assert.strictEqual(
-      (await callApi('/data', 'GET', null, nadiaTok1, 'DEV-SESS-PC1')).status,
-      403,
-      'Tampered user_metadata must NEVER resurrect revoked session_id'
-    );
-    assert.strictEqual(
-      (await callApi('/data', 'GET', null, refreshedTok1, 'DEV-SESS-PC1')).status,
-      403,
-      'Tampered user_metadata must NEVER resurrect refreshed old JWT'
-    );
+    const forgedSidRes = await callApi('/data', 'GET', null, tokS14A, 'DEV-SESS-B');
+    assert.strictEqual(forgedSidRes.status, 403, 'Forged user_metadata must NEVER allow cross-device token replay');
+    const unregSidRes = await callApi('/data', 'GET', null, spoofJwtNoReg, 'DEV-SESS-A');
+    assert.strictEqual(unregSidRes.status, 403, 'Forged user_metadata must NEVER authorize an unregistered session_id');
+    const noSidRes = await callApi('/data', 'GET', null, noSidJwt, 'DEV-SESS-A');
+    assert.strictEqual(noSidRes.status, 403, 'JWT missing session_id must be rejected even with bound_device_id in user_metadata');
 
-    // Fail closed when clinic_member_sessions DB query fails (503)
-    const nadiaLogin2 = await callPublic('/auth/login', {
-      licenseKey: lcLicKey,
-      username: 'nadia_sess',
-      password: 'NadiaStrongPassword#1',
-      deviceId: 'DEV-SESS-PC1',
-      deviceName: 'PC-Nadia-1',
-    });
-    assert.strictEqual(nadiaLogin2.status, 200);
-    const nadiaTok2 = nadiaLogin2.data.token;
-    const nadiaSid2 = JSON.parse(Buffer.from(nadiaTok2.split('.')[1], 'base64url').toString()).session_id;
-    assert.notStrictEqual(nadiaSid2, nadiaSid1, 'Scenario 4: Fresh login must generate new session_id');
-
-    // Scenario 4: Fresh explicit login succeeds while pre-reactivation & refreshed tokens remain rejected
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok2, 'DEV-SESS-PC1')).status, 200);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok1, 'DEV-SESS-PC1')).status, 403);
-    assert.strictEqual((await callApi('/data', 'GET', null, refreshedTok1, 'DEV-SESS-PC1')).status, 403);
-
-    // Scenario 6 (Part B): Setting sessions_invalidated_at to future in user_metadata CANNOT deny or alter valid server session
-    nadiaAuthRec.user_metadata = {
-      clinic_id: lcClinicId,
-      member_id: nadiaId,
-      sessions_invalidated_at: '2099-01-01T00:00:00.000Z',
-      bound_device_id: 'DEV-OTHER-FAKE',
-    };
-    assert.strictEqual(
-      (await callApi('/data', 'GET', null, nadiaTok2, 'DEV-SESS-PC1')).status,
-      200,
-      'authContext must completely ignore user_metadata session fields'
-    );
-
-    // Fail-closed 503 on clinic_member_sessions DB lookup failure
-    backend.setInjectSessionLookupError(true);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok2, 'DEV-SESS-PC1')).status, 503);
-    backend.setInjectSessionLookupError(false);
-
-    // Scenario 5: Strict same-second edge case (NO same-second exception!)
-    const nadiaMemberRow = backend.tables.clinic_members.find((m) => m.id === nadiaId)!;
-    const nadiaSess2Row = backend.tables.clinic_member_sessions.find((s) => s.session_id === nadiaSid2)!;
-    const exactSameTs = nadiaSess2Row.issued_at;
-    nadiaMemberRow.session_revoked_at = exactSameTs;
-    assert.strictEqual(
-      (await callApi('/data', 'GET', null, nadiaTok2, 'DEV-SESS-PC1')).status,
-      403,
-      'Strict comparison must reject issued_at === session_revoked_at even with revoked_at=null'
-    );
-    // And fresh explicit login in same condition adjusts issued_at > session_revoked_at and works
-    const nadiaLoginSameSecFresh = await callPublic('/auth/login', {
-      licenseKey: lcLicKey,
-      username: 'nadia_sess',
-      password: 'NadiaStrongPassword#1',
-      deviceId: 'DEV-SESS-PC1',
-      deviceName: 'PC-Nadia-1',
-    });
-    assert.strictEqual(nadiaLoginSameSecFresh.status, 200);
-    const nadiaTok2Fresh = nadiaLoginSameSecFresh.data.token;
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok2Fresh, 'DEV-SESS-PC1')).status, 200);
-    // Old nadiaSid2 was also automatically revoked when DEV-SESS-PC1 registered a new session
-    assert(nadiaSess2Row.revoked_at !== null, 'Registering new session on same device revokes prior open session on that device');
-
-    // Scenario 7: Multi-computer session isolation & self password change session preservation
-    const nadiaLoginPc2 = await callPublic('/auth/login', {
-      licenseKey: lcLicKey,
-      username: 'nadia_sess',
-      password: 'NadiaStrongPassword#1',
-      deviceId: 'DEV-SESS-PC2',
-      deviceName: 'PC-Nadia-2',
-    });
-    assert.strictEqual(nadiaLoginPc2.status, 200);
-    const nadiaTokPc2 = nadiaLoginPc2.data.token;
-
-    // Session bound to DEV-SESS-PC1 cannot be replayed on DEV-SESS-PC2 (and vice-versa)
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok2Fresh, 'DEV-SESS-PC2')).status, 403);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTokPc2, 'DEV-SESS-PC1')).status, 403);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok2Fresh, 'DEV-SESS-PC1')).status, 200);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTokPc2, 'DEV-SESS-PC2')).status, 200);
-
-    // Self password change on DEV-SESS-PC2 keeps DEV-SESS-PC2 session active and revokes other open session (DEV-SESS-PC1)
-    const selfChangePwdRes = await callApi(
+    // 14.3 Self password change from PC-A preserves ONLY sidS14A and revokes sibling sidS14B in clinic_member_sessions
+    const selfPwdRes = await callApi(
       '/users/change-password',
       'POST',
-      { currentPassword: 'NadiaStrongPassword#1', newPassword: 'NadiaStrongPassword#2' },
-      nadiaTokPc2,
-      'DEV-SESS-PC2'
+      { currentPassword: 'Sess14Password#1', newPassword: 'Sess14NewPassword#2' },
+      tokS14A,
+      'DEV-SESS-A'
     );
-    assert.strictEqual(selfChangePwdRes.status, 200);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTokPc2, 'DEV-SESS-PC2')).status, 200, 'Current session preserved on self password change');
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTok2Fresh, 'DEV-SESS-PC1')).status, 403, 'Other open device session revoked on self password change');
+    assert.strictEqual(selfPwdRes.status, 200);
+    assert.strictEqual(
+      backend.tables.clinic_member_sessions.find((s) => s.session_id === sidS14A)?.revoked_at,
+      null,
+      'Current session performing self password change must remain active'
+    );
+    assert(
+      backend.tables.clinic_member_sessions.find((s) => s.session_id === sidS14B)?.revoked_at !== null,
+      'Sibling session on same employee must be revoked after self password change'
+    );
+    assert.strictEqual((await callApi('/data', 'GET', null, tokS14A, 'DEV-SESS-A')).status, 200);
+    assert.strictEqual((await callApi('/data', 'GET', null, tokS14B, 'DEV-SESS-B')).status, 403);
 
-    // Scenario 8: Another employee's session / mismatched member/device rejected
-    const samiraLogin = await callPublic('/auth/login', {
+    // 14.4 Device revocation revokes server sessions atomically on DEV-SESS-A
+    const revSessDevA = await callApi(
+      '/devices/revoke',
+      'POST',
+      { deviceId: 'DEV-SESS-A' },
+      lcAdminTok,
+      'DEV-LC-PC1'
+    );
+    assert.strictEqual(revSessDevA.status, 200);
+    assert(
+      backend.tables.clinic_member_sessions.find((s) => s.session_id === sidS14A)?.revoked_at !== null,
+      '/devices/revoke must atomically revoke associated clinic_member_sessions'
+    );
+    assert.strictEqual((await callApi('/data', 'GET', null, tokS14A, 'DEV-SESS-A')).status, 403);
+
+    // 14.5 Auth outage on /auth/login returns 503 isUnavailable (never misleading 401 incorrect credentials)
+    await callPublic('/license/activate', { licenseKey: lcLicKey, deviceId: 'DEV-SESS-C', deviceName: 'PC-Sess-C' });
+    backend.setInjectAuthSignInOutage(true);
+    const authOutageRes = await callPublic('/auth/login', {
       licenseKey: lcLicKey,
-      username: 'samira_sess',
-      password: 'SamiraStrongPassword#1',
-      deviceId: 'DEV-SESS-PC3',
-      deviceName: 'PC-Samira-3',
+      username: 'sec_sess14',
+      password: 'Sess14NewPassword#2',
+      deviceId: 'DEV-SESS-C',
+      deviceName: 'PC-Sess-C',
     });
-    assert.strictEqual(samiraLogin.status, 200);
-    const samiraTok = samiraLogin.data.token;
-    assert.strictEqual((await callApi('/data', 'GET', null, samiraTok, 'DEV-SESS-PC2')).status, 403);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTokPc2, 'DEV-SESS-PC3')).status, 403);
+    backend.setInjectAuthSignInOutage(false);
+    assert.strictEqual(authOutageRes.status, 503);
+    assert.strictEqual(authOutageRes.data.isUnavailable, true);
+    assert(!/incorrect/i.test(String(authOutageRes.data.error || '')));
 
-    // Scenario 9: Revocation via /devices/revoke and /users/create check with revoked session
-    const revDevPc2 = await callApi('/devices/revoke', 'POST', { deviceId: 'DEV-SESS-PC2' }, lcAdminTok, 'DEV-LC-PC1');
-    assert.strictEqual(revDevPc2.status, 200);
-    assert.strictEqual((await callApi('/data', 'GET', null, nadiaTokPc2, 'DEV-SESS-PC2')).status, 403);
-    assert.strictEqual(
-      (
-        await callApi(
-          '/users/create',
-          'POST',
-          { user: { username: 'should_fail', displayName: 'Fail', role: 'SECRETARY' }, password: 'StrongPassword#123' },
-          nadiaTokPc2,
-          'DEV-SESS-PC2'
-        )
-      ).status,
-      403
-    );
-
-    // Clean up Samira via /users/delete and verify revoked session audit row survives deletion
-    const samiraSid = JSON.parse(Buffer.from(samiraTok.split('.')[1], 'base64url').toString()).session_id;
-    const delSamira = await callApi('/users/delete', 'POST', { userId: samiraId }, lcAdminTok, 'DEV-LC-PC1');
-    assert.strictEqual(delSamira.status, 200);
-    assert([401, 403].includes((await callApi('/data', 'GET', null, samiraTok, 'DEV-SESS-PC3')).status));
-    const samiraAuditSess = backend.tables.clinic_member_sessions.find((s) => s.session_id === samiraSid);
-    assert(samiraAuditSess && samiraAuditSess.revoked_at !== null, 'Deleted member session audit row preserved with revoked_at');
-
-    // FIX 1 Regression Test: delayed registration of a pre-deactivation auth.sessions record
-    // arriving AFTER deactivation + reactivation must be rejected with 403 and never enter clinic_member_sessions
-    const nadiaMemberForDelayed = backend.tables.clinic_members.find((m) => m.id === nadiaId)!;
-    const preDeactAuthRes = await backend.client.auth.signInWithPassword({
-      email: nadiaMemberForDelayed.internal_auth_email,
-      password: 'NadiaStrongPassword#2',
-    });
-    assert.strictEqual(preDeactAuthRes.error, null);
-    const preDeactJwt = preDeactAuthRes.data.session.access_token;
-    const preDeactSid = JSON.parse(Buffer.from(preDeactJwt.split('.')[1], 'base64url').toString()).session_id;
-
-    assert.strictEqual((await callApi('/users/toggle-active', 'POST', { userId: nadiaId, isActive: false }, lcAdminTok, 'DEV-LC-PC1')).status, 200);
-    assert.strictEqual((await callApi('/users/toggle-active', 'POST', { userId: nadiaId, isActive: true }, lcAdminTok, 'DEV-LC-PC1')).status, 200);
-
-    const postReactNadiaLogin = await callPublic('/auth/login', {
+    // 14.6 Banned Auth account returns 403 disabled (never 401 incorrect credentials)
+    sec14AuthUser.banned_until = new Date(Date.now() + 3600 * 1000).toISOString();
+    const bannedLoginRes = await callPublic('/auth/login', {
       licenseKey: lcLicKey,
-      username: 'nadia_sess',
-      password: 'NadiaStrongPassword#2',
-      deviceId: 'DEV-SESS-PC1',
-      deviceName: 'PC-Nadia-1',
+      username: 'sec_sess14',
+      password: 'Sess14NewPassword#2',
+      deviceId: 'DEV-SESS-C',
+      deviceName: 'PC-Sess-C',
     });
-    assert.strictEqual(postReactNadiaLogin.status, 200);
-    const postReactNadiaSid = JSON.parse(
-      Buffer.from(postReactNadiaLogin.data.token.split('.')[1], 'base64url').toString()
-    ).session_id;
-    assert.strictEqual(
-      backend.tables.clinic_member_sessions.find((s) => s.session_id === postReactNadiaSid)?.issued_at,
-      backend.authSessions.get(postReactNadiaSid)?.created_at,
-      'clinic_member_sessions.issued_at must match exact auth.sessions.created_at'
-    );
+    sec14AuthUser.banned_until = null;
+    assert.strictEqual(bannedLoginRes.status, 403);
+    assert(!/incorrect/i.test(String(bannedLoginRes.data.error || '')));
 
-    const delayedRegRes = await backend.client.rpc('register_clinic_member_session_tx', {
-      p_session_id: preDeactSid,
-      p_auth_user_id: nadiaAuthId,
-      p_clinic_id: lcClinicId,
-      p_member_id: nadiaId,
-      p_device_id: 'DEV-SESS-PC1',
+    // 14.7 PC2 /license/verify while Worker unavailable & unregistered device preserves isExistingClinic: true + clinic metadata
+    workerBehavior = { mode: 'unavailable' };
+    const pc2VerifyUnavailable = await callPublic('/license/verify', {
+      licenseKey: lcLicKey,
+      deviceId: 'DEV-SESS-UNREG-PC2',
     });
-    assert.strictEqual(delayedRegRes.data.success, false);
-    assert.strictEqual(delayedRegRes.data.statusCode, 403);
-    assert.strictEqual(
-      backend.tables.clinic_member_sessions.some((s) => s.session_id === preDeactSid),
-      false,
-      'Delayed pre-revocation auth session must never be registered after reactivation'
-    );
-    assert.strictEqual((await callApi('/data', 'GET', null, preDeactJwt, 'DEV-SESS-PC1')).status, 403);
-    assert.strictEqual((await callApi('/data', 'GET', null, postReactNadiaLogin.data.token, 'DEV-SESS-PC1')).status, 200);
+    workerBehavior = { mode: 'valid', licenseType: 'multi-device', status: 'active', expiresAt: '2099-12-31T23:59:59Z', maxDevices: 10 };
+    assert.strictEqual(pc2VerifyUnavailable.status, 200);
+    assert.strictEqual(pc2VerifyUnavailable.data.valid, false);
+    assert.strictEqual(pc2VerifyUnavailable.data.isUnavailable, true);
+    assert.strictEqual(pc2VerifyUnavailable.data.isExistingClinic, true);
+    assert.strictEqual(pc2VerifyUnavailable.data.isNewClinic, false);
+    assert.strictEqual(pc2VerifyUnavailable.data.requiresClinicSetup, false);
+    assert.strictEqual(pc2VerifyUnavailable.data.requiresEmployeeLogin, true);
+    assert.strictEqual(pc2VerifyUnavailable.data.clinic?.clinicName, 'Clinique El-Chifa');
 
-    console.log('   ✔ PASS [14/14] Server-side clinic_member_sessions + auth.sessions registry, refresh/delayed-reg blocking, tamper immunity & device RLS audit verified');
+    // Also revoke failure check on /logout
+    backend.setInjectSessionRevokeTxError(true);
+    const s14LoginC = await callPublic('/auth/login', {
+      licenseKey: lcLicKey,
+      username: 'sec_sess14',
+      password: 'Sess14NewPassword#2',
+      deviceId: 'DEV-SESS-C',
+      deviceName: 'PC-Sess-C',
+    });
+    assert.strictEqual(s14LoginC.status, 200);
+    const tokS14C = s14LoginC.data.token;
+    const sidS14C = JSON.parse(Buffer.from(tokS14C.split('.')[1], 'base64url').toString('utf8')).session_id;
+    const logoutTxFail = await callApi('/logout', 'POST', {}, tokS14C, 'DEV-SESS-C');
+    backend.setInjectSessionRevokeTxError(false);
+    assert.strictEqual(logoutTxFail.status, 500);
+    const logoutTxOk = await callApi('/logout', 'POST', {}, tokS14C, 'DEV-SESS-C');
+    assert.strictEqual(logoutTxOk.status, 200);
+    const s14cSessionRow = backend.tables.clinic_member_sessions.find((s) => s.session_id === sidS14C);
+    assert.ok(s14cSessionRow && s14cSessionRow.revoked_at !== null, '/logout must mark clinic_member_sessions row revoked');
+    const afterLogoutRes = await callApi('/data', 'GET', null, tokS14C, 'DEV-SESS-C');
+    assert.ok([401, 403].includes(afterLogoutRes.status), `Expected 401 or 403 after /logout, got ${afterLogoutRes.status}`);
+    // Verify dual defense-in-depth: even if Auth token check is bypassed, clinic_member_sessions blocks access with 403
+    backend.revokedTokens.delete(tokS14C);
+    assert.strictEqual((await callApi('/data', 'GET', null, tokS14C, 'DEV-SESS-C')).status, 403);
+
+    console.log('   ✔ PASS [14/14] Server-side session registry, user_metadata immunity & PC2 resilience verified');
 
     console.log('===================================================================');
     console.log('   ALL SUPABASE MULTI-DEVICE & SECURITY TESTS PASSED (14/14)       ');

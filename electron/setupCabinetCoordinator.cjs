@@ -222,6 +222,10 @@ async function executeSetupCabinet(payload, deps) {
               : latestStored.expiresAt || null,
           lastVerifiedAt: Date.now(),
           pendingSetupToken: null,
+          isExistingClinic: true,
+          requiresEmployeeLogin: false,
+          isDeviceRegistered: true,
+          clinic: res.clinic || null,
         });
       }
       return {

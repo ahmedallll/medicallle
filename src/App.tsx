@@ -192,18 +192,30 @@ function AppBootGate() {
 
   const isPreviewMode = import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === 'true' || import.meta.env.VITE_LICENSE_SCREEN_PREVIEW === '1';
   const effectiveIsValid = isPreviewMode ? false : isValid;
+  const resolvedExistingClinic =
+    existingClinicActivation ||
+    (isExistingClinicLicense && !isSetupComplete
+      ? {
+          clinicName: licenseData?.clinic?.clinicName || 'Cabinet Médical',
+          doctorName: licenseData?.clinic?.doctorName,
+          licenseKey: licenseData?.licenseKey || '',
+        }
+      : null);
 
   // Show splash / activation when license is invalid OR when existing clinic employee login is required
-  if (!effectiveIsValid || Boolean(existingClinicActivation) || (isExistingClinicLicense && !isSetupComplete)) {
+  if (!effectiveIsValid || Boolean(resolvedExistingClinic) || (isExistingClinicLicense && !isSetupComplete)) {
     return (
       <StartupSplashScreen
         statusStep={'ready'}
         error={null}
+        onRetry={() => {
+          void checkLicense();
+        }}
         isLicenseRequired={true}
         isActivating={isActivating}
         licenseError={verifyError}
         deviceId={deviceId}
-        existingClinicActivation={existingClinicActivation}
+        existingClinicActivation={resolvedExistingClinic}
         onCancelExistingClinicActivation={() => {
           void clearLicense();
         }}

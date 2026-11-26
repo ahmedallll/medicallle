@@ -18,10 +18,6 @@ import {
   extractJwtSessionId,
   resolveAuthenticatedContext,
 } from '../_shared/authContext.ts';
-import {
-  normalizeCustomPermissions,
-  resolvePermissions,
-} from '../_shared/rbac.ts';
 
 export interface ClinicPublicHandlerDeps {
   createAdminClient: () => SupabaseClient;
@@ -304,77 +300,70 @@ async function issueOrReusePendingDeviceAuthorization(
   return { ok: true, authorization: authRow };
 }
 
-async function registerValidatedClinicSession(
+async function registerClinicMemberSession(
   supabaseAdmin: SupabaseClient,
   params: {
     accessToken: string | undefined;
-    expectedAuthUserId: string;
+    authUserId: string;
     clinicId: string;
     memberId: string;
     deviceId: string;
   }
-): Promise<{ success: boolean; statusCode?: number; sessionId?: string; error?: string }> {
-  const { accessToken, expectedAuthUserId, clinicId, memberId, deviceId } = params;
-  if (!accessToken || !expectedAuthUserId || !clinicId || !memberId || !deviceId) {
-    return { success: false, statusCode: 400, error: 'Paramètres de session serveur incomplets.' };
+): Promise<{ success: boolean; sessionId?: string; error?: string }> {
+  const { accessToken, authUserId, clinicId, memberId, deviceId } = params;
+  if (!accessToken || !authUserId || !clinicId || !memberId || !deviceId) {
+    return { success: false, error: 'Paramètres de session serveur incomplets.' };
+  }
+  const sid = extractJwtSessionId(accessToken);
+  if (!sid) {
+    return { success: false, error: 'Identifiant de session JWT manquant.' };
   }
 
-  const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(accessToken);
-  if (userErr || !userData?.user || userData.user.id !== expectedAuthUserId) {
-    return {
-      success: false,
-      statusCode: 401,
-      error: userErr?.message || 'Jeton Auth invalide lors de la création de session.',
-    };
-  }
-
-  const sessionId = extractJwtSessionId(accessToken);
-  if (!sessionId) {
-    return {
-      success: false,
-      statusCode: 401,
-      error: 'Identifiant de session JWT (session_id) manquant pour la session serveur.',
-    };
-  }
-
-  const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc(
-    'register_clinic_member_session_tx',
-    {
-      p_session_id: sessionId,
-      p_auth_user_id: userData.user.id,
-      p_clinic_id: clinicId,
-      p_member_id: memberId,
-      p_device_id: deviceId,
+  try {
+    const { data: txRes, error: txErr } = await supabaseAdmin.rpc(
+      'register_clinic_member_session_tx',
+      {
+        p_session_id: sid,
+        p_auth_user_id: authUserId,
+        p_clinic_id: clinicId,
+        p_member_id: memberId,
+        p_device_id: deviceId,
+      }
+    );
+    if (txErr || !txRes?.success) {
+      return {
+        success: false,
+        error:
+          txRes?.error ||
+          txErr?.message ||
+          "Impossible d'enregistrer la session serveur.",
+      };
     }
-  );
-
-  if (rpcErr || !rpcRes?.success) {
-    const statusCode =
-      typeof rpcRes?.statusCode === 'number' && Number.isFinite(rpcRes.statusCode)
-        ? rpcRes.statusCode
-        : rpcErr
-          ? 503
-          : 500;
+    return { success: true, sessionId: sid };
+  } catch (err) {
     return {
       success: false,
-      statusCode,
-      error:
-        rpcRes?.error ||
-        rpcErr?.message ||
-        "Impossible d'enregistrer la session serveur pour cet appareil.",
+      error: err instanceof Error ? err.message : "Impossible d'enregistrer la session serveur.",
     };
   }
-
-  return { success: true, sessionId };
 }
 
 async function cleanupFailedAuthSession(
   supabaseAdmin: SupabaseClient,
   accessToken: string | undefined
 ): Promise<void> {
-  if (accessToken) {
-    await supabaseAdmin.auth.admin.signOut(accessToken, 'local').catch(() => {});
+  if (!accessToken) return;
+  const sid = extractJwtSessionId(accessToken);
+  if (sid) {
+    try {
+      await supabaseAdmin.rpc('revoke_clinic_member_session_by_id_tx', {
+        p_session_id: sid,
+        p_clinic_id: null,
+        p_member_id: null,
+      });
+    } catch {}
   }
+  await supabaseAdmin.auth.admin.signOut(accessToken, 'local').catch(() => {});
 }
 
 export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
@@ -1023,6 +1012,18 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
               valid: false,
               isUnavailable: Boolean(workerRes?.isUnavailable),
               isOfflineGraceExpired: Boolean(grace.isOfflineGraceExpired),
+              isExistingClinic: true,
+              isNewClinic: false,
+              requiresClinicSetup: false,
+              requiresEmployeeLogin: !activeDevice,
+              isDeviceRegistered: Boolean(activeDevice),
+              clinic: {
+                id: clinic.id,
+                clinicName: clinic.clinic_name,
+                doctorName: clinic.doctor_name,
+                specialty: clinic.specialty,
+                licenseKey: cleanKey,
+              },
               error: grace.error || workerRes?.error || 'Impossible de vérifier la licence.',
             });
           }
@@ -1297,7 +1298,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           user_metadata: adminUserMeta,
         });
 
-        if (authCreateErr || !createdAuth?.user) {
+        if (authCreateErr || !createdAuth?.user?.id) {
           return jsonResponse(
             {
               success: false,
@@ -1346,8 +1347,6 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           username: cleanUsername,
           displayName,
           role: 'ADMIN',
-          customPermissions: null,
-          permissions: resolvePermissions('ADMIN', null),
           isActive: true,
           createdAt: nowIso,
         };
@@ -1443,23 +1442,23 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         const refreshToken = signInData.session.refresh_token;
         const expiresAt = signInData.session.expires_at;
 
-        const regRes = await registerValidatedClinicSession(supabaseAdmin, {
+        const sessRegRes = await registerClinicMemberSession(supabaseAdmin, {
           accessToken,
-          expectedAuthUserId: authUserId,
+          authUserId,
           clinicId,
           memberId: adminId,
           deviceId: cleanDevId,
         });
-        if (!regRes.success) {
+        if (!sessRegRes.success) {
           await cleanupFailedAuthSession(supabaseAdmin, accessToken);
           return jsonResponse(
             {
               success: false,
               error:
-                regRes.error ||
+                sessRegRes.error ||
                 'Clinique créée, mais impossible d’enregistrer la session serveur pour cet appareil.',
             },
-            regRes.statusCode || 500
+            500
           );
         }
 
@@ -1494,8 +1493,6 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             username: cleanUsername,
             displayName,
             role: 'ADMIN',
-            customPermissions: null,
-            permissions: resolvePermissions('ADMIN', null),
             isLocked: false,
             lastActivityAt: nowIso,
           },
@@ -1736,7 +1733,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
 
         let activeSession: { access_token: string; refresh_token: string; expires_at?: number } | null = null;
         let authUserId = member.auth_user_id as string | null;
-        let authUserMeta: Record<string, unknown> = {
+        let lastAuthSignInError: { message?: string; status?: number; code?: string } | null = null;
+        const initialUserMeta: Record<string, unknown> = {
           clinic_id: clinic.id,
           member_id: member.id,
           username: member.username,
@@ -1750,9 +1748,8 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           });
           if (!authErr && authData?.session) {
             activeSession = authData.session;
-            if (authData.user?.user_metadata && typeof authData.user.user_metadata === 'object') {
-              authUserMeta = authData.user.user_metadata as Record<string, unknown>;
-            }
+          } else if (authErr) {
+            lastAuthSignInError = authErr;
           }
         }
 
@@ -1786,9 +1783,9 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
                 email: internalEmail,
                 password,
                 email_confirm: true,
-                user_metadata: authUserMeta,
+                user_metadata: initialUserMeta,
               });
-              if (createErr || !created?.user) {
+              if (createErr || !created?.user?.id) {
                 return jsonResponse({ success: false, error: 'Erreur de migration du compte.' }, 500);
               }
               targetAuthUserId = created.user.id;
@@ -1820,15 +1817,14 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
               return jsonResponse({ success: false, error: 'Erreur de mise à jour du profil migré.' }, 500);
             }
 
-            const { data: signInData } = await supabasePublic.auth.signInWithPassword({
+            const { data: signInData, error: reSignErr } = await supabasePublic.auth.signInWithPassword({
               email: internalEmail,
               password,
             });
-            if (signInData?.session) {
+            if (!reSignErr && signInData?.session) {
               activeSession = signInData.session;
-              if (signInData.user?.user_metadata && typeof signInData.user.user_metadata === 'object') {
-                authUserMeta = signInData.user.user_metadata as Record<string, unknown>;
-              }
+            } else if (reSignErr) {
+              lastAuthSignInError = reSignErr;
             }
           }
         }
@@ -1844,6 +1840,29 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
               403
             );
           }
+
+          const authErrMsg = String(lastAuthSignInError?.message || '').trim();
+          if (authErrMsg && /banned|disabled|suspend/i.test(authErrMsg)) {
+            return jsonResponse({ success: false, error: 'Ce compte utilisateur est désactivé.' }, 403);
+          }
+          if (
+            lastAuthSignInError &&
+            !/invalid\s*login\s*credentials|invalid\s*credentials|email\s*not\s*confirmed/i.test(
+              authErrMsg
+            )
+          ) {
+            return jsonResponse(
+              {
+                success: false,
+                isUnavailable: true,
+                error:
+                  authErrMsg ||
+                  "Service d'authentification temporairement indisponible. Veuillez réessayer.",
+              },
+              503
+            );
+          }
+
           await recordAuthFailure(supabaseAdmin, bucketKey);
           return jsonResponse({ success: false, error: 'Identifiant ou mot de passe incorrect.' }, 401);
         }
@@ -1851,7 +1870,6 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         await clearRateLimit(supabaseAdmin, bucketKey);
         const nowIso = new Date().toISOString();
 
-        // Critical Step 1: Verify Auth user ID & JWT session_id claim before committing device/session changes
         if (!authUserId) {
           await cleanupFailedAuthSession(supabaseAdmin, activeSession.access_token);
           return jsonResponse(
@@ -1860,18 +1878,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           );
         }
 
-        if (!extractJwtSessionId(activeSession.access_token)) {
-          await cleanupFailedAuthSession(supabaseAdmin, activeSession.access_token);
-          return jsonResponse(
-            {
-              success: false,
-              error: 'Identifiant de session JWT (session_id) manquant lors de la connexion.',
-            },
-            500
-          );
-        }
-
-        // Critical Step 2: Load clinic data BEFORE committing device registration & pending-auth consumption
+        // Critical Step 1: Load clinic data BEFORE committing device registration & server session
         const { data: dataRow, error: dataErr } = await supabaseAdmin
           .from('clinic_data')
           .select('database_data, version')
@@ -1889,8 +1896,29 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           );
         }
 
+        // Critical Step 2: Register server-side session row BEFORE committing device registration & consuming pending auth
+        const sessRegRes = await registerClinicMemberSession(supabaseAdmin, {
+          accessToken: activeSession.access_token,
+          authUserId,
+          clinicId: clinic.id,
+          memberId: member.id,
+          deviceId: cleanDevId,
+        });
+        if (!sessRegRes.success) {
+          await cleanupFailedAuthSession(supabaseAdmin, activeSession.access_token);
+          return jsonResponse(
+            {
+              success: false,
+              error:
+                sessRegRes.error ||
+                "Impossible d'enregistrer la session serveur pour ce poste.",
+            },
+            500
+          );
+        }
+
         // Critical Step 3: Atomically consume pending device authorization (when unregistered),
-        // register/update & bind clinic_devices, and record clinic_audit_log inside one SQL transaction.
+        // register/update clinic_devices, and record clinic_audit_log inside one SQL transaction.
         const devRowId = devRow?.id || `dev-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
         const { data: authTxRes, error: authTxErr } = await supabaseAdmin.rpc(
           'authorize_clinic_device_tx',
@@ -1951,45 +1979,18 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           );
         }
 
-        // Critical Step 4: Register server-side session ONLY AFTER device is authorized & bound to member
-        const regRes = await registerValidatedClinicSession(supabaseAdmin, {
-          accessToken: activeSession.access_token,
-          expectedAuthUserId: authUserId,
-          clinicId: clinic.id,
-          memberId: member.id,
-          deviceId: cleanDevId,
-        });
-        if (!regRes.success) {
-          await cleanupFailedAuthSession(supabaseAdmin, activeSession.access_token);
-          return jsonResponse(
-            {
-              success: false,
-              error:
-                regRes.error || "Impossible d'enregistrer la session serveur pour ce poste.",
-            },
-            regRes.statusCode || 500
-          );
-        }
-
         const { data: tombstones } = await supabaseAdmin
           .from('clinic_deleted_records')
           .select('table_name, record_id, deleted_at')
           .eq('clinic_id', clinic.id);
 
         const mustChangePassword = Boolean(member.requires_password_change);
-        const memberCustomPermissions = normalizeCustomPermissions(
-          member.role,
-          member.permissions_json ?? member.data_json?.customPermissions ?? null
-        );
-        const memberResolvedPermissions = resolvePermissions(member.role, memberCustomPermissions);
         const userAccount = stripSensitiveUserObject({
           ...(member.data_json || {}),
           id: member.id,
           username: member.username,
           displayName: member.display_name,
           role: member.role,
-          customPermissions: memberCustomPermissions,
-          permissions: memberResolvedPermissions,
           isActive: true,
           mustChangePassword,
           createdAt: member.created_at,
@@ -2004,8 +2005,6 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           username: member.username,
           displayName: member.display_name,
           role: member.role,
-          customPermissions: memberCustomPermissions,
-          permissions: memberResolvedPermissions,
           isLocked: false,
           lastActivityAt: nowIso,
         };
@@ -2208,23 +2207,23 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           refreshToken = reAuth.session.refresh_token;
           expiresAt = reAuth.session.expires_at;
 
-          const regRes = await registerValidatedClinicSession(supabaseAdmin, {
+          const sessRegRes = await registerClinicMemberSession(supabaseAdmin, {
             accessToken: finalToken,
-            expectedAuthUserId: ctx.authUserId,
+            authUserId: ctx.authUserId,
             clinicId: ctx.clinicId,
             memberId: ctx.memberId,
             deviceId: ctx.deviceId,
           });
-          if (!regRes.success) {
+          if (!sessRegRes.success) {
             await cleanupFailedAuthSession(supabaseAdmin, finalToken);
             return jsonResponse(
               {
                 success: false,
                 error:
-                  regRes.error ||
-                  "Impossible d'enregistrer la nouvelle session serveur pour ce poste.",
+                  sessRegRes.error ||
+                  "Impossible d'enregistrer la nouvelle session serveur.",
               },
-              regRes.statusCode || 500
+              500
             );
           }
         }
@@ -2242,8 +2241,6 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             userId: ctx.memberId,
             username: ctx.username,
             role: ctx.role,
-            customPermissions: ctx.customPermissions,
-            permissions: ctx.permissions,
             displayName: ctx.displayName,
             deviceId: ctx.deviceId,
             isLocked: false,
@@ -2674,7 +2671,6 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             username: mUser,
             displayName: m.displayName || mUser,
             role: safeRole,
-            customPermissions: normalizeCustomPermissions(safeRole, m.customPermissions ?? null),
             isActive: m.isActive !== false,
             requiresPasswordChange: !hasValidLegacyHash || Boolean(m.requiresPasswordChange),
             legacyPasswordHash: hasValidLegacyHash ? m.legacyPasswordHash : null,
@@ -2754,7 +2750,7 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
           );
         }
 
-        const { data: signInData } = await supabasePublic.auth.signInWithPassword({
+        const { data: signInData, error: signInErr } = await supabasePublic.auth.signInWithPassword({
           email: adminInternalEmail,
           password: adminPassword,
         });
@@ -2764,33 +2760,35 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
         const expiresAt = signInData?.session?.expires_at || undefined;
         const nowIso = new Date().toISOString();
 
-        if (!token) {
+        if (signInErr || !token) {
           return jsonResponse(
             {
               success: false,
-              error: "Migration enregistrée, mais échec d'ouverture de session Auth administrateur.",
+              error:
+                signInErr?.message ||
+                "Migration enregistrée, mais échec d'ouverture de la session Auth.",
             },
             500
           );
         }
 
-        const regRes = await registerValidatedClinicSession(supabaseAdmin, {
+        const sessRegRes = await registerClinicMemberSession(supabaseAdmin, {
           accessToken: token,
-          expectedAuthUserId: adminAuthUid,
+          authUserId: adminAuthUid,
           clinicId,
           memberId: adminId,
           deviceId: cleanDevId,
         });
-        if (!regRes.success) {
+        if (!sessRegRes.success) {
           await cleanupFailedAuthSession(supabaseAdmin, token);
           return jsonResponse(
             {
               success: false,
               error:
-                regRes.error ||
+                sessRegRes.error ||
                 "Migration enregistrée, mais impossible d'enregistrer la session serveur pour cet appareil.",
             },
-            regRes.statusCode || 500
+            500
           );
         }
 
@@ -2811,8 +2809,6 @@ export function createClinicPublicHandler(deps: ClinicPublicHandlerDeps) {
             username: adminUsername,
             displayName: adminSource.displayName || adminUsername,
             role: 'ADMIN',
-            customPermissions: null,
-            permissions: resolvePermissions('ADMIN', null),
             isLocked: false,
             lastActivityAt: nowIso,
           },

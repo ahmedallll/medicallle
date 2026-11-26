@@ -194,11 +194,92 @@ export interface PatientMatchResolution {
   reason?: string;
 }
 
+export type ExtractionQualityStatus =
+  | 'verified_complete'
+  | 'verified_partial'
+  | 'row_count_mismatch'
+  | 'verification_unavailable'
+  | 'manual_review_required';
+
+export type ManualReviewStatus =
+  | 'ai_verified'
+  | 'ocr_only'
+  | 'manually_reviewed'
+  | 'needs_correction'
+  | 'invalid_for_import';
+
+export type VisionFailureCategory =
+  | 'endpoint_not_found'
+  | 'missing_api_key'
+  | 'rate_limited'
+  | 'payload_too_large'
+  | 'upstream_error'
+  | 'invalid_json'
+  | 'timeout'
+  | 'network_error';
+
+export interface VisionProviderFailure {
+  failed: boolean;
+  category: VisionFailureCategory;
+  httpStatus?: number;
+  code?: string;
+  stage?: string;
+  userMessage: string;
+  technicalHint: string;
+  retryable: boolean;
+}
+
+export interface StageStates {
+  structureDetected: boolean;
+  dataExtracted: boolean;
+  independentVerificationCompleted: boolean;
+  manualReviewRequired: boolean;
+}
+
+export interface RowBlockingIssue {
+  fieldKey: string;
+  label: string;
+  reason: string;
+  severity: 'error' | 'warning';
+}
+
+export interface PageRowCount {
+  page: number;
+  dataRows: number;
+}
+
+export interface SourceRowManifestEntry {
+  page: number;
+  row: number;
+}
+
+export interface AmbiguousColumnNote {
+  header: string;
+  candidateFields: string[];
+  reason?: string;
+}
+
+export interface OcrCrossCheckSummary {
+  executed: boolean;
+  ocrRowCount?: number;
+  disagreementsCount: number;
+  disagreements: string[];
+  unavailableReason?: string;
+}
+
 export interface VerificationSummary {
   verified: boolean;
   secondPassExecuted: boolean;
   discrepanciesFound: string[];
   correctionsApplied: string[];
+  observedDataRowCount?: number | null;
+  pageRowCounts?: PageRowCount[];
+  sourceRowManifest?: SourceRowManifestEntry[];
+  rowCountDiscrepancy?: boolean;
+  affectedPages?: number[];
+  manualReviewRequired?: boolean;
+  processingIncomplete?: boolean;
+  unprocessedPages?: number[];
 }
 
 export interface ExtractedRecordRow {
@@ -216,6 +297,10 @@ export interface ExtractedRecordRow {
   _patientMatchStatus?: PatientMatchStatus;
   _patientMatchReason?: string;
   _matchedPatientId?: string;
+  _manuallyConfirmed?: boolean;
+  _manuallyConfirmedAt?: string;
+  _manualReviewStatus?: ManualReviewStatus;
+  _extractionOrigin?: 'remote_ai' | 'local_ocr';
   [key: string]: any;
 }
 
@@ -236,7 +321,24 @@ export interface ExtractionResult {
   multipleTablesAmbiguous?: boolean;
   detectedHeaders?: string[];
   verificationSummary?: VerificationSummary;
+  stageStates?: StageStates;
+  providerFailure?: VisionProviderFailure;
+  columnMappings?: Array<{ header: string; mappedFieldKey: string; columnIndex?: number }>;
+  tableRegions?: Array<{ page: number; tableCount: number; headerSummary?: string; dataRowCount: number }>;
   extractionSource?: 'remote_ai' | 'local_ocr';
+  uploadedPages?: number;
+  tablesPerPage?: Array<{ page: number; tableCount: number }>;
+  observedDataRowCount?: number | null;
+  pageRowCounts?: PageRowCount[];
+  sourceRowManifest?: SourceRowManifestEntry[];
+  rowCountDiscrepancy?: boolean;
+  affectedPages?: number[];
+  ambiguousColumns?: AmbiguousColumnNote[];
+  extractionQualityStatus?: ExtractionQualityStatus;
+  manualReviewRequired?: boolean;
+  processingIncomplete?: boolean;
+  unprocessedPages?: number[];
+  ocrCrossCheck?: OcrCrossCheckSummary;
 }
 
 export interface OcrBbox {
@@ -279,6 +381,9 @@ export interface TableReconstructionOutcome {
   scriptDirection: 'ltr' | 'rtl' | 'mixed';
   noTableReason: string;
   rows: Record<string, any>[];
+  pageRowCounts?: PageRowCount[];
+  tablesPerPage?: Array<{ page: number; tableCount: number }>;
+  ambiguousColumns?: AmbiguousColumnNote[];
 }
 
 const ALL_CATEGORIES: ListCategory[] = [
@@ -318,6 +423,131 @@ function normalizeComparisonToken(input: string): string {
 
 function isArabicText(input: string): boolean {
   return /[\u0600-\u06FF]/.test(input);
+}
+
+export interface CurrencyParseResult {
+  value: number | null;
+  valid: boolean;
+  ambiguous: boolean;
+  normalized: string;
+  reason?: string;
+}
+
+/**
+ * Robust Algerian currency parser supporting:
+ * - "1500 DA", "1 500 DA", "1.500 DA", "1 500,50 DA", "1.500,50 DA", "1,500.50 DA", "١٥٠٠ دج"
+ * Flags genuinely ambiguous numeric/currency expressions instead of guessing silently.
+ */
+export function parseAlgerianCurrencyValue(raw: unknown): CurrencyParseResult {
+  if (raw === null || raw === undefined) {
+    return { value: null, valid: false, ambiguous: false, normalized: '' };
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) {
+      return { value: null, valid: false, ambiguous: true, normalized: String(raw), reason: 'Nombre non fini' };
+    }
+    return { value: raw, valid: true, ambiguous: false, normalized: String(raw) };
+  }
+
+  const original = String(raw).trim();
+  if (!original) {
+    return { value: null, valid: false, ambiguous: false, normalized: '' };
+  }
+
+  let s = normalizeArabicDigits(original)
+    .replace(/\u00A0|\u202F/g, ' ')
+    .replace(/(?:DZD|DA|د\.?\s*ج|دينار(?:\s*جزائري)?)/gi, '')
+    .trim();
+
+  if (!s) {
+    return { value: null, valid: false, ambiguous: true, normalized: original, reason: 'Devise sans valeur numérique' };
+  }
+
+  // Flag ranges, slashes, tildes, approx words, or multiple disconnected numeric tokens
+  if (/[\/~≈±]|[a-zA-Z\u0600-\u06FF]/.test(s)) {
+    return {
+      value: null,
+      valid: false,
+      ambiguous: true,
+      normalized: original,
+      reason: `Format monétaire ambigu : "${original}"`,
+    };
+  }
+
+  // Reject negative or multiple signs
+  if (/^-/.test(s) || (s.match(/[-+]/g) || []).length > 0) {
+    return {
+      value: null,
+      valid: false,
+      ambiguous: true,
+      normalized: original,
+      reason: `Signe ou intervalle ambigu dans "${original}"`,
+    };
+  }
+
+  // Collapse internal spaces ONLY when they separate 3-digit thousand groups (e.g. "1 500" or "12 500,50")
+  if (/\s/.test(s)) {
+    if (/^\d{1,3}(?: \d{3})+(?:[.,]\d{1,2})?$/.test(s)) {
+      s = s.replace(/ /g, '');
+    } else {
+      return {
+        value: null,
+        valid: false,
+        ambiguous: true,
+        normalized: original,
+        reason: `Espacement numérique ambigu dans "${original}"`,
+      };
+    }
+  }
+
+  // Plain integer: "1500"
+  if (/^\d+$/.test(s)) {
+    const num = Number(s);
+    return { value: num, valid: Number.isFinite(num), ambiguous: false, normalized: String(num) };
+  }
+
+  // Algerian/EU thousands with dots + comma decimal: "1.500,50"
+  if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(s)) {
+    const clean = s.replace(/\./g, '').replace(',', '.');
+    const num = Number(clean);
+    return { value: num, valid: Number.isFinite(num), ambiguous: false, normalized: String(num) };
+  }
+
+  // EN/US thousands with commas + dot decimal: "1,500.50"
+  if (/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(s)) {
+    const clean = s.replace(/,/g, '');
+    const num = Number(clean);
+    return { value: num, valid: Number.isFinite(num), ambiguous: false, normalized: String(num) };
+  }
+
+  // Algerian thousands with dots only: "1.500", "12.000", "1.250.000"
+  if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) {
+    const clean = s.replace(/\./g, '');
+    const num = Number(clean);
+    return { value: num, valid: Number.isFinite(num), ambiguous: false, normalized: String(num) };
+  }
+
+  // Standard comma decimal with 1 or 2 decimal places: "1500,50" or "1500,5"
+  if (/^\d+,\d{1,2}$/.test(s)) {
+    const clean = s.replace(',', '.');
+    const num = Number(clean);
+    return { value: num, valid: Number.isFinite(num), ambiguous: false, normalized: String(num) };
+  }
+
+  // Standard dot decimal with 1 or 2 decimal places: "1500.50" or "1500.5"
+  if (/^\d+\.\d{1,2}$/.test(s)) {
+    const num = Number(s);
+    return { value: num, valid: Number.isFinite(num), ambiguous: false, normalized: String(num) };
+  }
+
+  // Comma followed by 3 digits (e.g. "1,500") is ambiguous in FR/DZ vs EN locales (1.5 vs 1500)
+  return {
+    value: null,
+    valid: false,
+    ambiguous: true,
+    normalized: original,
+    reason: `Format numérique ambigu : "${original}"`,
+  };
 }
 
 /**
@@ -446,7 +676,225 @@ export function estimateGentleSkewAngle(gray: Uint8Array, width: number, height:
   return Math.abs(bestAngle) >= 1.0 ? bestAngle : 0;
 }
 
+/**
+ * Detects non-empty content bounding box to safely trim excessive blank outer margins
+ * without ever clipping headers, totals, side borders, or bottom rows.
+ */
+export function detectSafeContentBounds(
+  gray: Uint8Array,
+  width: number,
+  height: number
+): { x: number; y: number; width: number; height: number; trimmed: boolean } {
+  if (width < 80 || height < 80 || gray.length < width * height) {
+    return { x: 0, y: 0, width, height, trimmed: false };
+  }
+
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+  const darkThreshold = 232;
+  const step = Math.max(1, Math.floor(Math.min(width, height) / 400));
+
+  for (let y = 0; y < height; y += step) {
+    for (let x = 0; x < width; x += step) {
+      if (gray[y * width + x] < darkThreshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX <= minX || maxY <= minY) {
+    return { x: 0, y: 0, width, height, trimmed: false };
+  }
+
+  const padX = Math.max(24, Math.round(width * 0.04));
+  const padY = Math.max(24, Math.round(height * 0.04));
+
+  const cropX = Math.max(0, minX - padX);
+  const cropY = Math.max(0, minY - padY);
+  const cropMaxX = Math.min(width, maxX + padX + step);
+  const cropMaxY = Math.min(height, maxY + padY + step);
+  const cropW = cropMaxX - cropX;
+  const cropH = cropMaxY - cropY;
+
+  // Never trim aggressively if remaining content is suspiciously tiny or savings are negligible
+  const areaRatio = (cropW * cropH) / (width * height);
+  if (areaRatio < 0.35 || areaRatio > 0.92) {
+    return { x: 0, y: 0, width, height, trimmed: false };
+  }
+
+  return { x: cropX, y: cropY, width: cropW, height: cropH, trimmed: true };
+}
+
+/**
+ * Computes overlapping horizontal region bounds for oversized/very tall tables
+ * so large multi-row documents preserve small-text sharpness while retaining the full image for verification.
+ */
+export function computeOverlappingRegionBounds(
+  width: number,
+  height: number,
+  maxBandHeight = 1800,
+  overlapPx = 220
+): Array<{ y: number; height: number }> {
+  if (height <= maxBandHeight || width <= 0) {
+    return [{ y: 0, height }];
+  }
+  const regions: Array<{ y: number; height: number }> = [];
+  let cursor = 0;
+  while (cursor < height) {
+    const bandH = Math.min(maxBandHeight, height - cursor);
+    regions.push({ y: cursor, height: bandH });
+    if (cursor + bandH >= height) break;
+    cursor += Math.max(200, bandH - overlapPx);
+  }
+  return regions;
+}
+
 export class VisionExtractionService {
+  private static ocrCache = new Map<string, TableReconstructionOutcome>();
+
+  public static clearOcrCache(): void {
+    this.ocrCache.clear();
+  }
+
+  private static computeFilesFingerprint(files: File[], categoryHint: ListCategory | 'auto' | null): string {
+    const parts = files.map((f) => `${f.name || 'file'}:${f.size || 0}:${(f as any).lastModified || 0}:${f.type || ''}`);
+    return `${categoryHint || 'auto'}|${parts.join('|')}`;
+  }
+
+  /**
+   * Categorizes remote vision failures without leaking sensitive server details or API keys.
+   */
+  public static classifyVisionFailure(
+    err: any,
+    httpStatus?: number,
+    serverCode?: string,
+    serverMessage?: string,
+    stage?: string
+  ): VisionProviderFailure {
+    const safeMsg = typeof serverMessage === 'string'
+      ? serverMessage.replace(/AIza[0-9A-Za-z_-]+/g, '[REDACTED]').slice(0, 260)
+      : '';
+
+    if (httpStatus === 404 || serverCode === 'NOT_FOUND') {
+      return {
+        failed: true,
+        category: 'endpoint_not_found',
+        httpStatus: 404,
+        code: serverCode || 'NOT_FOUND',
+        stage,
+        userMessage:
+          "Le point d'accès distant /vision/analyze n'est pas déployé sur le serveur Worker (HTTP 404). Déployez worker/worker.ts via Wrangler.",
+        technicalHint: safeMsg || 'HTTP 404 Endpoint not found on /vision/analyze',
+        retryable: false,
+      };
+    }
+
+    if (httpStatus === 503 || serverCode === 'SERVICE_UNAVAILABLE') {
+      return {
+        failed: true,
+        category: 'missing_api_key',
+        httpStatus: 503,
+        code: serverCode || 'SERVICE_UNAVAILABLE',
+        stage,
+        userMessage:
+          'Service IA vision indisponible côté serveur (clé API GEMINI_API_KEY manquante ou service en maintenance, HTTP 503).',
+        technicalHint: safeMsg || 'HTTP 503 SERVICE_UNAVAILABLE',
+        retryable: true,
+      };
+    }
+
+    if (httpStatus === 429 || serverCode === 'RATE_LIMITED' || serverCode === 'UPSTREAM_RATE_LIMITED') {
+      return {
+        failed: true,
+        category: 'rate_limited',
+        httpStatus: 429,
+        code: serverCode || 'RATE_LIMITED',
+        stage,
+        userMessage:
+          'Quota du service IA temporairement atteint (HTTP 429). Patientez quelques secondes puis cliquez sur « Réessayer l’analyse IA ».',
+        technicalHint: safeMsg || 'HTTP 429 Rate limited',
+        retryable: true,
+      };
+    }
+
+    if (httpStatus === 413 || serverCode === 'PAYLOAD_TOO_LARGE' || serverCode === 'IMAGE_TOO_LARGE') {
+      return {
+        failed: true,
+        category: 'payload_too_large',
+        httpStatus: 413,
+        code: serverCode || 'PAYLOAD_TOO_LARGE',
+        stage,
+        userMessage:
+          'La taille totale des images dépasse la limite autorisée par le serveur (HTTP 413). Réduisez le nombre de pages par envoi.',
+        technicalHint: safeMsg || 'HTTP 413 Payload too large',
+        retryable: false,
+      };
+    }
+
+    if (
+      err?.name === 'AbortError' ||
+      String(err?.message || '').toLowerCase().includes('timeout') ||
+      String(err?.message || '').toLowerCase().includes('aborted')
+    ) {
+      return {
+        failed: true,
+        category: 'timeout',
+        code: 'TIMEOUT',
+        stage,
+        userMessage:
+          "Délai d'attente dépassé lors de l'analyse visuelle IA. Cliquez sur « Réessayer l'analyse IA ».",
+        technicalHint: 'Request aborted after timeout',
+        retryable: true,
+      };
+    }
+
+    if (serverCode === 'INVALID_JSON' || serverCode === 'INVALID_EXTRACTION_OUTPUT' || String(err?.message || '').includes('JSON')) {
+      return {
+        failed: true,
+        category: 'invalid_json',
+        httpStatus,
+        code: serverCode || 'INVALID_JSON',
+        stage,
+        userMessage:
+          "La réponse renvoyée par le service IA n'était pas exploitable (JSON invalide). Réessayez l'analyse IA.",
+        technicalHint: safeMsg || err?.message || 'Invalid JSON response',
+        retryable: true,
+      };
+    }
+
+    if (httpStatus && httpStatus >= 500) {
+      return {
+        failed: true,
+        category: 'upstream_error',
+        httpStatus,
+        code: serverCode || `HTTP_${httpStatus}`,
+        stage,
+        userMessage: safeMsg
+          ? `Erreur du service IA (${safeMsg}). Cliquez sur « Réessayer l'analyse IA ».`
+          : `Erreur temporaire du service IA distant (HTTP ${httpStatus}).`,
+        technicalHint: safeMsg || `HTTP ${httpStatus}`,
+        retryable: true,
+      };
+    }
+
+    return {
+      failed: true,
+      category: 'network_error',
+      httpStatus,
+      code: serverCode || 'NETWORK_ERROR',
+      stage,
+      userMessage:
+        "Impossible de joindre le service d'analyse IA (erreur réseau ou hors ligne). Vérifiez la connexion Internet puis réessayez.",
+      technicalHint: safeMsg || err?.message || 'Network request failed',
+      retryable: true,
+    };
+  }
+
   /**
    * Reads a file as base64 string (works in both Browser FileReader and Node Buffer environments)
    */
@@ -473,17 +921,28 @@ export class VisionExtractionService {
   /**
    * Preprocesses an uploaded image in the browser:
    * - Respects EXIF orientation
-   * - Scales cleanly for OCR readability (without losing thin borders or distorting glyphs)
-   * - Applies mild contrast & deskew for the OCR copy while keeping an upright crisp image for Gemini
+   * - Preserves original resolution up to 3840px without destructive lossy downscaling
+   * - Safely trims empty outer margins without clipping headers/totals/rows
+   * - Applies deskew to both AI and OCR images when tilted >= 1 deg
+   * - Enhances contrast & small-text readability while keeping table grid lines intact
+   * - Splits oversized tall tables into overlapping region crops while retaining the full image
    */
   public static async preprocessImageFile(file: File): Promise<{
     aiBase64: string;
     aiMimeType: string;
     ocrInput: File | HTMLCanvasElement;
+    originalWidth?: number;
+    originalHeight?: number;
+    skewCorrectedDeg?: number;
+    marginsTrimmed?: boolean;
+    regionCrops?: Array<{ y: number; height: number; base64: string }>;
   }> {
+    const rawMime = String(file.type || 'image/png').trim().toLowerCase();
+    const normalizedMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime === 'image/webp' ? 'image/webp' : rawMime === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+
     const fallback = async () => ({
       aiBase64: await this.fileToBase64(file),
-      aiMimeType: file.type || 'image/png',
+      aiMimeType: normalizedMime,
       ocrInput: file,
     });
 
@@ -497,11 +956,14 @@ export class VisionExtractionService {
         return fallback();
       }
 
-      // Prepare upright crisp image for multimodal Gemini API (cap max width/height at 2400px)
-      const maxAiDim = 2400;
-      const aiScale = Math.min(1, maxAiDim / Math.max(bitmap.width, bitmap.height));
-      const aiW = Math.max(1, Math.round(bitmap.width * aiScale));
-      const aiH = Math.max(1, Math.round(bitmap.height * aiScale));
+      const origW = bitmap.width;
+      const origH = bitmap.height;
+
+      // Full-resolution canvas (preserve native resolution up to 3840px so small medical cells stay razor-sharp)
+      const maxAiDim = 3840;
+      const aiScale = Math.min(1, maxAiDim / Math.max(origW, origH));
+      const aiW = Math.max(1, Math.round(origW * aiScale));
+      const aiH = Math.max(1, Math.round(origH * aiScale));
 
       const aiCanvas = document.createElement('canvas');
       aiCanvas.width = aiW;
@@ -515,15 +977,110 @@ export class VisionExtractionService {
       aiCtx.imageSmoothingQuality = 'high';
       aiCtx.drawImage(bitmap, 0, 0, aiW, aiH);
 
-      const targetMime =
-        file.type === 'image/png' || file.type === 'image/webp' ? file.type : 'image/jpeg';
-      const dataUrl = aiCanvas.toDataURL(targetMime, 0.92);
-      const aiBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      // Compute grayscale sample for skew & safe margin bounds
+      const aiImgData = aiCtx.getImageData(0, 0, aiW, aiH);
+      const aiGray = new Uint8Array(aiW * aiH);
+      for (let i = 0, p = 0; i < aiGray.length; i++, p += 4) {
+        aiGray[i] = Math.round(0.299 * aiImgData.data[p] + 0.587 * aiImgData.data[p + 1] + 0.114 * aiImgData.data[p + 2]);
+      }
 
-      // Prepare OCR-enhanced canvas (upscale low-res images to >= 1400px width, gentle contrast + deskew)
-      const ocrScale = bitmap.width < 1100 ? Math.min(2, 1400 / bitmap.width) : Math.min(1.5, 2200 / bitmap.width);
-      const ocrW = Math.max(1, Math.round(bitmap.width * ocrScale));
-      const ocrH = Math.max(1, Math.round(bitmap.height * ocrScale));
+      const skewDeg = estimateGentleSkewAngle(aiGray, aiW, aiH);
+      let workingCanvas = aiCanvas;
+      if (skewDeg !== 0) {
+        const deskewCanvas = document.createElement('canvas');
+        deskewCanvas.width = aiW;
+        deskewCanvas.height = aiH;
+        const deskewCtx = deskewCanvas.getContext('2d');
+        if (deskewCtx) {
+          deskewCtx.fillStyle = '#ffffff';
+          deskewCtx.fillRect(0, 0, aiW, aiH);
+          deskewCtx.translate(aiW / 2, aiH / 2);
+          deskewCtx.rotate((-skewDeg * Math.PI) / 180);
+          deskewCtx.drawImage(aiCanvas, -aiW / 2, -aiH / 2);
+          workingCanvas = deskewCanvas;
+        }
+      }
+
+      const safeBounds = detectSafeContentBounds(aiGray, aiW, aiH);
+      let finalAiCanvas = workingCanvas;
+      if (safeBounds.trimmed && skewDeg === 0) {
+        const trimCanvas = document.createElement('canvas');
+        trimCanvas.width = safeBounds.width;
+        trimCanvas.height = safeBounds.height;
+        const trimCtx = trimCanvas.getContext('2d');
+        if (trimCtx) {
+          trimCtx.drawImage(
+            workingCanvas,
+            safeBounds.x,
+            safeBounds.y,
+            safeBounds.width,
+            safeBounds.height,
+            0,
+            0,
+            safeBounds.width,
+            safeBounds.height
+          );
+          finalAiCanvas = trimCanvas;
+        }
+      }
+
+      // Preserve exact uploaded file bytes when already upright, PNG/JPEG/WEBP, under 8 MB, and unmodified!
+      let aiBase64 = '';
+      if (
+        aiScale === 1 &&
+        skewDeg === 0 &&
+        !safeBounds.trimmed &&
+        file.size > 0 &&
+        file.size <= 8 * 1024 * 1024 &&
+        (normalizedMime === 'image/png' || normalizedMime === 'image/jpeg' || normalizedMime === 'image/webp')
+      ) {
+        aiBase64 = await this.fileToBase64(file);
+      } else {
+        const dataUrl = finalAiCanvas.toDataURL(normalizedMime, normalizedMime === 'image/png' ? undefined : 0.96);
+        aiBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      }
+
+      // Generate overlapping region crops for oversized/tall tables while preserving the full image
+      let regionCrops: Array<{ y: number; height: number; base64: string }> | undefined;
+      if (finalAiCanvas.height > 2600 || finalAiCanvas.height / Math.max(1, finalAiCanvas.width) > 2.1) {
+        const bounds = computeOverlappingRegionBounds(finalAiCanvas.width, finalAiCanvas.height, 1800, 220);
+        if (bounds.length > 1 && bounds.length <= 4) {
+          regionCrops = [];
+          for (const b of bounds) {
+            const tileCanvas = document.createElement('canvas');
+            tileCanvas.width = finalAiCanvas.width;
+            tileCanvas.height = b.height;
+            const tileCtx = tileCanvas.getContext('2d');
+            if (tileCtx) {
+              tileCtx.drawImage(
+                finalAiCanvas,
+                0,
+                b.y,
+                finalAiCanvas.width,
+                b.height,
+                0,
+                0,
+                finalAiCanvas.width,
+                b.height
+              );
+              const tUrl = tileCanvas.toDataURL(normalizedMime, normalizedMime === 'image/png' ? undefined : 0.95);
+              regionCrops.push({
+                y: b.y,
+                height: b.height,
+                base64: tUrl.includes(',') ? tUrl.split(',')[1] : tUrl,
+              });
+            }
+          }
+        }
+      }
+
+      // Prepare OCR-enhanced canvas (upscale low-res images to >= 1500px width, contrast + unsharp + deskew)
+      const ocrScale =
+        finalAiCanvas.width < 1200
+          ? Math.min(2.2, 1500 / finalAiCanvas.width)
+          : Math.min(1.5, 2400 / finalAiCanvas.width);
+      const ocrW = Math.max(1, Math.round(finalAiCanvas.width * ocrScale));
+      const ocrH = Math.max(1, Math.round(finalAiCanvas.height * ocrScale));
 
       const ocrCanvas = document.createElement('canvas');
       ocrCanvas.width = ocrW;
@@ -532,44 +1089,36 @@ export class VisionExtractionService {
       if (ocrCtx) {
         ocrCtx.imageSmoothingEnabled = true;
         ocrCtx.imageSmoothingQuality = 'high';
-        ocrCtx.drawImage(bitmap, 0, 0, ocrW, ocrH);
+        ocrCtx.drawImage(finalAiCanvas, 0, 0, ocrW, ocrH);
 
         const imgData = ocrCtx.getImageData(0, 0, ocrW, ocrH);
-        const gray = new Uint8Array(ocrW * ocrH);
-        for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
-          gray[i] = Math.round(0.299 * imgData.data[p] + 0.587 * imgData.data[p + 1] + 0.114 * imgData.data[p + 2]);
-        }
-
-        const skewDeg = estimateGentleSkewAngle(gray, ocrW, ocrH);
-        if (skewDeg !== 0) {
-          const rotCanvas = document.createElement('canvas');
-          rotCanvas.width = ocrW;
-          rotCanvas.height = ocrH;
-          const rotCtx = rotCanvas.getContext('2d');
-          if (rotCtx) {
-            rotCtx.fillStyle = '#ffffff';
-            rotCtx.fillRect(0, 0, ocrW, ocrH);
-            rotCtx.translate(ocrW / 2, ocrH / 2);
-            rotCtx.rotate((-skewDeg * Math.PI) / 180);
-            rotCtx.drawImage(ocrCanvas, -ocrW / 2, -ocrH / 2);
-            const rotData = rotCtx.getImageData(0, 0, ocrW, ocrH);
-            const enhanced = enhanceImageDataPixels(rotData.data, ocrW, ocrH);
-            rotData.data.set(enhanced.data);
-            rotCtx.putImageData(rotData, 0, 0);
-            bitmap.close?.();
-            return { aiBase64, aiMimeType: targetMime, ocrInput: rotCanvas };
-          }
-        }
-
         const enhanced = enhanceImageDataPixels(imgData.data, ocrW, ocrH);
         imgData.data.set(enhanced.data);
         ocrCtx.putImageData(imgData, 0, 0);
         bitmap.close?.();
-        return { aiBase64, aiMimeType: targetMime, ocrInput: ocrCanvas };
+        return {
+          aiBase64,
+          aiMimeType: normalizedMime,
+          ocrInput: ocrCanvas,
+          originalWidth: origW,
+          originalHeight: origH,
+          skewCorrectedDeg: skewDeg,
+          marginsTrimmed: safeBounds.trimmed,
+          regionCrops,
+        };
       }
 
       bitmap.close?.();
-      return { aiBase64, aiMimeType: targetMime, ocrInput: file };
+      return {
+        aiBase64,
+        aiMimeType: normalizedMime,
+        ocrInput: file,
+        originalWidth: origW,
+        originalHeight: origH,
+        skewCorrectedDeg: skewDeg,
+        marginsTrimmed: safeBounds.trimmed,
+        regionCrops,
+      };
     } catch {
       return fallback();
     }
@@ -577,9 +1126,10 @@ export class VisionExtractionService {
 
   /**
    * Main entrypoint to analyze one or multiple images.
-   * Category may be omitted/'auto' for automatic classification by the AI & OCR table detector.
-   * Attempts remote multi-stage Cloudflare Worker (Stage A + B + C verification) first;
-   * falls back cleanly to local coordinate-based multi-page OCR only when remote service is unreachable.
+   * Sends images to the multimodal Cloudflare Worker (independent Stage A -> B -> C);
+   * uses controlled retries on transient failures, classifies exact failure reasons,
+   * caches OCR results per image fingerprint to prevent redundant re-OCR on retry,
+   * and falls back cleanly to clearly labeled local OCR when remote AI fails.
    */
   private static isAr(): boolean {
     try {
@@ -606,7 +1156,7 @@ export class VisionExtractionService {
       throw new Error(isAr ? `فئة غير معروفة: ${explicitCategory}` : `Catégorie non reconnue: ${explicitCategory}`);
     }
 
-    // Preprocess all files cleanly
+    // Preprocess all files cleanly (preserving resolution, orientation, margins, deskew)
     const preprocessed = await Promise.all(files.map((f) => this.preprocessImageFile(f)));
 
     const imagesData = preprocessed.map((item, idx) => ({
@@ -616,121 +1166,394 @@ export class VisionExtractionService {
       base64: item.aiBase64,
     }));
 
+    const filesFingerprint = this.computeFilesFingerprint(files, categoryInput || 'auto');
+
+    // Helper: run or reuse cached structured local OCR
+    const runOrReuseLocalOcr = async (
+      ocrCategory: ListCategory | 'auto',
+      ocrInputs: Array<File | HTMLCanvasElement>
+    ): Promise<TableReconstructionOutcome> => {
+      const cacheKey = `${ocrCategory}|${filesFingerprint}`;
+      const cached = this.ocrCache.get(cacheKey);
+      if (cached) {
+        return {
+          ...cached,
+          rows: cached.rows.map((r) => ({ ...r })),
+        };
+      }
+      const outcome = await this.runLocalOcrExtractionStructured(ocrCategory, ocrInputs);
+      this.ocrCache.set(cacheKey, outcome);
+      return {
+        ...outcome,
+        rows: outcome.rows.map((r) => ({ ...r })),
+      };
+    };
+
     // 1. Attempt dedicated multi-stage vision endpoint on Cloudflare Worker
+    let remoteFailure: VisionProviderFailure | undefined;
+
     try {
-      const controller = new AbortController();
-      const timeoutMs = ASSISTANT_CONFIG.VISION_TIMEOUT_MS || 120000;
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
       const endpoint = ASSISTANT_CONFIG.VISION_ENDPOINT || '/vision/analyze';
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          category: explicitCategory || 'auto',
-          images: imagesData,
-          schema: explicitCategory ? CATEGORY_DEFINITIONS[explicitCategory].fields : undefined,
-          userMessage: userMessage || '',
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeoutId));
+      const maxBatchPages = Math.min(4, ASSISTANT_CONFIG.MAX_IMAGES_COUNT || 10);
+      const chunks: Array<{ startIdx: number; imgs: typeof imagesData }> = [];
+      for (let i = 0; i < imagesData.length; i += maxBatchPages) {
+        chunks.push({ startIdx: i, imgs: imagesData.slice(i, i + maxBatchPages) });
+      }
 
-      if (response.ok) {
-        const data = await response.json().catch(() => null);
-        if (data && data.success) {
-          // Case A: Explicit no-table rejection — NEVER fabricate rows or force OCR guesses
-          if (data.tableFound === false) {
-            const targetCat = explicitCategory || data.detectedCategory || 'patients';
-            return {
-              category: targetCat,
-              totalDetected: 0,
-              validCount: 0,
-              uncertainCount: 0,
-              duplicateCount: 0,
-              rows: [],
-              tableFound: false,
-              noTableReason:
-                data.noTableReason ||
-                (isAr
-                  ? 'لم يتم العثور على أي جدول طبي منظم في هذه الصورة.'
-                  : "Aucun tableau médical structuré n'a été détecté dans cette image."),
-              categoryDetected: data.detectedCategory || null,
-              candidateCategories: data.candidateCategories || [],
-              detectedHeaders: data.detectedHeaders || [],
-              verificationSummary: data.verificationSummary,
-              extractionSource: 'remote_ai',
-              summaryMessage:
-                data.noTableReason ||
-                (isAr
-                  ? 'لم يتم اكتشاف أي جدول طبي منظم في الصور المقدمة. لم يتم استيراد أي بيانات.'
-                  : "Aucun tableau médical structuré n'a été détecté sur les images fournies. Aucune donnée n'a été importée."),
-            };
-          }
+      let resolvedCategory: ListCategory | null = explicitCategory;
+      let firstEnvelopeData: any = null;
+      const mergedRemoteRows: any[] = [];
+      const mergedHeaders = new Set<string>();
+      const mergedPageRowCounts: PageRowCount[] = [];
+      const mergedTablesPerPage: Array<{ page: number; tableCount: number }> = [];
+      const mergedColumnMappings: Array<{ header: string; mappedFieldKey: string; columnIndex?: number }> = [];
+      const mergedTableRegions: Array<{ page: number; tableCount: number; headerSummary?: string; dataRowCount: number }> = [];
+      const mergedManifest: SourceRowManifestEntry[] = [];
+      const mergedDiscrepancies: string[] = [];
+      const mergedCorrections: string[] = [];
+      const mergedAmbiguousCols: AmbiguousColumnNote[] = [];
+      const mergedAffectedPages = new Set<number>();
+      const clientUnprocessedPages: number[] = [];
+      let totalObservedDataRowCount = 0;
+      let anyObservedCount = false;
+      let allSecondPassExecuted = true;
+      let anySecondPassExecuted = false;
+      let allVerified = true;
+      let anyRowCountDiscrepancy = false;
 
-          // Case B: Multiple tables or ambiguous category requiring user clarification
-          if (
-            data.multipleTablesAmbiguous ||
-            (data.categoryAmbiguous && (!Array.isArray(data.rows) || data.rows.length === 0))
-          ) {
-            const targetCat = explicitCategory || data.detectedCategory || 'patients';
-            return {
-              category: targetCat,
-              totalDetected: 0,
-              validCount: 0,
-              uncertainCount: 0,
-              duplicateCount: 0,
-              rows: [],
-              tableFound: true,
-              noTableReason:
-                data.noTableReason ||
-                (isAr
-                  ? 'تحتوي الوثيقة على التباس في الفئة أو عدة جداول مختلفة.'
-                  : 'Le document présente une ambiguïté de catégorie ou plusieurs tableaux distincts.'),
-              categoryDetected: data.detectedCategory || null,
-              categoryAmbiguous: Boolean(data.categoryAmbiguous),
-              multipleTablesAmbiguous: Boolean(data.multipleTablesAmbiguous),
-              candidateCategories: data.candidateCategories || [],
-              detectedHeaders: data.detectedHeaders || [],
-              verificationSummary: data.verificationSummary,
-              extractionSource: 'remote_ai',
-              summaryMessage:
-                data.noTableReason ||
-                (isAr
-                  ? 'يرجى تحديد الفئة الدقيقة للجدول المراد استخراجه.'
-                  : 'Veuillez préciser la catégorie exacte du tableau à extraire.'),
-            };
-          }
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-          // Case C: Valid extracted table rows
-          if (Array.isArray(data.rows) && data.rows.length > 0) {
-            const resolvedCategory: ListCategory =
-              data.detectedCategory && CATEGORY_DEFINITIONS[data.detectedCategory as ListCategory]
-                ? (data.detectedCategory as ListCategory)
-                : explicitCategory || 'patients';
+      const fetchChunkWithRetry = async (chunk: { startIdx: number; imgs: typeof imagesData }) => {
+        const isTransientStatus = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
+        const maxAttempts = chunks.length === 1 ? 3 : 2;
+        let lastErr: any = null;
+        let lastStatus: number | undefined;
+        let lastBody: any = null;
 
-            const result = this.formatAndValidateRows(resolvedCategory, data.rows);
-            return {
-              ...result,
-              tableFound: true,
-              categoryDetected: resolvedCategory,
-              categoryMatchesHint:
-                typeof data.categoryMatchesHint === 'boolean' ? data.categoryMatchesHint : true,
-              categoryAmbiguous: Boolean(data.categoryAmbiguous),
-              candidateCategories: data.candidateCategories || [],
-              detectedHeaders: data.detectedHeaders || [],
-              verificationSummary: data.verificationSummary,
-              extractionSource: 'remote_ai',
-            };
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const controller = new AbortController();
+          const timeoutMs = ASSISTANT_CONFIG.VISION_TIMEOUT_MS || 120000;
+          const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+          try {
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                category: resolvedCategory || 'auto',
+                images: chunk.imgs,
+                schema: resolvedCategory ? CATEGORY_DEFINITIONS[resolvedCategory].fields : undefined,
+                userMessage: userMessage || '',
+                pageOffset: chunk.startIdx,
+                separateStageA: true,
+              }),
+              signal: controller.signal,
+            }).finally(() => clearTimeout(timeoutId));
+
+            lastStatus = response.status;
+            if (response.ok) {
+              const jsonData = await response.json().catch(() => null);
+              if (!jsonData || !jsonData.success) {
+                lastErr = new Error('Invalid JSON response from vision worker');
+                lastBody = jsonData;
+                if (attempt < maxAttempts) {
+                  await sleep(400 * attempt);
+                  continue;
+                }
+                return { ok: false as const, status: response.status, data: jsonData, err: lastErr };
+              }
+              return { ok: true as const, status: response.status, data: jsonData };
+            }
+
+            lastBody = await response.json().catch(() => null);
+            lastErr = new Error(lastBody?.error || `HTTP ${response.status}`);
+
+            // Retry ONLY on transient statuses (429/502/503/504), never on 404/400/413/500 deterministic responses
+            if (isTransientStatus(response.status) && attempt < maxAttempts) {
+              await sleep(450 * attempt);
+              continue;
+            }
+            return { ok: false as const, status: response.status, data: lastBody, err: lastErr };
+          } catch (err: any) {
+            lastErr = err;
+            lastStatus = undefined;
+            if (attempt < maxAttempts) {
+              await sleep(450 * attempt);
+              continue;
+            }
+            return { ok: false as const, status: undefined, data: null, err };
           }
         }
+        return { ok: false as const, status: lastStatus, data: lastBody, err: lastErr };
+      };
+
+      for (const chunk of chunks) {
+        const attemptOutcome = await fetchChunkWithRetry(chunk);
+
+        if (!attemptOutcome.ok) {
+          remoteFailure = this.classifyVisionFailure(
+            attemptOutcome.err,
+            attemptOutcome.status,
+            attemptOutcome.data?.code,
+            attemptOutcome.data?.error,
+            attemptOutcome.data?.stage
+          );
+          if (chunks.length === 1) {
+            throw attemptOutcome.err || new Error(remoteFailure.userMessage);
+          }
+          for (let p = 0; p < chunk.imgs.length; p++) {
+            clientUnprocessedPages.push(chunk.startIdx + p + 1);
+            mergedAffectedPages.add(chunk.startIdx + p + 1);
+          }
+          allVerified = false;
+          mergedDiscrepancies.push(
+            `Lot de pages ${chunk.startIdx + 1}–${chunk.startIdx + chunk.imgs.length} non traité (${
+              attemptOutcome.status ? `HTTP ${attemptOutcome.status}` : remoteFailure.code || 'erreur réseau'
+            }).`
+          );
+          continue;
+        }
+
+        const data = attemptOutcome.data;
+        if (!firstEnvelopeData) firstEnvelopeData = data;
+
+        // Single-batch early exits: no table or unresolved ambiguity
+        if (chunks.length === 1 && data.tableFound === false) {
+          const targetCat = explicitCategory || data.detectedCategory || 'patients';
+          return {
+            category: targetCat,
+            totalDetected: 0,
+            validCount: 0,
+            uncertainCount: 0,
+            duplicateCount: 0,
+            rows: [],
+            tableFound: false,
+            noTableReason:
+              data.noTableReason ||
+              (isAr
+                ? 'لم يتم العثور على أي جدول طبي منظم في هذه الصورة.'
+                : "Aucun tableau médical structuré n'a été détecté dans cette image."),
+            categoryDetected: data.detectedCategory || null,
+            candidateCategories: data.candidateCategories || [],
+            detectedHeaders: data.detectedHeaders || [],
+            stageStates: data.stageStates || {
+              structureDetected: false,
+              dataExtracted: false,
+              independentVerificationCompleted: false,
+              manualReviewRequired: false,
+            },
+            verificationSummary: data.verificationSummary,
+            extractionSource: 'remote_ai',
+            uploadedPages: files.length,
+            observedDataRowCount: 0,
+            extractionQualityStatus: 'manual_review_required',
+            manualReviewRequired: false,
+            summaryMessage:
+              data.noTableReason ||
+              (isAr
+                ? 'لم يتم اكتشاف أي جدول طبي منظم في الصور المقدمة. لم يتم استيراد أي بيانات.'
+                : "Aucun tableau médical structuré n'a été détecté sur les images fournies. Aucune donnée n'a été importée."),
+          };
+        }
+
+        if (
+          chunks.length === 1 &&
+          (data.multipleTablesAmbiguous ||
+            (data.categoryAmbiguous && (!Array.isArray(data.rows) || data.rows.length === 0)))
+        ) {
+          const targetCat = explicitCategory || data.detectedCategory || 'patients';
+          return {
+            category: targetCat,
+            totalDetected: 0,
+            validCount: 0,
+            uncertainCount: 0,
+            duplicateCount: 0,
+            rows: [],
+            tableFound: true,
+            noTableReason:
+              data.noTableReason ||
+              (isAr
+                ? 'تحتوي الوثيقة على التباس في الفئة أو عدة جداول مختلفة.'
+                : 'Le document présente une ambiguïté de catégorie ou plusieurs tableaux distincts.'),
+            categoryDetected: data.detectedCategory || null,
+            categoryAmbiguous: Boolean(data.categoryAmbiguous),
+            multipleTablesAmbiguous: Boolean(data.multipleTablesAmbiguous),
+            candidateCategories: data.candidateCategories || [],
+            detectedHeaders: data.detectedHeaders || [],
+            stageStates: data.stageStates || {
+              structureDetected: true,
+              dataExtracted: false,
+              independentVerificationCompleted: false,
+              manualReviewRequired: true,
+            },
+            verificationSummary: data.verificationSummary,
+            extractionSource: 'remote_ai',
+            uploadedPages: files.length,
+            ambiguousColumns: data.ambiguousColumns || [],
+            extractionQualityStatus: 'manual_review_required',
+            manualReviewRequired: true,
+            summaryMessage:
+              data.noTableReason ||
+              (isAr
+                ? 'يرجى تحديد الفئة الدقيقة للجدول المراد استخراجه.'
+                : 'Veuillez préciser la catégorie exacte du tableau à extraire.'),
+          };
+        }
+
+        if (
+          !resolvedCategory &&
+          data.detectedCategory &&
+          CATEGORY_DEFINITIONS[data.detectedCategory as ListCategory]
+        ) {
+          resolvedCategory = data.detectedCategory as ListCategory;
+        }
+
+        if (Array.isArray(data.detectedHeaders)) {
+          data.detectedHeaders.forEach((h: string) => mergedHeaders.add(h));
+        }
+        if (Array.isArray(data.pageRowCounts)) {
+          mergedPageRowCounts.push(...data.pageRowCounts);
+        }
+        if (Array.isArray(data.tablesPerPage)) {
+          mergedTablesPerPage.push(...data.tablesPerPage);
+        }
+        if (Array.isArray(data.columnMappings)) {
+          mergedColumnMappings.push(...data.columnMappings);
+        }
+        if (Array.isArray(data.tableRegions)) {
+          mergedTableRegions.push(...data.tableRegions);
+        }
+        if (Array.isArray(data.ambiguousColumns)) {
+          mergedAmbiguousCols.push(...data.ambiguousColumns);
+        }
+
+        const vs = data.verificationSummary;
+        if (vs) {
+          if (vs.secondPassExecuted) {
+            anySecondPassExecuted = true;
+          } else {
+            allSecondPassExecuted = false;
+          }
+          if (!vs.verified) allVerified = false;
+          if (vs.rowCountDiscrepancy) anyRowCountDiscrepancy = true;
+          if (Array.isArray(vs.discrepanciesFound)) mergedDiscrepancies.push(...vs.discrepanciesFound);
+          if (Array.isArray(vs.correctionsApplied)) mergedCorrections.push(...vs.correctionsApplied);
+          if (Array.isArray(vs.affectedPages)) vs.affectedPages.forEach((p: number) => mergedAffectedPages.add(p));
+          if (Array.isArray(vs.sourceRowManifest)) mergedManifest.push(...vs.sourceRowManifest);
+          if (Array.isArray(vs.unprocessedPages)) {
+            vs.unprocessedPages.forEach((p: number) => {
+              clientUnprocessedPages.push(p);
+              mergedAffectedPages.add(p);
+            });
+          }
+          if (typeof vs.observedDataRowCount === 'number') {
+            anyObservedCount = true;
+            totalObservedDataRowCount += vs.observedDataRowCount;
+          }
+        } else {
+          allSecondPassExecuted = false;
+          allVerified = false;
+        }
+
+        if (Array.isArray(data.rows)) {
+          data.rows.forEach((r: any, rIdx: number) => {
+            mergedRemoteRows.push({
+              ...r,
+              _extractionOrigin: 'remote_ai',
+              _sourcePage: typeof r._sourcePage === 'number' ? r._sourcePage : chunk.startIdx + 1,
+              _sourceRowNumber: typeof r._sourceRowNumber === 'number' ? r._sourceRowNumber : rIdx + 1,
+            });
+          });
+        }
       }
-    } catch {
-      // Endpoint unreachable or offline, proceed to local coordinate-based OCR engine
+
+      if (firstEnvelopeData && mergedRemoteRows.length > 0) {
+        const finalCategory: ListCategory = resolvedCategory || 'patients';
+
+        // Non-blocking independent local OCR cross-check (uses cache on retry!)
+        let ocrOutcome: TableReconstructionOutcome | null = null;
+        let ocrUnavailableReason: string | undefined;
+        try {
+          ocrOutcome = await runOrReuseLocalOcr(
+            finalCategory,
+            preprocessed.map((p, idx) => p.ocrInput || files[idx])
+          );
+        } catch (ocrErr: any) {
+          ocrUnavailableReason = ocrErr?.message || 'OCR local indisponible dans cet environnement';
+        }
+
+        const crossCheck = this.crossVerifyRemoteWithLocalOcr(
+          finalCategory,
+          mergedRemoteRows,
+          ocrOutcome,
+          ocrUnavailableReason
+        );
+
+        const validated = this.formatAndValidateRows(finalCategory, crossCheck.rows);
+
+        const mergedVerification: VerificationSummary = {
+          verified:
+            anySecondPassExecuted &&
+            allSecondPassExecuted &&
+            allVerified &&
+            !anyRowCountDiscrepancy &&
+            !crossCheck.rowCountDiscrepancy &&
+            clientUnprocessedPages.length === 0,
+          secondPassExecuted: anySecondPassExecuted && allSecondPassExecuted,
+          discrepanciesFound: Array.from(
+            new Set([...mergedDiscrepancies, ...crossCheck.discrepanciesFound])
+          ),
+          correctionsApplied: Array.from(new Set(mergedCorrections)),
+          observedDataRowCount: anyObservedCount
+            ? totalObservedDataRowCount
+            : firstEnvelopeData.observedDataRowCount ?? validated.rows.length,
+          pageRowCounts: mergedPageRowCounts,
+          sourceRowManifest: mergedManifest,
+          rowCountDiscrepancy: anyRowCountDiscrepancy || crossCheck.rowCountDiscrepancy,
+          affectedPages: Array.from(
+            new Set([...mergedAffectedPages, ...crossCheck.affectedPages])
+          ).sort((a, b) => a - b),
+          processingIncomplete: clientUnprocessedPages.length > 0,
+          unprocessedPages: Array.from(new Set(clientUnprocessedPages)).sort((a, b) => a - b),
+        };
+
+        return this.buildReconciledExtractionResult(validated, {
+          tableFound: true,
+          categoryDetected: finalCategory,
+          categoryMatchesHint:
+            typeof firstEnvelopeData.categoryMatchesHint === 'boolean'
+              ? firstEnvelopeData.categoryMatchesHint
+              : true,
+          categoryAmbiguous: Boolean(firstEnvelopeData.categoryAmbiguous),
+          candidateCategories: firstEnvelopeData.candidateCategories || [],
+          detectedHeaders:
+            mergedHeaders.size > 0
+              ? Array.from(mergedHeaders)
+              : firstEnvelopeData.detectedHeaders || [],
+          columnMappings: mergedColumnMappings,
+          tableRegions: mergedTableRegions,
+          stageStates: firstEnvelopeData.stageStates,
+          verificationSummary: mergedVerification,
+          extractionSource: 'remote_ai',
+          uploadedPages: files.length,
+          tablesPerPage: mergedTablesPerPage,
+          ambiguousColumns: mergedAmbiguousCols,
+          ocrCrossCheck: crossCheck.summary,
+        });
+      }
+    } catch (err: any) {
+      if (!remoteFailure) {
+        remoteFailure = this.classifyVisionFailure(err);
+      }
     }
 
-    // 2. Local Coordinate-Based OCR Vision Engine fallback (Tesseract.js structured blocks)
+    // 2. Local Coordinate-Based OCR Vision Engine fallback (only after remote failure, never masking cause!)
+    const failureNotice =
+      remoteFailure?.userMessage ||
+      'Service IA vision inaccessible ; brouillon généré par OCR local uniquement.';
+
     try {
-      const localOutcome = await this.runLocalOcrExtractionStructured(
+      const localOutcome = await runOrReuseLocalOcr(
         explicitCategory || 'auto',
         preprocessed.map((p, idx) => p.ocrInput || files[idx])
       );
@@ -756,11 +1579,22 @@ export class VisionExtractionService {
           multipleTablesAmbiguous: localOutcome.multipleTablesAmbiguous,
           detectedHeaders: localOutcome.detectedHeaders,
           extractionSource: 'local_ocr',
-          summaryMessage:
+          providerFailure: remoteFailure,
+          stageStates: {
+            structureDetected: false,
+            dataExtracted: false,
+            independentVerificationCompleted: false,
+            manualReviewRequired: true,
+          },
+          uploadedPages: files.length,
+          extractionQualityStatus: 'verification_unavailable',
+          manualReviewRequired: true,
+          summaryMessage: `${
             localOutcome.noTableReason ||
             (isAr
               ? 'لم يتم اكتشاف أي جدول طبي منظم في هذه الصورة.'
-              : "Aucun tableau médical structuré n'a été détecté dans cette image."),
+              : "Aucun tableau médical structuré n'a été détecté dans cette image.")
+          } (${failureNotice})`,
         };
       }
 
@@ -781,29 +1615,322 @@ export class VisionExtractionService {
           candidateCategories: localOutcome.candidateCategories,
           detectedHeaders: localOutcome.detectedHeaders,
           extractionSource: 'local_ocr',
+          providerFailure: remoteFailure,
+          stageStates: {
+            structureDetected: true,
+            dataExtracted: false,
+            independentVerificationCompleted: false,
+            manualReviewRequired: true,
+          },
+          uploadedPages: files.length,
+          ambiguousColumns: localOutcome.ambiguousColumns || [],
+          extractionQualityStatus: 'manual_review_required',
+          manualReviewRequired: true,
           summaryMessage: localOutcome.noTableReason,
         };
       }
 
       if (localOutcome.rows.length > 0 && localOutcome.detectedCategory) {
-        const validated = this.formatAndValidateRows(localOutcome.detectedCategory, localOutcome.rows);
-        return {
-          ...validated,
+        const taggedOcrRows = localOutcome.rows.map((r) => ({
+          ...r,
+          _extractionOrigin: 'local_ocr' as const,
+        }));
+        const validated = this.formatAndValidateRows(localOutcome.detectedCategory, taggedOcrRows);
+        return this.buildReconciledExtractionResult(validated, {
           tableFound: true,
           categoryDetected: localOutcome.detectedCategory,
           detectedHeaders: localOutcome.detectedHeaders,
           extractionSource: 'local_ocr',
-        };
+          providerFailure: remoteFailure,
+          stageStates: {
+            structureDetected: true,
+            dataExtracted: true,
+            independentVerificationCompleted: false,
+            manualReviewRequired: true,
+          },
+          uploadedPages: files.length,
+          tablesPerPage: localOutcome.tablesPerPage || [],
+          ambiguousColumns: localOutcome.ambiguousColumns || [],
+          verificationSummary: {
+            verified: false,
+            secondPassExecuted: false,
+            discrepanciesFound: [
+              `Extraction locale par OCR uniquement ; vérification IA secondaire indisponible (${
+                remoteFailure?.code || remoteFailure?.category || 'IA indisponible'
+              }).`,
+            ],
+            correctionsApplied: [],
+            observedDataRowCount: validated.rows.length,
+            pageRowCounts: localOutcome.pageRowCounts || [],
+            rowCountDiscrepancy: false,
+            affectedPages: [],
+            manualReviewRequired: true,
+          },
+        });
       }
     } catch (err: any) {
       console.warn('Local OCR processing error:', err);
     }
 
     throw new Error(
-      isAr
-        ? 'تعذر تحليل الصورة. يرجى المحاولة بصورة أكثر وضوحاً.'
-        : "Impossible d'analyser l'image. Veuillez réessayer avec une image plus nette."
+      remoteFailure?.userMessage ||
+        (isAr
+          ? 'تعذر تحليل الصورة. يرجى المحاولة بصورة أكثر وضوحاً.'
+          : "Impossible d'analyser l'image. Veuillez réessayer avec une image plus nette.")
     );
+  }
+
+  /**
+   * Independent cross-check comparing remote AI extraction with local OCR structural blocks.
+   * - Never overwrites clear remote AI values with low-confidence OCR.
+   * - Compares row counts & high-confidence OCR values on high-risk fields (dates, phones, amounts, dosages, quantities, patient refs).
+   * - Flags disagreements in _ocrUncertainFields & discrepanciesFound.
+   */
+  public static crossVerifyRemoteWithLocalOcr(
+    category: ListCategory,
+    remoteRows: Record<string, any>[],
+    ocrOutcome: TableReconstructionOutcome | null,
+    ocrUnavailableReason?: string
+  ): {
+    rows: Record<string, any>[];
+    rowCountDiscrepancy: boolean;
+    affectedPages: number[];
+    discrepanciesFound: string[];
+    summary: OcrCrossCheckSummary;
+  } {
+    const clonedRows = remoteRows.map((r) => ({ ...r }));
+    if (!ocrOutcome || !ocrOutcome.tableFound || ocrOutcome.rows.length === 0) {
+      return {
+        rows: clonedRows,
+        rowCountDiscrepancy: false,
+        affectedPages: [],
+        discrepanciesFound: [],
+        summary: {
+          executed: Boolean(ocrOutcome),
+          ocrRowCount: ocrOutcome?.rows.length || 0,
+          disagreementsCount: 0,
+          disagreements: [],
+          unavailableReason: ocrUnavailableReason,
+        },
+      };
+    }
+
+    const ocrRows = ocrOutcome.rows;
+    const discrepancies: string[] = [];
+    const affectedPages = new Set<number>();
+    let rowCountDiscrepancy = false;
+
+    if (ocrRows.length !== clonedRows.length) {
+      rowCountDiscrepancy = true;
+      discrepancies.push(
+        `Contrôle croisé OCR : ${ocrRows.length} ligne(s) détectée(s) localement contre ${clonedRows.length} par l'IA.`
+      );
+      for (const r of clonedRows) {
+        if (typeof r._sourcePage === 'number') affectedPages.add(r._sourcePage);
+      }
+      for (const orow of ocrRows) {
+        if (typeof orow._sourcePage === 'number') affectedPages.add(orow._sourcePage);
+      }
+    }
+
+    const highRiskKeys = new Set([
+      'date',
+      'birthDate',
+      'followUpDate',
+      'time',
+      'phone',
+      'amount',
+      'amountPaid',
+      'price',
+      'dosage',
+      'quantity',
+      'patientReference',
+      'reference',
+    ]);
+
+    const normalizeForCompare = (key: string, val: any): string => {
+      if (val === null || val === undefined) return '';
+      const str = String(val).trim();
+      if (!str) return '';
+      if (key === 'date' || key === 'birthDate' || key === 'followUpDate') {
+        const d = this.parseDateValue(str);
+        return d.valid ? d.normalized : normalizeComparisonToken(str);
+      }
+      if (key === 'phone') {
+        const p = this.parsePhoneValue(str);
+        return p.normalized || normalizeComparisonToken(str);
+      }
+      if (key === 'time') {
+        const t = this.parseTimeValue(str);
+        return t.valid ? t.normalized : normalizeComparisonToken(str);
+      }
+      if (key === 'amount' || key === 'amountPaid' || key === 'price') {
+        const c = parseAlgerianCurrencyValue(str);
+        return c.valid && c.value !== null ? String(c.value) : normalizeComparisonToken(str);
+      }
+      return normalizeComparisonToken(str);
+    };
+
+    const disagreements: string[] = [];
+    // Pair rows either by (_sourcePage, _sourceRowNumber) or by exact index when counts align
+    for (let i = 0; i < clonedRows.length; i++) {
+      const r = clonedRows[i];
+      let matchedOcr = ocrRows.find(
+        (orow) =>
+          typeof r._sourcePage === 'number' &&
+          typeof r._sourceRowNumber === 'number' &&
+          orow._sourcePage === r._sourcePage &&
+          orow._sourceRowNumber === r._sourceRowNumber
+      );
+      if (!matchedOcr && ocrRows.length === clonedRows.length) {
+        matchedOcr = ocrRows[i];
+      }
+      if (!matchedOcr) continue;
+
+      const ocrLowConf = new Set<string>(
+        Array.isArray(matchedOcr._ocrUncertainFields) ? matchedOcr._ocrUncertainFields : []
+      );
+      const schemaFields = CATEGORY_DEFINITIONS[category].fields;
+
+      for (const f of schemaFields) {
+        if (!highRiskKeys.has(f.key)) continue;
+        // Never compare low-confidence OCR guesses against clear AI extraction
+        if (ocrLowConf.has(f.key)) continue;
+
+        const aiRaw = r[f.key];
+        const ocrRaw = matchedOcr[f.key];
+        if (ocrRaw === undefined || ocrRaw === null || String(ocrRaw).trim() === '') continue;
+        if (aiRaw === undefined || aiRaw === null || String(aiRaw).trim() === '') continue;
+
+        const aiNorm = normalizeForCompare(f.key, aiRaw);
+        const ocrNorm = normalizeForCompare(f.key, ocrRaw);
+        if (aiNorm && ocrNorm && aiNorm !== ocrNorm) {
+          // Flag disagreement without overwriting clear AI value
+          r._ocrUncertainFields = Array.from(new Set([...(r._ocrUncertainFields || []), f.key]));
+          const pageLbl = r._sourcePage ? `Page ${r._sourcePage}` : `Ligne ${i + 1}`;
+          const rowLbl = r._sourceRowNumber ? `ligne ${r._sourceRowNumber}` : `n°${i + 1}`;
+          disagreements.push(
+            `${pageLbl}, ${rowLbl} — désaccord IA/OCR sur "${f.labelFr}" (IA : "${aiRaw}" vs OCR : "${ocrRaw}").`
+          );
+        }
+      }
+    }
+
+    return {
+      rows: clonedRows,
+      rowCountDiscrepancy,
+      affectedPages: Array.from(affectedPages).sort((a, b) => a - b),
+      discrepanciesFound: Array.from(new Set([...discrepancies, ...disagreements])),
+      summary: {
+        executed: true,
+        ocrRowCount: ocrRows.length,
+        disagreementsCount: disagreements.length,
+        disagreements,
+      },
+    };
+  }
+
+  /**
+   * Computes deterministic extraction quality status, 4-stage pipeline states, & reconciliation metadata.
+   */
+  public static buildReconciledExtractionResult(
+    validated: ExtractionResult,
+    meta: Partial<ExtractionResult>
+  ): ExtractionResult {
+    const verification = meta.verificationSummary;
+    const observed =
+      verification?.observedDataRowCount !== undefined
+        ? verification.observedDataRowCount
+        : meta.observedDataRowCount !== undefined
+        ? meta.observedDataRowCount
+        : validated.totalDetected;
+
+    const countMismatch =
+      Boolean(verification?.rowCountDiscrepancy) ||
+      Boolean(meta.rowCountDiscrepancy) ||
+      (typeof observed === 'number' && observed !== validated.totalDetected);
+
+    const affectedPages = Array.from(
+      new Set([...(verification?.affectedPages || []), ...(meta.affectedPages || [])])
+    ).sort((a, b) => a - b);
+
+    const processingIncomplete = Boolean(verification?.processingIncomplete || meta.processingIncomplete);
+    const unprocessedPages = verification?.unprocessedPages || meta.unprocessedPages || [];
+    const ambiguousColumns = meta.ambiguousColumns || [];
+    const secondPassExecuted = Boolean(verification?.secondPassExecuted);
+    const explicitVerified = Boolean(verification?.verified) && !countMismatch && !processingIncomplete;
+
+    const hasUnresolvedOcrDisagreement = validated.rows.some(
+      (r) => Array.isArray(r._ocrUncertainFields) && r._ocrUncertainFields.length > 0
+    );
+
+    const hasUnconfirmedRows = validated.rows.some(
+      (r) => r._uncertainFields.length > 0 || (meta.extractionSource === 'local_ocr' && !r._manuallyConfirmed)
+    );
+
+    let extractionQualityStatus: ExtractionQualityStatus;
+    if (countMismatch) {
+      extractionQualityStatus = 'row_count_mismatch';
+    } else if (processingIncomplete || ambiguousColumns.length > 0) {
+      extractionQualityStatus = 'manual_review_required';
+    } else if (!secondPassExecuted) {
+      extractionQualityStatus = 'verification_unavailable';
+    } else if (!explicitVerified) {
+      extractionQualityStatus = 'manual_review_required';
+    } else if (validated.uncertainCount > 0 || hasUnresolvedOcrDisagreement) {
+      extractionQualityStatus = 'verified_partial';
+    } else {
+      extractionQualityStatus = 'verified_complete';
+    }
+
+    const manualReviewRequired = extractionQualityStatus !== 'verified_complete' && hasUnconfirmedRows;
+
+    const stageStates: StageStates = {
+      structureDetected: Boolean(meta.stageStates?.structureDetected ?? meta.tableFound ?? validated.rows.length > 0),
+      dataExtracted: Boolean(meta.stageStates?.dataExtracted ?? (validated.rows.length > 0)),
+      independentVerificationCompleted: Boolean(secondPassExecuted),
+      manualReviewRequired:
+        extractionQualityStatus !== 'verified_complete'
+          ? meta.extractionSource === 'local_ocr'
+            ? hasUnconfirmedRows
+            : true
+          : false,
+    };
+
+    const pageRowCounts = verification?.pageRowCounts || meta.pageRowCounts || [];
+    const sourceRowManifest =
+      verification?.sourceRowManifest && verification.sourceRowManifest.length > 0
+        ? verification.sourceRowManifest
+        : validated.rows
+            .filter((r) => typeof r._sourcePage === 'number' && typeof r._sourceRowNumber === 'number')
+            .map((r) => ({ page: r._sourcePage!, row: r._sourceRowNumber! }));
+
+    return {
+      ...validated,
+      ...meta,
+      stageStates,
+      verificationSummary: verification
+        ? {
+            ...verification,
+            verified: explicitVerified,
+            rowCountDiscrepancy: countMismatch,
+            observedDataRowCount: observed,
+            affectedPages,
+            manualReviewRequired,
+          }
+        : undefined,
+      uploadedPages: meta.uploadedPages ?? 1,
+      observedDataRowCount: observed,
+      pageRowCounts,
+      sourceRowManifest,
+      rowCountDiscrepancy: countMismatch,
+      affectedPages,
+      ambiguousColumns,
+      extractionQualityStatus,
+      manualReviewRequired,
+      processingIncomplete,
+      unprocessedPages,
+    };
   }
 
   /**
@@ -979,39 +2106,40 @@ export class VisionExtractionService {
    */
   private static readonly HEADER_KEYWORDS_MAP: Record<ListCategory, string[]> = {
     patients: [
-      'référence', 'reference', 'ref', 'nom', 'prénom', 'prenom', 'naissance', 'sexe', 'genre',
-      'téléphone', 'telephone', 'tel', 'email', 'adresse', 'wilaya',
-      'المرجع', 'اللقب', 'الاسم', 'الإسم', 'تاريخ الميلاد', 'الميلاد', 'الجنس', 'الهاتف', 'الولاية', 'العنوان',
+      'référence', 'reference', 'ref', 'dossier', 'nom', 'prénom', 'prenom', 'naissance', 'sexe', 'genre',
+      'téléphone', 'telephone', 'tel', 'mobile', 'email', 'adresse', 'wilaya', 'family name', 'first name', 'dob',
+      'المرجع', 'رقم الملف', 'اللقب', 'الاسم', 'الإسم', 'تاريخ الميلاد', 'تاريخ الازدياد', 'الميلاد', 'الجنس', 'الهاتف', 'الولاية', 'العنوان',
     ],
     consultations: [
-      'patient', 'nom patient', 'date', 'motif', 'diagnostic', 'examen', 'clinique',
-      'observations', 'traitement', 'recommandations', 'contrôle', 'controle',
-      'المريض', 'اسم المريض', 'مرجع المريض', 'التاريخ', 'السبب', 'التشخيص', 'الفحص', 'ملاحظات', 'العلاج', 'توصيات',
+      'patient', 'nom patient', 'date', 'date consultation', 'motif', 'diagnostic', 'examen', 'clinique',
+      'observations', 'traitement', 'conduite', 'recommandations', 'contrôle', 'controle', 'suivi',
+      'المريض', 'اسم المريض', 'مرجع المريض', 'التاريخ', 'تاريخ الاستشارة', 'السبب', 'التشخيص', 'الفحص', 'ملاحظات', 'العلاج', 'توصيات', 'المتابعة',
     ],
     appointments: [
-      'patient', 'date', 'heure', 'horaire', 'durée', 'duree', 'motif', 'statut', 'rdv', 'rendez-vous',
-      'المريض', 'اسم المريض', 'التاريخ', 'الوقت', 'الساعة', 'المدة', 'السبب', 'الحالة',
+      'patient', 'date', 'date rdv', 'heure', 'horaire', 'créneau', 'durée', 'duree', 'motif', 'statut', 'rdv', 'rendez-vous',
+      'المريض', 'اسم المريض', 'التاريخ', 'تاريخ الموعد', 'الوقت', 'التوقيت', 'الساعة', 'المدة', 'السبب', 'الحالة',
     ],
     prescriptions: [
-      'patient', 'médicament', 'medicament', 'dci', 'dosage', 'forme', 'quantité', 'quantite',
-      'posologie', 'durée', 'duree', 'instructions', 'ordonnance',
+      'patient', 'médicament', 'medicament', 'dci', 'dosage', 'forme', 'quantité', 'quantite', 'qte',
+      'posologie', 'durée', 'duree', 'instructions', 'ordonnance', 'boites', 'boîtes',
       'المريض', 'الدواء', 'الاسم العلمي', 'الجرعة', 'الشكل', 'الكمية', 'طريقة الاستعمال', 'المدة', 'تعليمات',
     ],
     documents: [
       'patient', 'type', 'type de document', 'date', 'titre', 'contenu', 'médecin', 'medecin', 'document', 'certificat',
-      'المريض', 'نوع الوثيقة', 'التاريخ', 'العنوان', 'المحتوى', 'الطبيب',
+      'المريض', 'نوع الوثيقة', 'التاريخ', 'العنوان', 'المحتوى', 'الطبيب', 'اسم الطبيب',
     ],
     payments: [
-      'patient', 'date', 'prestation', 'montant', 'payé', 'paye', 'solde', 'reste', 'mode', 'paiement', 'versement', 'référence',
-      'المريض', 'التاريخ', 'البيان', 'المبلغ', 'المدفوع', 'طريقة الدفع', 'المرجع',
+      'patient', 'date', 'prestation', 'montant', 'montant total', 'montant payé', 'payé', 'paye', 'solde', 'reste',
+      'mode', 'paiement', 'versement', 'règlement', 'facture', 'reçu', 'référence',
+      'المريض', 'التاريخ', 'البيان', 'الخدمة', 'المبلغ', 'المبلغ الإجمالي', 'المدفوع', 'المبلغ المدفوع', 'طريقة الدفع', 'المرجع',
     ],
     medicines: [
-      'nom commercial', 'commercial', 'marque', 'dci', 'dosage', 'forme', 'conditionnement', 'boite',
-      'laboratoire', 'enregistrement', 'مخبر', 'الاسم التجاري', 'الاسم العلمي', 'العيار', 'الشكل', 'التعليب', 'المخبر', 'رقم التسجيل',
+      'nom commercial', 'commercial', 'marque', 'dci', 'dosage', 'forme', 'conditionnement', 'boite', 'boîte',
+      'laboratoire', 'enregistrement', 'amm', 'الاسم التجاري', 'الاسم العلمي', 'العيار', 'الشكل', 'التعليب', 'المخبر', 'رقم التسجيل',
     ],
     acts: [
-      'acte', "nom de l'acte", 'libellé', 'libelle', 'description', 'tarif', 'prix', 'coût', 'cout',
-      'العمل الطبي', 'اسم العمل', 'الوصف', 'السعر', 'التعريفة',
+      'acte', "nom de l'acte", 'libellé', 'libelle', 'description', 'tarif', 'prix', 'prix unitaire', 'honoraire', 'coût', 'cout',
+      'العمل الطبي', 'اسم العمل', 'الوصف', 'السعر', 'التعريفة', 'الأتعاب',
     ],
   };
 
@@ -1138,9 +2266,92 @@ export class VisionExtractionService {
     };
   }
 
+  private static getHeaderMatchers(): Record<ListCategory, Array<{ key: string; patterns: string[] }>> {
+    return {
+      patients: [
+        { key: 'reference', patterns: ['reference', 'ref', 'dossier', 'n dossier', 'numero dossier', 'matricule', 'patient id', 'id patient', 'المرجع', 'رقم الملف'] },
+        { key: 'lastName', patterns: ['nom', 'nom de famille', 'patronyme', 'last name', 'family name', 'surname', 'اللقب'] },
+        { key: 'firstName', patterns: ['prenom', 'first name', 'given name', 'الاسم', 'الإسم'] },
+        { key: 'birthDate', patterns: ['naissance', 'date de naissance', 'ddn', 'date naissance', 'dob', 'date of birth', 'birth date', 'تاريخ الميلاد', 'تاريخ الازدياد', 'تاريخ الإزدياد', 'الميلاد'] },
+        { key: 'gender', patterns: ['sexe', 'genre', 'gender', 'sex', 'الجنس'] },
+        { key: 'phone', patterns: ['telephone', 'tel', 'num tel', 'n tel', 'mobile', 'gsm', 'phone', 'telephone number', 'الهاتف', 'رقم الهاتف', 'الهاتف النقال'] },
+        { key: 'email', patterns: ['email', 'e mail', 'mail', 'courriel', 'البريد', 'البريد الالكتروني'] },
+        { key: 'address', patterns: ['adresse', 'rue', 'address', 'العنوان', 'العنوان الشخصي'] },
+        { key: 'wilaya', patterns: ['wilaya', 'ville', 'commune', 'الولاية'] },
+      ],
+      consultations: [
+        { key: 'patientReference', patterns: ['ref patient', 'patient ref', 'reference', 'ref', 'مرجع المريض', 'المرجع'] },
+        { key: 'patientName', patterns: ['nom patient', 'patient', 'nom complet', 'اسم المريض', 'المريض'] },
+        { key: 'date', patterns: ['date', 'date consultation', 'date de consultation', 'التاريخ', 'تاريخ الاستشارة'] },
+        { key: 'reason', patterns: ['motif', 'motif consultation', 'motif de consultation', 'raison', 'السبب', 'سبب الاستشارة'] },
+        { key: 'diagnosis', patterns: ['diagnostic', 'diagnostic medical', 'diagnostique', 'diag', 'التشخيص'] },
+        { key: 'clinicalExamination', patterns: ['examen clinique', 'examen', 'الفحص السريري', 'الفحص'] },
+        { key: 'observations', patterns: ['observations', 'observation', 'notes', 'remarques', 'ملاحظات', 'الملاحظات'] },
+        { key: 'plannedTreatment', patterns: ['traitement', 'traitement propose', 'conduite', 'conduite a tenir', 'cat', 'العلاج'] },
+        { key: 'recommendations', patterns: ['recommandations', 'conseils', 'توصيات'] },
+        { key: 'followUpDate', patterns: ['controle', 'date de controle', 'date controle', 'rdv controle', 'prochain rdv', 'suivi', 'تاريخ المتابعة', 'المراقبة'] },
+      ],
+      appointments: [
+        { key: 'patientReference', patterns: ['ref patient', 'patient ref', 'reference', 'ref', 'مرجع المريض'] },
+        { key: 'patientName', patterns: ['nom patient', 'patient', 'اسم المريض', 'المريض'] },
+        { key: 'date', patterns: ['date', 'date rdv', 'date du rdv', 'التاريخ', 'تاريخ الموعد'] },
+        { key: 'time', patterns: ['heure', 'heure rdv', 'horaire', 'creneau', 'الوقت', 'التوقيت', 'الساعة'] },
+        { key: 'duration', patterns: ['duree', 'duree min', 'min', 'المدة'] },
+        { key: 'reason', patterns: ['motif', 'objet', 'objet rdv', 'السبب'] },
+        { key: 'status', patterns: ['statut', 'etat', 'etat rdv', 'الحالة', 'حالة الموعد'] },
+      ],
+      prescriptions: [
+        { key: 'patientReference', patterns: ['ref patient', 'patient ref', 'reference', 'ref', 'مرجع المريض'] },
+        { key: 'patientName', patterns: ['patient', 'nom patient', 'المريض', 'اسم المريض'] },
+        { key: 'date', patterns: ['date', 'date ordonnance', 'التاريخ'] },
+        { key: 'medicationName', patterns: ['medicament', 'nom medicament', 'medicaments', 'produit', 'produit pharmaceutique', 'specialite', 'الدواء'] },
+        { key: 'dci', patterns: ['dci', 'generique', 'molecule', 'الاسم العلمي'] },
+        { key: 'dosage', patterns: ['dosage', 'concentration', 'الجرعة', 'العيار'] },
+        { key: 'form', patterns: ['forme', 'forme pharmaceutique', 'forme galenique', 'galenique', 'الشكل', 'الشكل الصيدلاني'] },
+        { key: 'quantity', patterns: ['quantite', 'qte', 'nombre de boites', 'nb boites', 'الكمية'] },
+        { key: 'posology', patterns: ['posologie', 'rythme', 'frequence', 'prise', 'طريقة الاستعمال'] },
+        { key: 'duration', patterns: ['duree', 'duree traitement', 'المدة', 'مدة العلاج'] },
+        { key: 'instructions', patterns: ['instructions', 'remarque', 'conseils', 'تعليمات'] },
+      ],
+      documents: [
+        { key: 'patientReference', patterns: ['ref patient', 'reference', 'ref', 'مرجع المريض'] },
+        { key: 'patientName', patterns: ['patient', 'nom patient', 'المريض', 'اسم المريض'] },
+        { key: 'type', patterns: ['type de document', 'type document', 'nature document', 'type', 'categorie', 'نوع الوثيقة'] },
+        { key: 'date', patterns: ['date', 'التاريخ'] },
+        { key: 'title', patterns: ['titre', 'objet', 'intitule', 'العنوان'] },
+        { key: 'content', patterns: ['contenu', 'resume', 'observations', 'المحتوى'] },
+        { key: 'doctorName', patterns: ['medecin', 'nom medecin', 'docteur', 'praticien', 'الطبيب', 'اسم الطبيب'] },
+      ],
+      payments: [
+        { key: 'patientReference', patterns: ['ref patient', 'patient ref', 'مرجع المريض'] },
+        { key: 'patientName', patterns: ['patient', 'nom patient', 'المريض', 'اسم المريض'] },
+        { key: 'date', patterns: ['date', 'date paiement', 'التاريخ'] },
+        { key: 'description', patterns: ['prestation', 'libelle prestation', 'libelle', 'designation', 'acte', 'acte effectue', 'service', 'description', 'البيان', 'الخدمة'] },
+        { key: 'amount', patterns: ['montant da', 'montant total', 'montant du', 'total a payer', 'net a payer', 'somme due', 'montant', 'total', 'prix', 'المبلغ', 'المبلغ الإجمالي', 'المبلغ المستحق'] },
+        { key: 'amountPaid', patterns: ['montant paye', 'montant verse', 'paye', 'verse', 'acompte', 'reglement', 'encaisse', 'المبلغ المدفوع', 'المدفوع', 'المبلغ المسدد'] },
+        { key: 'paymentMethod', patterns: ['mode de paiement', 'mode reglement', 'moyen de paiement', 'mode', 'paiement', 'طريقة الدفع'] },
+        { key: 'reference', patterns: ['reference', 'recu', 'n recu', 'facture', 'n facture', 'numero facture', 'المرجع', 'رقم الفاتورة', 'رقم الوصل'] },
+      ],
+      medicines: [
+        { key: 'brandName', patterns: ['nom commercial', 'denomination commerciale', 'nom de marque', 'commercial', 'marque', 'nom', 'الاسم التجاري'] },
+        { key: 'dci', patterns: ['dci', 'generique', 'principe actif', 'الاسم العلمي'] },
+        { key: 'dosage', patterns: ['dosage', 'concentration', 'cierre', 'العيار', 'الجرعة'] },
+        { key: 'form', patterns: ['forme', 'forme galenique', 'الشكل'] },
+        { key: 'packaging', patterns: ['conditionnement', 'presentation', 'boitage', 'boite', 'التعليب'] },
+        { key: 'laboratory', patterns: ['laboratoire', 'labo', 'fabricant', 'المخبر'] },
+        { key: 'registrationNumber', patterns: ['enregistrement', 'n enregistrement', 'num enregistrement', 'n enreg', 'amm', 'رقم التسجيل'] },
+      ],
+      acts: [
+        { key: 'name', patterns: ['nom de l acte', 'intitule acte', 'designation acte', 'acte medical', 'acte', 'nom', 'libelle', 'اسم العمل', 'العمل الطبي'] },
+        { key: 'description', patterns: ['description', 'details', 'الوصف'] },
+        { key: 'price', patterns: ['tarif', 'tarif da', 'prix unitaire', 'prix', 'honoraire', 'honoraires', 'montant da', 'montant', 'السعر', 'التعريفة', 'الأتعاب'] },
+      ],
+    };
+  }
+
   /**
    * Maps raw column header text (FR / AR / EN) directly to a schema field key for a given category.
-   * Returns null for row-index columns ("N°", "رقم", "#") so visual row numbers are cleanly ignored.
+   * Returns '__INDEX__' for row-index columns ("N°", "رقم", "#") so visual row numbers are cleanly ignored.
    */
   public static mapHeaderCellToSchemaKey(category: ListCategory, headerText: string): string | '__INDEX__' | null {
     const rawTrim = (headerText || '').trim();
@@ -1161,88 +2372,7 @@ export class VisionExtractionService {
       return '__INDEX__';
     }
 
-    const matchers: Record<ListCategory, Array<{ key: string; patterns: string[] }>> = {
-      patients: [
-        { key: 'reference', patterns: ['reference', 'ref', 'dossier', 'matricule', 'المرجع'] },
-        { key: 'lastName', patterns: ['nom', 'nom de famille', 'patronyme', 'اللقب'] },
-        { key: 'firstName', patterns: ['prenom', 'الاسم', 'الإسم'] },
-        { key: 'birthDate', patterns: ['naissance', 'date de naissance', 'ddn', 'تاريخ الميلاد', 'الميلاد'] },
-        { key: 'gender', patterns: ['sexe', 'genre', 'الجنس'] },
-        { key: 'phone', patterns: ['telephone', 'tel', 'mobile', 'gsm', 'الهاتف'] },
-        { key: 'email', patterns: ['email', 'mail', 'courriel', 'البريد'] },
-        { key: 'address', patterns: ['adresse', 'rue', 'العنوان'] },
-        { key: 'wilaya', patterns: ['wilaya', 'ville', 'الولاية'] },
-      ],
-      consultations: [
-        { key: 'patientReference', patterns: ['ref patient', 'reference', 'ref', 'مرجع المريض', 'المرجع'] },
-        { key: 'patientName', patterns: ['nom patient', 'patient', 'nom complet', 'اسم المريض', 'المريض'] },
-        { key: 'date', patterns: ['date', 'التاريخ'] },
-        { key: 'reason', patterns: ['motif', 'raison', 'السبب'] },
-        { key: 'diagnosis', patterns: ['diagnostic', 'diag', 'التشخيص'] },
-        { key: 'clinicalExamination', patterns: ['examen clinique', 'examen', 'الفحص السريري', 'الفحص'] },
-        { key: 'observations', patterns: ['observations', 'observation', 'notes', 'ملاحظات'] },
-        { key: 'plannedTreatment', patterns: ['traitement', 'conduite', 'العلاج'] },
-        { key: 'recommendations', patterns: ['recommandations', 'conseils', 'توصيات'] },
-        { key: 'followUpDate', patterns: ['controle', 'date de controle', 'suivi', 'تاريخ المتابعة'] },
-      ],
-      appointments: [
-        { key: 'patientReference', patterns: ['ref patient', 'reference', 'ref', 'مرجع المريض'] },
-        { key: 'patientName', patterns: ['nom patient', 'patient', 'اسم المريض', 'المريض'] },
-        { key: 'date', patterns: ['date', 'التاريخ'] },
-        { key: 'time', patterns: ['heure', 'horaire', 'الوقت', 'الساعة'] },
-        { key: 'duration', patterns: ['duree', 'min', 'المدة'] },
-        { key: 'reason', patterns: ['motif', 'objet', 'السبب'] },
-        { key: 'status', patterns: ['statut', 'etat', 'الحالة'] },
-      ],
-      prescriptions: [
-        { key: 'patientReference', patterns: ['ref patient', 'reference', 'ref', 'مرجع المريض'] },
-        { key: 'patientName', patterns: ['patient', 'nom patient', 'المريض'] },
-        { key: 'date', patterns: ['date', 'التاريخ'] },
-        { key: 'medicationName', patterns: ['medicament', 'produit', 'الدواء'] },
-        { key: 'dci', patterns: ['dci', 'generique', 'الاسم العلمي'] },
-        { key: 'dosage', patterns: ['dosage', 'concentration', 'الجرعة', 'العيار'] },
-        { key: 'form', patterns: ['forme', 'galenique', 'الشكل'] },
-        { key: 'quantity', patterns: ['quantite', 'qte', 'الكمية'] },
-        { key: 'posology', patterns: ['posologie', 'prise', 'طريقة الاستعمال'] },
-        { key: 'duration', patterns: ['duree', 'المدة'] },
-        { key: 'instructions', patterns: ['instructions', 'remarque', 'تعليمات'] },
-      ],
-      documents: [
-        { key: 'patientReference', patterns: ['ref patient', 'reference', 'ref', 'مرجع المريض'] },
-        { key: 'patientName', patterns: ['patient', 'nom patient', 'المريض'] },
-        { key: 'type', patterns: ['type de document', 'type', 'categorie', 'نوع الوثيقة'] },
-        { key: 'date', patterns: ['date', 'التاريخ'] },
-        { key: 'title', patterns: ['titre', 'objet', 'intitule', 'العنوان'] },
-        { key: 'content', patterns: ['contenu', 'resume', 'observations', 'المحتوى'] },
-        { key: 'doctorName', patterns: ['medecin', 'docteur', 'praticien', 'الطبيب'] },
-      ],
-      payments: [
-        { key: 'patientReference', patterns: ['ref patient', 'مرجع المريض'] },
-        { key: 'patientName', patterns: ['patient', 'nom patient', 'المريض'] },
-        { key: 'date', patterns: ['date', 'التاريخ'] },
-        { key: 'description', patterns: ['prestation', 'libelle', 'acte', 'description', 'البيان'] },
-        { key: 'amount', patterns: ['montant da', 'montant', 'total', 'prix', 'المبلغ'] },
-        { key: 'amountPaid', patterns: ['montant paye', 'paye', 'verse', 'المبلغ المدفوع', 'المدفوع'] },
-        { key: 'paymentMethod', patterns: ['mode de paiement', 'mode', 'paiement', 'طريقة الدفع'] },
-        { key: 'reference', patterns: ['reference', 'recu', 'facture', 'المرجع'] },
-      ],
-      medicines: [
-        { key: 'brandName', patterns: ['nom commercial', 'commercial', 'marque', 'nom', 'الاسم التجاري'] },
-        { key: 'dci', patterns: ['dci', 'generique', 'الاسم العلمي'] },
-        { key: 'dosage', patterns: ['dosage', 'cierre', 'العيار', 'الجرعة'] },
-        { key: 'form', patterns: ['forme', 'الشكل'] },
-        { key: 'packaging', patterns: ['conditionnement', 'boite', 'التعليب'] },
-        { key: 'laboratory', patterns: ['laboratoire', 'labo', 'fabricant', 'المخبر'] },
-        { key: 'registrationNumber', patterns: ['enregistrement', 'n enregistrement', 'num enregistrement', 'رقم التسجيل'] },
-      ],
-      acts: [
-        { key: 'name', patterns: ['nom de l acte', 'acte', 'nom', 'libelle', 'اسم العمل', 'العمل الطبي'] },
-        { key: 'description', patterns: ['description', 'details', 'الوصف'] },
-        { key: 'price', patterns: ['tarif', 'prix', 'montant', 'السعر', 'التعريفة'] },
-      ],
-    };
-
-    const catMatchers = matchers[category];
+    const catMatchers = this.getHeaderMatchers()[category];
     // Pass 1: exact normalized match
     for (const m of catMatchers) {
       if (m.patterns.some((p) => norm === p)) return m.key;
@@ -1259,6 +2389,55 @@ export class VisionExtractionService {
       }
     }
     return bestKey;
+  }
+
+  /**
+   * Resolves column headers while detecting genuinely ambiguous column-to-field mappings
+   * (e.g., combined headers or duplicate schema keys mapped by different columns).
+   */
+  public static resolveHeaderMappingsWithAmbiguity(
+    category: ListCategory,
+    headerLabels: string[]
+  ): {
+    mappings: Array<string | '__INDEX__' | null>;
+    ambiguousColumns: AmbiguousColumnNote[];
+  } {
+    const mappings: Array<string | '__INDEX__' | null> = [];
+    const ambiguousColumns: AmbiguousColumnNote[] = [];
+    const keyCounts = new Map<string, string[]>();
+
+    for (const label of headerLabels) {
+      const norm = normalizeComparisonToken(label);
+      const mapped = this.mapHeaderCellToSchemaKey(category, label);
+      mappings.push(mapped);
+
+      if (mapped && mapped !== '__INDEX__') {
+        const list = keyCounts.get(mapped) || [];
+        list.push(label);
+        keyCounts.set(mapped, list);
+      }
+
+      // Flag combined ambiguous headers like "Nom & Prénom" in patients or "Montant / Payé" in payments
+      if (category === 'patients' && (norm === 'nom et prenom' || norm === 'nom prenom' || norm === 'الاسم واللقب')) {
+        ambiguousColumns.push({
+          header: label,
+          candidateFields: ['lastName', 'firstName'],
+          reason: `Colonne combinée "${label}" ambiguë entre Nom et Prénom.`,
+        });
+      }
+    }
+
+    for (const [key, labels] of keyCounts.entries()) {
+      if (labels.length > 1) {
+        ambiguousColumns.push({
+          header: labels.join(' / '),
+          candidateFields: [key],
+          reason: `Plusieurs colonnes (${labels.join(', ')}) correspondent au même champ "${key}".`,
+        });
+      }
+    }
+
+    return { mappings, ambiguousColumns };
   }
 
   /**
@@ -1290,6 +2469,9 @@ export class VisionExtractionService {
     const pageLineTextSets: string[][] = [];
     const seenHeaderSignatures = new Set<string>();
     const allExtractedRows: Record<string, any>[] = [];
+    const pageRowCounts: PageRowCount[] = [];
+    const tablesPerPage: Array<{ page: number; tableCount: number }> = [];
+    const allAmbiguousColumns: AmbiguousColumnNote[] = [];
     let resolvedCategory: ListCategory | null = explicitCat;
     let detectedHeaders: string[] = [];
     let categoryAmbiguous = false;
@@ -1447,14 +2629,20 @@ export class VisionExtractionService {
         ) / Math.max(1, headerLine.words.length);
       const colGapThreshold = Math.max(12, avgCharW * 2.1);
 
-      // Group consecutive header words into header cells (e.g. "Date de naissance" stays one cell)
+      // Group consecutive header words into header cells (e.g. "Date de naissance" or "تاريخ الميلاد" stays one cell)
       const headerCells: Array<{ words: OcrWordInput[]; x0: number; x1: number; label: string }> = [];
       for (const hw of headerLine.words) {
         const prevCell = headerCells[headerCells.length - 1];
         if (prevCell && hw.bbox.x0 - prevCell.x1 <= colGapThreshold) {
           prevCell.words.push(hw);
           prevCell.x1 = Math.max(prevCell.x1, hw.bbox.x1);
-          prevCell.label = prevCell.words.map((w) => w.text).join(' ');
+          const isRtlHeaderCell =
+            prevCell.words.some((w) => isArabicText(w.text)) &&
+            !prevCell.words.some((w) => /[a-zA-Z]{2,}/.test(w.text));
+          const orderedWords = [...prevCell.words].sort((a, b) =>
+            isRtlHeaderCell ? b.bbox.x0 - a.bbox.x0 : a.bbox.x0 - b.bbox.x0
+          );
+          prevCell.label = orderedWords.map((w) => w.text).join(' ');
         } else {
           headerCells.push({
             words: [hw],
@@ -1466,6 +2654,15 @@ export class VisionExtractionService {
       }
 
       if (headerCells.length < 2) continue;
+
+      const { mappings: resolvedColMappings, ambiguousColumns: pageAmbigCols } =
+        this.resolveHeaderMappingsWithAmbiguity(
+          resolvedCategory!,
+          headerCells.map((c) => c.label)
+        );
+      if (pageAmbigCols.length > 0 && allAmbiguousColumns.length === 0) {
+        allAmbiguousColumns.push(...pageAmbigCols);
+      }
 
       // Refine midpoints between adjacent header cells as column dividers
       const columnBounds: Array<{
@@ -1484,7 +2681,7 @@ export class VisionExtractionService {
           xRight,
           xCenter: (cell.x0 + cell.x1) / 2,
           headerLabel: cell.label,
-          schemaKey: this.mapHeaderCellToSchemaKey(resolvedCategory!, cell.label),
+          schemaKey: resolvedColMappings[idx] ?? this.mapHeaderCellToSchemaKey(resolvedCategory!, cell.label),
         };
       });
 
@@ -1618,9 +2815,16 @@ export class VisionExtractionService {
           }
         }
 
-        if (nonEmptySchemaCount > 0) {
+        if (nonEmptySchemaCount > 0 || hasIndexVal) {
           rowObj._sourcePage = page.pageIndex;
           rowObj._sourceRowNumber = pageRowObjects.length + 1;
+          if (nonEmptySchemaCount === 0) {
+            // Unreadable or blank numbered row: preserve without dropping and flag required fields
+            const reqKeys = CATEGORY_DEFINITIONS[resolvedCategory].fields
+              .filter((f) => f.required)
+              .map((f) => f.key);
+            reqKeys.forEach((k) => ocrUncertain.add(k));
+          }
           if (ocrUncertain.size > 0) {
             rowObj._ocrUncertainFields = Array.from(ocrUncertain);
             rowObj._uncertainFields = Array.from(ocrUncertain);
@@ -1629,6 +2833,8 @@ export class VisionExtractionService {
         }
       }
 
+      pageRowCounts.push({ page: page.pageIndex, dataRows: pageRowObjects.length });
+      tablesPerPage.push({ page: page.pageIndex, tableCount: pageRowObjects.length > 0 ? 1 : 0 });
       allExtractedRows.push(...pageRowObjects);
       prevPageEndSignatures = currentPageRowSigs;
     }
@@ -1644,6 +2850,9 @@ export class VisionExtractionService {
         scriptDirection,
         noTableReason,
         rows: [],
+        pageRowCounts,
+        tablesPerPage,
+        ambiguousColumns: allAmbiguousColumns,
       };
     }
 
@@ -1663,6 +2872,9 @@ export class VisionExtractionService {
               : "Aucun tableau médical structuré n'a été trouvé dans ces pages.")
           : '',
       rows: allExtractedRows,
+      pageRowCounts,
+      tablesPerPage,
+      ambiguousColumns: allAmbiguousColumns,
     };
   }
 
@@ -1699,10 +2911,17 @@ export class VisionExtractionService {
       if (this.ARABIC_WILAYAS_MAP[trimmed]) return this.ARABIC_WILAYAS_MAP[trimmed];
       return trimmed;
     }
-    if (key === 'amount' || key === 'amountPaid' || key === 'price' || key === 'duration') {
-      const cleanNum = normalizeArabicDigits(trimmed).replace(/(?:DA|DZD|دج|min|د|\s)/gi, '').replace(',', '.');
-      if (/^\d+(?:\.\d+)?$/.test(cleanNum)) {
-        return parseFloat(cleanNum);
+    if (key === 'amount' || key === 'amountPaid' || key === 'price') {
+      const parsedCurrency = parseAlgerianCurrencyValue(trimmed);
+      if (parsedCurrency.valid && parsedCurrency.value !== null) {
+        return parsedCurrency.value;
+      }
+      return trimmed;
+    }
+    if (key === 'duration' && category === 'appointments') {
+      const cleanNum = normalizeArabicDigits(trimmed).replace(/(?:min|د|\s)/gi, '');
+      if (/^\d+$/.test(cleanNum)) {
+        return parseInt(cleanNum, 10);
       }
       return trimmed;
     }
@@ -1728,17 +2947,21 @@ export class VisionExtractionService {
       const currentPageSigs: string[] = [];
 
       for (const line of dataLines) {
+        const hasDelimOrIndex =
+          /[|\t;]/.test(line) ||
+          /^\s*(?:n[°o]?\s*|رقم\s*)?[0-9]{1,4}\s*[.)|]/i.test(normalizeArabicDigits(line));
+
         // Strip leading row index ("1 |", "1.", "N° 1", "رقم 1") ONLY when clearly an index prefix, never dates/times!
         const withoutIndex = normalizeArabicDigits(line)
           .replace(/^\s*(?:n[°o]?\s*|رقم\s*)?[0-9]{1,4}\s*(?:[.)|]|\s+(?=[\p{L}\u0600-\u06FF]|PAT-|REF-))\s*/iu, '')
           .trim();
         const sig = normalizeComparisonToken(withoutIndex);
-        if (!sig || sig.length < 3) continue;
+        if (!hasDelimOrIndex && (!sig || sig.length < 3)) continue;
 
         // Deduplicate identical rows repeated across a page break (carry-over lines on page >= 2)
-        if (pageIdx > 0 && seenCrossPageBoundarySigs.has(sig)) continue;
+        if (pageIdx > 0 && sig && seenCrossPageBoundarySigs.has(sig)) continue;
 
-        currentPageSigs.push(sig);
+        if (sig) currentPageSigs.push(sig);
         uniquePageLines.push(line);
       }
 
@@ -2124,13 +3347,24 @@ export class VisionExtractionService {
    * Splits a raw delimited line (pipe/tab/semicolon) WITHOUT discarding empty cells,
    * and maps columns cleanly using header column positions when available.
    */
-  private static splitPreservingEmptyColumns(line: string): string[] {
-    const parts = line.split(/[|\t;]+/).map((c) => c.trim());
-    // Trim leading/trailing empty strings caused only by outer borders like "| a | b |"
-    if (line.trim().startsWith('|') && parts.length > 0 && parts[0] === '') {
+  private static splitPreservingEmptyColumns(
+    line: string,
+    expectedCols?: number,
+    outerBorders?: { leadingPipe: boolean; trailingPipe: boolean }
+  ): string[] {
+    const parts = line.split(/[|\t;]/).map((c) => c.trim());
+    const trimmed = line.trim();
+    const stripLeading = outerBorders
+      ? outerBorders.leadingPipe || (expectedCols !== undefined && parts.length > expectedCols)
+      : trimmed.startsWith('|');
+    const stripTrailing = outerBorders
+      ? outerBorders.trailingPipe || (expectedCols !== undefined && parts.length > expectedCols)
+      : trimmed.endsWith('|');
+
+    if (stripLeading && parts.length > 0 && parts[0] === '') {
       parts.shift();
     }
-    if (line.trim().endsWith('|') && parts.length > 0 && parts[parts.length - 1] === '') {
+    if (stripTrailing && parts.length > 0 && parts[parts.length - 1] === '') {
       parts.pop();
     }
     return parts;
@@ -2150,6 +3384,13 @@ export class VisionExtractionService {
 
     // Build header column-index -> schemaKey map when delimited header exists
     let headerColMap: Array<string | '__INDEX__' | null> | null = null;
+    const headerOuterBorders = headerLine
+      ? {
+          leadingPipe: headerLine.trim().startsWith('|'),
+          trailingPipe: headerLine.trim().endsWith('|'),
+        }
+      : undefined;
+
     if (headerLine && /[|\t;]/.test(headerLine)) {
       const headerCols = this.splitPreservingEmptyColumns(headerLine);
       const mapped = headerCols.map((hc) => this.mapHeaderCellToSchemaKey(category, hc));
@@ -2163,16 +3404,26 @@ export class VisionExtractionService {
 
       // HEADER-ALIGNED EXTRACTION (preserves empty cells & all internal punctuation ':', '/', '-', '.', ',')
       if (headerColMap && /[|\t;]/.test(rawLine)) {
-        const rawCols = this.splitPreservingEmptyColumns(normalizedDigitsLine);
-        if (rawCols.length === headerColMap.length) {
+        const rawCols = this.splitPreservingEmptyColumns(
+          normalizedDigitsLine,
+          headerColMap.length,
+          headerOuterBorders
+        );
+        const alignedCols =
+          rawCols.length === headerColMap.length
+            ? rawCols
+            : rawCols.length < headerColMap.length && rawCols.length >= Math.max(2, headerColMap.length - 2)
+            ? [...rawCols, ...Array(headerColMap.length - rawCols.length).fill('')]
+            : null;
+        if (alignedCols) {
           const rowObj: Record<string, any> = {};
           for (const f of schemaFields) rowObj[f.key] = '';
           let hasData = false;
 
-          for (let c = 0; c < rawCols.length; c++) {
+          for (let c = 0; c < alignedCols.length; c++) {
             const key = headerColMap[c];
             if (!key || key === '__INDEX__') continue;
-            let cellVal = rawCols[c];
+            let cellVal = alignedCols[c];
             if (cellVal === '-' || cellVal === '—') cellVal = '';
             if (cellVal) {
               hasData = true;
@@ -2190,7 +3441,13 @@ export class VisionExtractionService {
           ).toUpperCase();
           if (keyName && this.EXCLUDED_NAME_TOKENS.has(keyName)) continue;
 
-          if (hasData) {
+          const hasLeadingIdx =
+            headerColMap[0] === '__INDEX__' && /^\d{1,4}$/.test(alignedCols[0] || '');
+
+          if (hasData || hasLeadingIdx) {
+            if (!hasData && hasLeadingIdx) {
+              rowObj._uncertainFields = schemaFields.filter((f) => f.required).map((f) => f.key);
+            }
             rows.push(rowObj);
             continue;
           }
@@ -2198,12 +3455,22 @@ export class VisionExtractionService {
       }
 
       // NON-HEADER-ALIGNED DELIMITED OR POSITIONAL FALLBACK
+      const hasLeadingIdxPrefix = /^\s*(?:n[°o]?\s*|رقم\s*)?[0-9]{1,4}\s*[.)|]/i.test(normalizedDigitsLine);
       // Strip leading row index safely ONLY if followed by delimiter/space-before-text (never strip 12/05/2026 or 09:30!)
       const line = normalizedDigitsLine
         .replace(/^\s*(?:n[°o]?\s*|رقم\s*)?[0-9]{1,4}\s*(?:[.)|]|\s+(?=[\p{L}\u0600-\u06FF]|PAT-|REF-))\s*/iu, '')
         .trim();
 
-      if (line.length < 3) continue;
+      if (line.length < 3) {
+        if (hasLeadingIdxPrefix) {
+          const blankRow: Record<string, any> = {
+            _uncertainFields: schemaFields.filter((f) => f.required).map((f) => f.key),
+          };
+          for (const f of schemaFields) blankRow[f.key] = '';
+          rows.push(blankRow);
+        }
+        continue;
+      }
 
       // Preserve empty intermediate cells even when header wasn't matched!
       const rawDelimitedCols = /[|\t;]/.test(line)
@@ -2313,11 +3580,19 @@ export class VisionExtractionService {
           });
         }
       } else {
-        if (nonEmptyDelimitedCols.length === 0) continue;
+        if (nonEmptyDelimitedCols.length === 0) {
+          if (hasLeadingIdxPrefix) {
+            const blankRow: Record<string, any> = {
+              _uncertainFields: schemaFields.filter((f) => f.required).map((f) => f.key),
+            };
+            for (const f of schemaFields) blankRow[f.key] = '';
+            rows.push(blankRow);
+          }
+          continue;
+        }
 
         const dateInLineMatch = line.match(/\b(\d{4}[\/\-.]\d{1,2}[\/\-.]\d{1,2}|\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})\b/);
         const extractedDate = dateInLineMatch ? this.parseDateValue(dateInLineMatch[1]).normalized : '';
-        const parts = nonEmptyDelimitedCols;
 
         if (category === 'consultations') {
           const refMatch = line.match(/PAT-[A-Z0-9-]+/i);
@@ -2328,7 +3603,7 @@ export class VisionExtractionService {
               (!dateInLineMatch || p !== dateInLineMatch[1])
           );
           const patientName = (nonRefParts[0] || '').trim();
-          if (!patientName || this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
+          if (patientName && this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
 
           rows.push({
             patientReference,
@@ -2355,7 +3630,7 @@ export class VisionExtractionService {
               (!timeMatch || !p.includes(timeMatch[0]))
           );
           const patientName = (remainingParts[0] || '').trim();
-          if (!patientName || this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
+          if (patientName && this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
 
           const durationCand = remainingParts.find((p) => /^\d{1,3}\s*(?:min|د)?$/i.test(p));
           const duration = durationCand ? parseInt(durationCand.replace(/\D/g, ''), 10) : '';
@@ -2379,7 +3654,7 @@ export class VisionExtractionService {
               (!dateInLineMatch || p !== dateInLineMatch[1])
           );
           const patientName = (nonMetaParts[0] || '').trim();
-          if (!patientName || this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
+          if (patientName && this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
 
           rows.push({
             patientReference,
@@ -2396,7 +3671,7 @@ export class VisionExtractionService {
           });
         } else if (category === 'medicines') {
           const brandName = (rawDelimitedCols[0] || '').trim();
-          if (!brandName || this.EXCLUDED_NAME_TOKENS.has(brandName.toUpperCase())) continue;
+          if (brandName && this.EXCLUDED_NAME_TOKENS.has(brandName.toUpperCase())) continue;
 
           rows.push({
             brandName,
@@ -2409,43 +3684,46 @@ export class VisionExtractionService {
           });
         } else if (category === 'acts') {
           const name = (rawDelimitedCols[0] || '').trim();
-          if (!name || this.EXCLUDED_NAME_TOKENS.has(name.toUpperCase())) continue;
-          const rawPriceStr = rawDelimitedCols[1]
-            ? normalizeArabicDigits(rawDelimitedCols[1]).replace(/[^\d.]/g, '')
-            : '';
-          const parsedPrice = rawPriceStr ? parseFloat(rawPriceStr) : NaN;
+          if (name && this.EXCLUDED_NAME_TOKENS.has(name.toUpperCase())) continue;
+          const parsedCurrency = parseAlgerianCurrencyValue(rawDelimitedCols[1] || '');
+          const priceVal =
+            parsedCurrency.valid && parsedCurrency.value !== null && parsedCurrency.value > 0
+              ? parsedCurrency.value
+              : rawDelimitedCols[1] || '';
 
           rows.push({
             name,
-            price: !isNaN(parsedPrice) && parsedPrice > 0 ? parsedPrice : '',
+            price: priceVal,
             description: rawDelimitedCols[2] || '',
           });
         } else if (category === 'payments') {
           const refMatch = line.match(/PAT-[A-Z0-9-]+/i);
           const patientReference = refMatch ? refMatch[0].toUpperCase() : '';
-          const nonMetaParts = parts.filter(
+          const nonMetaParts = rawDelimitedCols.filter(
             (p) =>
               (!patientReference || p.toUpperCase() !== patientReference) &&
               (!dateInLineMatch || p !== dateInLineMatch[1])
           );
-          const patientName = nonMetaParts[0] || '';
-          if (!patientName || this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
+          const patientName = (nonMetaParts[0] || '').trim();
+          if (patientName && this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
 
           let description = '';
-          let amount: number | '' = '';
-          let amountPaid: number | '' = '';
+          let amount: number | string = '';
+          let amountPaid: number | string = '';
           let paymentMethod = '';
 
           for (let i = 1; i < nonMetaParts.length; i++) {
             const p = nonMetaParts[i];
-            const numClean = normalizeArabicDigits(p).replace(/(?:DA|DZD|دج|\s)/gi, '');
-            if (/^\d+(?:\.\d+)?$/.test(numClean)) {
-              const val = parseFloat(numClean);
+            if (!p) continue;
+            const parsedCur = parseAlgerianCurrencyValue(p);
+            if (parsedCur.valid && parsedCur.value !== null) {
               if (amount === '') {
-                amount = val;
+                amount = parsedCur.value;
               } else if (amountPaid === '') {
-                amountPaid = val;
+                amountPaid = parsedCur.value;
               }
+            } else if (parsedCur.ambiguous && /(?:DA|DZD|دج|\d)/i.test(p) && amount === '') {
+              amount = p;
             } else if (!description) {
               description = p;
             } else if (!paymentMethod) {
@@ -2472,7 +3750,7 @@ export class VisionExtractionService {
               (!dateInLineMatch || p !== dateInLineMatch[1])
           );
           const patientName = (nonMetaParts[0] || '').trim();
-          if (!patientName || this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
+          if (patientName && this.EXCLUDED_NAME_TOKENS.has(patientName.toUpperCase())) continue;
 
           rows.push({
             patientReference,
@@ -2756,6 +4034,7 @@ export class VisionExtractionService {
       const dateNorm = row.date ? this.parseDateValue(String(row.date)).normalized : '';
       const amountNum = Number(row.amount);
       const descNorm = normalizeComparisonToken(row.description || '');
+      const refUpper = String(row.reference || '').trim().toUpperCase();
       if (!dateNorm || isNaN(amountNum) || amountNum <= 0) return { isDuplicate: false };
 
       for (const b of existingDb.billingRecords || (existingDb as any).billing || []) {
@@ -2765,10 +4044,19 @@ export class VisionExtractionService {
           (matchedPatientId && b.patientId === matchedPatientId) ||
           normalizeComparisonToken(b.patientName || '') === normalizeComparisonToken(row.patientName || '');
         const bDesc = normalizeComparisonToken(
-          (b.acts || []).map((a) => a.actName || a.name || '').join(' ') || b.notes || ''
+          (b.acts || []).map((a: any) => a.actName || a.name || '').join(' ') || b.notes || ''
         );
-        if (samePatient && bDate === dateNorm && Number(b.totalAmount) === amountNum && (!descNorm || bDesc.includes(descNorm))) {
-          return { isDuplicate: true, reason: 'Paiement identique déjà enregistré' };
+        const bNotesUpper = String(b.notes || '').toUpperCase();
+        if (refUpper && bNotesUpper.includes(refUpper)) {
+          return { isDuplicate: true, reason: `Paiement identique déjà enregistré (réf. ${refUpper})` };
+        }
+        if (
+          samePatient &&
+          bDate === dateNorm &&
+          Number(b.totalAmount) === amountNum &&
+          (!descNorm || !bDesc || bDesc.includes(descNorm) || descNorm.includes(bDesc))
+        ) {
+          return { isDuplicate: true, reason: `Paiement identique déjà enregistré (${amountNum} DA le ${dateNorm})` };
         }
       }
       return { isDuplicate: false };
@@ -2833,7 +4121,14 @@ export class VisionExtractionService {
         }
         rowData[field.key] = '';
       } else {
-        rowData[field.key] = typeof val === 'string' ? val.trim() : val;
+        const cleanedVal = typeof val === 'string' ? val.trim() : val;
+        rowData[field.key] = cleanedVal;
+        if (
+          typeof cleanedVal === 'string' &&
+          /(?:\?\?\?|\[illisible\]|\billisible\b|غير واضح|\[\?\])/i.test(cleanedVal)
+        ) {
+          uncertain.add(field.key);
+        }
       }
     }
 
@@ -2878,21 +4173,34 @@ export class VisionExtractionService {
       category === 'documents' ||
       category === 'payments'
     ) {
-      patientMatch = this.resolvePatientMatch(
-        {
-          patientReference: rowData.patientReference,
-          patientName: rowData.patientName,
-        },
-        existingPatients
-      );
+      const explicitPatient =
+        raw._matchedPatientId
+          ? existingPatients.find((p) => p.id === raw._matchedPatientId)
+          : undefined;
+
+      patientMatch = explicitPatient
+        ? { status: 'matched', patient: explicitPatient, matchesCount: 1 }
+        : this.resolvePatientMatch(
+            {
+              patientReference: rowData.patientReference,
+              patientName: rowData.patientName,
+            },
+            existingPatients
+          );
 
       if (patientMatch.status !== 'matched') {
         uncertain.add('patientName');
         if (rowData.patientReference) {
           uncertain.add('patientReference');
         }
-      } else if (patientMatch.patient && !rowData.patientReference) {
-        rowData.patientReference = patientMatch.patient.reference;
+      } else if (patientMatch.patient) {
+        if (!rowData.patientReference) {
+          rowData.patientReference = patientMatch.patient.reference;
+        }
+        if (!rowData.patientName) {
+          rowData.patientName = `${patientMatch.patient.lastName} ${patientMatch.patient.firstName}`.trim();
+          uncertain.delete('patientName');
+        }
       }
 
       if (!rowData.date) {
@@ -2947,21 +4255,24 @@ export class VisionExtractionService {
         if (!rowData.description || String(rowData.description).trim().length < 2) {
           uncertain.add('description');
         }
-        const amountStr = normalizeArabicDigits(String(rowData.amount ?? '')).replace(/(?:DA|DZD|دج|\s)/gi, '');
-        const amountNum = amountStr !== '' ? Number(amountStr) : NaN;
-        if (isNaN(amountNum) || amountNum <= 0) {
+        const parsedAmount = parseAlgerianCurrencyValue(rowData.amount);
+        if (!parsedAmount.valid || parsedAmount.value === null || parsedAmount.value <= 0) {
           uncertain.add('amount');
         } else {
-          rowData.amount = amountNum;
+          rowData.amount = parsedAmount.value;
         }
 
         if (rowData.amountPaid !== '' && rowData.amountPaid !== undefined && rowData.amountPaid !== null) {
-          const paidStr = normalizeArabicDigits(String(rowData.amountPaid)).replace(/(?:DA|DZD|دج|\s)/gi, '');
-          const paidNum = paidStr !== '' ? Number(paidStr) : NaN;
-          if (isNaN(paidNum) || paidNum < 0 || (!isNaN(amountNum) && paidNum > amountNum)) {
+          const parsedPaid = parseAlgerianCurrencyValue(rowData.amountPaid);
+          if (
+            !parsedPaid.valid ||
+            parsedPaid.value === null ||
+            parsedPaid.value < 0 ||
+            (parsedAmount.valid && parsedAmount.value !== null && parsedPaid.value > parsedAmount.value)
+          ) {
             uncertain.add('amountPaid');
           } else {
-            rowData.amountPaid = paidNum;
+            rowData.amountPaid = parsedPaid.value;
           }
         }
       }
@@ -2973,12 +4284,11 @@ export class VisionExtractionService {
       if (!rowData.name || String(rowData.name).trim().length < 2) {
         uncertain.add('name');
       }
-      const priceStr = normalizeArabicDigits(String(rowData.price ?? '')).replace(/(?:DA|DZD|دج|\s)/gi, '');
-      const priceNum = priceStr !== '' ? Number(priceStr) : NaN;
-      if (isNaN(priceNum) || priceNum <= 0) {
+      const parsedPrice = parseAlgerianCurrencyValue(rowData.price);
+      if (!parsedPrice.valid || parsedPrice.value === null || parsedPrice.value <= 0) {
         uncertain.add('price');
       } else {
-        rowData.price = priceNum;
+        rowData.price = parsedPrice.value;
       }
     }
 
@@ -3014,9 +4324,9 @@ export class VisionExtractionService {
     const existingPatients = (existingDb.patients || []).filter((p) => !p.archived);
     const schemaKeys = new Set(schema.fields.map((f) => f.key));
 
-    const seenBatchSignatures = new Set<string>();
-    const seenBatchRefs = new Set<string>();
-    const seenBatchPhones = new Set<string>();
+    const seenBatchSignatures = new Map<string, { page?: number; row?: number; index: number }>();
+    const seenBatchRefs = new Map<string, { page?: number; row?: number; index: number }>();
+    const seenBatchPhones = new Map<string, { page?: number; row?: number; index: number }>();
 
     const formattedRows: ExtractedRecordRow[] = rowsInput.map((raw, idx) => {
       const prevUncertainCount = Array.isArray(raw._uncertainFields) ? raw._uncertainFields.length : 0;
@@ -3028,12 +4338,17 @@ export class VisionExtractionService {
         existingPatients
       );
 
-      // Preserve AI-flagged & OCR-flagged uncertain fields unless user manually reviewed/edited that specific field
+      // Preserve AI-flagged & OCR-flagged uncertain fields unless user manually edited or explicitly confirmed after review
       const editedFields = new Set<string>(Array.isArray(raw._editedFields) ? raw._editedFields : []);
       const prevSnapshot: Record<string, string> =
         raw._uncertainSnapshot && typeof raw._uncertainSnapshot === 'object' ? { ...raw._uncertainSnapshot } : {};
 
-      const initialAiUncertain: string[] = isInitialExtraction
+      const manuallyConfirmed = Boolean(raw._manuallyConfirmed) && deterministicUncertain.length === 0;
+      const extractionOrigin: 'remote_ai' | 'local_ocr' | undefined = raw._extractionOrigin;
+
+      const initialAiUncertain: string[] = manuallyConfirmed
+        ? []
+        : isInitialExtraction
         ? Array.isArray(raw._aiUncertainFields)
           ? raw._aiUncertainFields
           : Array.isArray(raw._uncertainFields) && !Array.isArray(raw._ocrUncertainFields)
@@ -3043,7 +4358,9 @@ export class VisionExtractionService {
         ? raw._aiUncertainFields
         : [];
 
-      const initialOcrUncertain: string[] = isInitialExtraction
+      const initialOcrUncertain: string[] = manuallyConfirmed
+        ? []
+        : isInitialExtraction
         ? Array.isArray(raw._ocrUncertainFields)
           ? raw._ocrUncertainFields
           : []
@@ -3051,7 +4368,7 @@ export class VisionExtractionService {
         ? raw._ocrUncertainFields
         : [];
 
-      if (isInitialExtraction) {
+      if (isInitialExtraction && !manuallyConfirmed) {
         for (const k of [...initialAiUncertain, ...initialOcrUncertain]) {
           if (schemaKeys.has(k) && prevSnapshot[k] === undefined) {
             prevSnapshot[k] = String(rowData[k] ?? '');
@@ -3059,13 +4376,13 @@ export class VisionExtractionService {
         }
       }
 
-      const filterRemainingUncertain = (list: string[]): string[] =>
-        list
+      const filterRemainingUncertain = (list: string[]): string[] => {
+        if (manuallyConfirmed) return [];
+        return list
           .filter((k) => schemaKeys.has(k))
           .filter((k) => {
             if (isInitialExtraction) return true;
             if (editedFields.has(k)) return false;
-            // Also detect direct value edits even if caller did not maintain _editedFields
             const currentVal = String(rowData[k] ?? '');
             if (prevSnapshot[k] !== undefined && currentVal !== prevSnapshot[k]) {
               editedFields.add(k);
@@ -3073,6 +4390,7 @@ export class VisionExtractionService {
             }
             return true;
           });
+      };
 
       const remainingAiUncertain = filterRemainingUncertain(initialAiUncertain);
       const remainingOcrUncertain = filterRemainingUncertain(initialOcrUncertain);
@@ -3083,6 +4401,19 @@ export class VisionExtractionService {
         ...deterministicUncertain,
       ]);
       const mergedUncertainFields = Array.from(finalUncertainSet);
+
+      let manualReviewStatus: ManualReviewStatus;
+      if (deterministicUncertain.length > 0) {
+        manualReviewStatus = 'invalid_for_import';
+      } else if (mergedUncertainFields.length > 0) {
+        manualReviewStatus = 'needs_correction';
+      } else if (manuallyConfirmed) {
+        manualReviewStatus = 'manually_reviewed';
+      } else if (extractionOrigin === 'local_ocr') {
+        manualReviewStatus = 'ocr_only';
+      } else {
+        manualReviewStatus = 'ai_verified';
+      }
 
       // 1. Check duplicate against existing database
       const dbDup = this.checkDatabaseDuplicate(
@@ -3096,33 +4427,59 @@ export class VisionExtractionService {
       let duplicateReason = dbDup.reason;
 
       // 2. Check duplicate within the current batch itself
+      const formatOrigin = (origin: { page?: number; row?: number; index: number }): string => {
+        if (typeof origin.page === 'number' && typeof origin.row === 'number') {
+          return `page ${origin.page}, ligne ${origin.row}`;
+        }
+        return `ligne ${origin.row ?? origin.index + 1}`;
+      };
+
       const batchSig = this.getDuplicateSignature(category, rowData, patientMatch?.patient?.id);
       if (!isDuplicate && batchSig) {
-        if (seenBatchSignatures.has(batchSig)) {
+        const firstOrigin = seenBatchSignatures.get(batchSig);
+        if (firstOrigin) {
           isDuplicate = true;
-          duplicateReason = 'Doublon détecté dans le lot extrait';
+          duplicateReason = `Doublon détecté dans le lot extrait (identique à ${formatOrigin(firstOrigin)})`;
         }
       }
-      if (batchSig) {
-        seenBatchSignatures.add(batchSig);
+      if (batchSig && !seenBatchSignatures.has(batchSig)) {
+        seenBatchSignatures.set(batchSig, {
+          page: raw._sourcePage,
+          row: raw._sourceRowNumber,
+          index: idx,
+        });
       }
 
       if (category === 'patients') {
         const refUpper = String(rowData.reference || '').trim().toUpperCase();
         const phoneNorm = rowData.phone ? String(rowData.phone).trim() : '';
         if (!isDuplicate && refUpper && seenBatchRefs.has(refUpper)) {
+          const firstRefOrigin = seenBatchRefs.get(refUpper)!;
           isDuplicate = true;
-          duplicateReason = `Référence en doublon dans le lot (${refUpper})`;
+          duplicateReason = `Référence en doublon dans le lot (${refUpper}, voir ${formatOrigin(firstRefOrigin)})`;
         }
         if (!isDuplicate && phoneNorm && seenBatchPhones.has(phoneNorm)) {
+          const firstPhoneOrigin = seenBatchPhones.get(phoneNorm)!;
           isDuplicate = true;
-          duplicateReason = `Téléphone en doublon dans le lot (${phoneNorm})`;
+          duplicateReason = `Téléphone en doublon dans le lot (${phoneNorm}, voir ${formatOrigin(firstPhoneOrigin)})`;
         }
-        if (refUpper) seenBatchRefs.add(refUpper);
-        if (phoneNorm) seenBatchPhones.add(phoneNorm);
+        if (refUpper && !seenBatchRefs.has(refUpper)) {
+          seenBatchRefs.set(refUpper, {
+            page: raw._sourcePage,
+            row: raw._sourceRowNumber,
+            index: idx,
+          });
+        }
+        if (phoneNorm && !seenBatchPhones.has(phoneNorm)) {
+          seenBatchPhones.set(phoneNorm, {
+            page: raw._sourcePage,
+            row: raw._sourceRowNumber,
+            index: idx,
+          });
+        }
       }
 
-      // Incomplete / AI-flagged uncertain rows are ALWAYS unchecked (_selected: false)
+      // Incomplete / AI-flagged uncertain / invalid rows are ALWAYS unchecked (_selected: false)
       let selected = true;
       if (mergedUncertainFields.length > 0) {
         selected = false;
@@ -3155,6 +4512,10 @@ export class VisionExtractionService {
         _patientMatchStatus: patientMatch?.status,
         _patientMatchReason: patientMatch?.reason,
         _matchedPatientId: patientMatch?.patient?.id,
+        _manuallyConfirmed: manuallyConfirmed,
+        _manuallyConfirmedAt: manuallyConfirmed ? raw._manuallyConfirmedAt : undefined,
+        _manualReviewStatus: manualReviewStatus,
+        _extractionOrigin: extractionOrigin,
         ...rowData,
       };
     });
@@ -3180,6 +4541,330 @@ export class VisionExtractionService {
       summaryMessage,
       tableFound: true,
     };
+  }
+
+  /**
+   * Returns field-level & patient-match blocking issues explaining why a row needs review or cannot be imported.
+   */
+  public static getRowBlockingIssues(
+    category: ListCategory,
+    row: Record<string, any>,
+    existingPatientsInput?: Patient[]
+  ): RowBlockingIssue[] {
+    const schema = CATEGORY_DEFINITIONS[category];
+    const existingPatients =
+      existingPatientsInput || (StorageRepository.getDatabase().patients || []).filter((p) => !p.archived);
+    const validation = this.validateSingleRow(category, row, existingPatients);
+    const deterministicSet = new Set(validation.uncertainFields);
+    const aiSet = new Set(Array.isArray(row._aiUncertainFields) ? row._aiUncertainFields : []);
+    const ocrSet = new Set(Array.isArray(row._ocrUncertainFields) ? row._ocrUncertainFields : []);
+    const issues: RowBlockingIssue[] = [];
+
+    for (const f of schema.fields) {
+      const val = String(validation.rowData[f.key] ?? '').trim();
+      if (deterministicSet.has(f.key)) {
+        if ((f.key === 'patientName' || f.key === 'patientReference') && validation.patientMatch && validation.patientMatch.status !== 'matched') {
+          if (f.key === 'patientName') {
+            issues.push({
+              fieldKey: 'patientName',
+              label: f.labelFr,
+              reason: validation.patientMatch.reason || 'Patient non résolu — sélectionnez un patient existant.',
+              severity: 'error',
+            });
+          }
+          continue;
+        }
+        let reason = `${f.labelFr} invalide ou illisible.`;
+        if (!val && f.required) {
+          reason = `Champ obligatoire "${f.labelFr}" manquant.`;
+        } else if (f.type === 'date' && val) {
+          reason = `Date invalide pour "${f.labelFr}" (format attendu : AAAA-MM-JJ).`;
+        } else if (f.key === 'time') {
+          reason = !val ? 'Heure obligatoire manquante.' : 'Heure invalide (format attendu : HH:mm).';
+        } else if (f.key === 'amount' || f.key === 'price') {
+          reason = 'Montant numérique positif obligatoire.';
+        } else if (f.key === 'amountPaid') {
+          reason = 'Montant payé invalide ou supérieur au montant total.';
+        } else if (f.key === 'gender') {
+          reason = 'Sexe obligatoire (M ou F).';
+        }
+        issues.push({ fieldKey: f.key, label: f.labelFr, reason, severity: 'error' });
+      } else if (ocrSet.has(f.key) || aiSet.has(f.key)) {
+        issues.push({
+          fieldKey: f.key,
+          label: f.labelFr,
+          reason: ocrSet.has(f.key)
+            ? `Désaccord détecté entre IA et OCR sur "${f.labelFr}". Vérifiez la valeur sur l'image.`
+            : `Cellule "${f.labelFr}" signalée incertaine par l'extraction. Vérifiez sur l'image.`,
+          severity: 'warning',
+        });
+      }
+    }
+
+    return issues;
+  }
+
+  /**
+   * Searches clinic patients cleanly for the manual Row Review patient picker (never auto-selects approximate matches).
+   */
+  public static searchPatientsForReview(query: string, existingPatientsInput?: Patient[]): Patient[] {
+    const patients =
+      existingPatientsInput || (StorageRepository.getDatabase().patients || []).filter((p) => !p.archived);
+    const normQuery = normalizeComparisonToken(query || '');
+    if (!normQuery) return patients.slice(0, 25);
+
+    const tokens = normQuery.split(' ').filter(Boolean);
+    return patients
+      .filter((p) => {
+        const hay = normalizeComparisonToken(`${p.reference || ''} ${p.lastName} ${p.firstName} ${p.phone || ''}`);
+        return tokens.every((t) => hay.includes(t));
+      })
+      .slice(0, 25);
+  }
+
+  /**
+   * Explicitly binds an existing clinic patient to a row during manual review.
+   */
+  public static assignPatientToRow(
+    category: ListCategory,
+    rows: ExtractedRecordRow[],
+    rowId: string,
+    patient: Patient,
+    existingDbInput?: DatabaseSchema
+  ): ExtractionResult {
+    const updated = rows.map((r) => {
+      if (r._rowId !== rowId) return r;
+      const nextEdited = Array.from(new Set([...(r._editedFields || []), 'patientReference', 'patientName']));
+      return {
+        ...r,
+        patientReference: patient.reference || r.patientReference || '',
+        patientName: `${patient.lastName.toUpperCase()} ${patient.firstName}`.trim(),
+        _matchedPatientId: patient.id,
+        _patientMatchStatus: 'matched' as const,
+        _patientMatchReason: undefined,
+        _editedFields: nextEdited,
+      };
+    });
+    return this.recalculateRowValidationAndDuplicates(category, updated, existingDbInput, false);
+  }
+
+  /**
+   * Splits an extracted patient display name (e.g. "BENALI Karim") into lastName & firstName.
+   */
+  public static splitPatientDisplayName(rawName: string): { lastName: string; firstName: string } {
+    const cleaned = String(rawName || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return { lastName: '', firstName: '' };
+    const parts = cleaned.split(' ');
+    if (parts.length === 1) {
+      return { lastName: parts[0].toUpperCase(), firstName: parts[0] };
+    }
+    return {
+      lastName: parts[0].toUpperCase(),
+      firstName: parts.slice(1).join(' '),
+    };
+  }
+
+  /**
+   * Creates confirmed missing patients in StorageRepository and links them to their rows.
+   */
+  public static async createAndAssignPatients(
+    category: ListCategory,
+    rows: ExtractedRecordRow[],
+    entries: Array<{
+      lastName: string;
+      firstName: string;
+      gender: 'M' | 'F';
+      preferredReference?: string;
+      birthDate?: string;
+      phone?: string;
+      rowIds: string[];
+    }>
+  ): Promise<{
+    result: ExtractionResult;
+    createdPatients: Patient[];
+    errors: string[];
+  }> {
+    const createdPatients: Patient[] = [];
+    const errors: string[] = [];
+    const rowBindings = new Map<string, Patient>();
+
+    for (const entry of entries) {
+      const lastName = String(entry.lastName || '').trim().toUpperCase();
+      const firstName = String(entry.firstName || '').trim();
+      if (lastName.length < 2 || firstName.length < 2) {
+        errors.push(`Nom et prénom valides requis pour "${lastName} ${firstName}".`);
+        continue;
+      }
+
+      const addRes = await StorageRepository.addPatient({
+        firstName,
+        lastName,
+        birthDate: entry.birthDate?.trim() || '',
+        gender: entry.gender === 'F' ? 'F' : 'M',
+        phone: entry.phone?.trim() || '',
+      });
+
+      if (!addRes.success || !addRes.data) {
+        errors.push(addRes.error || `Impossible de créer le patient ${lastName} ${firstName}.`);
+        continue;
+      }
+
+      let finalPatient = addRes.data;
+      const preferredRef = String(entry.preferredReference || '').trim().toUpperCase();
+      if (preferredRef) {
+        const dbNow = StorageRepository.getDatabase();
+        const refTaken = (dbNow.patients || []).some(
+          (p) =>
+            !p.archived &&
+            p.id !== finalPatient.id &&
+            String(p.reference || '').trim().toUpperCase() === preferredRef
+        );
+        if (!refTaken) {
+          const upd = await StorageRepository.updatePatient(finalPatient.id, { reference: preferredRef });
+          if (upd.success && upd.data) {
+            finalPatient = upd.data;
+          }
+        }
+      }
+
+      createdPatients.push(finalPatient);
+      for (const rid of entry.rowIds) {
+        rowBindings.set(rid, finalPatient);
+      }
+    }
+
+    const updatedRows = rows.map((r) => {
+      const bound = rowBindings.get(r._rowId);
+      if (!bound) return r;
+      const nextEdited = Array.from(new Set([...(r._editedFields || []), 'patientReference', 'patientName']));
+      return {
+        ...r,
+        patientReference: bound.reference || r.patientReference || '',
+        patientName: `${bound.lastName.toUpperCase()} ${bound.firstName}`.trim(),
+        _matchedPatientId: bound.id,
+        _patientMatchStatus: 'matched' as const,
+        _patientMatchReason: undefined,
+        _editedFields: nextEdited,
+      };
+    });
+
+    const freshDb = StorageRepository.getDatabase();
+    const result = this.recalculateRowValidationAndDuplicates(category, updatedRows, freshDb, false);
+    return { result, createdPatients, errors };
+  }
+
+  /**
+   * Explicitly confirms a single row after human verification.
+   * Refuses confirmation if any mandatory schema field or required patient match is still invalid.
+   * Marks row as 'manually_reviewed' (NOT AI verified) and unlocks selection.
+   */
+  public static confirmRowAfterReview(
+    category: ListCategory,
+    rows: ExtractedRecordRow[],
+    rowId: string,
+    existingDbInput?: DatabaseSchema
+  ): {
+    confirmed: boolean;
+    result: ExtractionResult;
+    blockingIssues: RowBlockingIssue[];
+  } {
+    const db = existingDbInput || StorageRepository.getDatabase();
+    const existingPatients = (db.patients || []).filter((p) => !p.archived);
+    const target = rows.find((r) => r._rowId === rowId);
+    if (!target) {
+      return {
+        confirmed: false,
+        result: this.recalculateRowValidationAndDuplicates(category, rows, db, false),
+        blockingIssues: [],
+      };
+    }
+
+    const validation = this.validateSingleRow(category, target, existingPatients);
+    if (validation.uncertainFields.length > 0) {
+      const blockingIssues = this.getRowBlockingIssues(category, target, existingPatients);
+      const result = this.recalculateRowValidationAndDuplicates(
+        category,
+        rows.map((r) => (r._rowId === rowId ? { ...r, _manuallyConfirmed: false, _selected: false } : r)),
+        db,
+        false
+      );
+      return { confirmed: false, result, blockingIssues };
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedRows = rows.map((r) => {
+      if (r._rowId !== rowId) return r;
+      return {
+        ...r,
+        _manuallyConfirmed: true,
+        _manuallyConfirmedAt: nowIso,
+        _aiUncertainFields: [],
+        _ocrUncertainFields: [],
+        _uncertainFields: [],
+        _selected: !r._isDuplicate,
+      };
+    });
+
+    const result = this.recalculateRowValidationAndDuplicates(category, updatedRows, db, false);
+    return { confirmed: true, result, blockingIssues: [] };
+  }
+
+  /**
+   * Bulk confirms targeted (or all non-duplicate) rows that already satisfy all mandatory schema & patient checks.
+   * Never bypasses missing/invalid required fields or unresolved patients.
+   */
+  public static bulkConfirmRows(
+    category: ListCategory,
+    rows: ExtractedRecordRow[],
+    targetRowIds?: string[],
+    existingDbInput?: DatabaseSchema
+  ): {
+    result: ExtractionResult;
+    confirmedCount: number;
+    blockedCount: number;
+    blockedReasons: string[];
+  } {
+    const db = existingDbInput || StorageRepository.getDatabase();
+    const existingPatients = (db.patients || []).filter((p) => !p.archived);
+    const idFilter = targetRowIds ? new Set(targetRowIds) : null;
+    const nowIso = new Date().toISOString();
+
+    let confirmedCount = 0;
+    let blockedCount = 0;
+    const blockedReasons: string[] = [];
+
+    const nextRows = rows.map((r) => {
+      if (idFilter && !idFilter.has(r._rowId)) return r;
+      if (r._isDuplicate && !idFilter) return r;
+
+      const validation = this.validateSingleRow(category, r, existingPatients);
+      if (validation.uncertainFields.length > 0) {
+        blockedCount++;
+        const issues = this.getRowBlockingIssues(category, r, existingPatients)
+          .filter((i) => i.severity === 'error')
+          .map((i) => i.reason);
+        if (issues.length > 0) {
+          blockedReasons.push(
+            `Ligne ${r._sourceRowNumber || '?'}: ${issues[0]}`
+          );
+        }
+        return { ...r, _manuallyConfirmed: false, _selected: false };
+      }
+
+      confirmedCount++;
+      return {
+        ...r,
+        _manuallyConfirmed: true,
+        _manuallyConfirmedAt: nowIso,
+        _aiUncertainFields: [],
+        _ocrUncertainFields: [],
+        _uncertainFields: [],
+        _selected: !r._isDuplicate,
+      };
+    });
+
+    const result = this.recalculateRowValidationAndDuplicates(category, nextRows, db, false);
+    return { result, confirmedCount, blockedCount, blockedReasons };
   }
 
   /**

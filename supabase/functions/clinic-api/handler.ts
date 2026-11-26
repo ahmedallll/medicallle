@@ -1,14 +1,6 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { jsonResponse, optionsResponse } from '../_shared/cors.ts';
-import {
-  resolveAuthenticatedContext,
-  type AuthenticatedClinicContext,
-} from '../_shared/authContext.ts';
-import {
-  hasAnyPermission,
-  hasPermission,
-  normalizeCustomPermissions,
-} from '../_shared/rbac.ts';
+import { resolveAuthenticatedContext } from '../_shared/authContext.ts';
 import {
   canRoleDeleteTable,
   generateInternalAuthEmail,
@@ -52,7 +44,7 @@ function isAuthUserNotFoundError(err: unknown): boolean {
   return /user\s*not\s*found|not\s*found|introuvable/i.test(msg);
 }
 
-async function updateMemberAuthAccountState(
+async function updateMemberAuthAccount(
   supabaseAdmin: SupabaseClient,
   authUserId: string,
   options: {
@@ -75,7 +67,10 @@ async function updateMemberAuthAccountState(
     updatePayload.ban_duration = 'none';
   }
 
-  if (Object.keys(updatePayload).length === 0) {
+  if (
+    updatePayload.password === undefined &&
+    updatePayload.ban_duration === undefined
+  ) {
     return { success: true };
   }
 
@@ -101,10 +96,15 @@ async function updateMemberAuthAccountState(
 
 async function executeCanonicalUserDeletion(
   supabaseAdmin: SupabaseClient,
-  ctx: AuthenticatedClinicContext,
+  ctx: {
+    clinicId: string;
+    memberId: string;
+    role: string;
+    deviceId: string;
+  },
   targetUserId: string
 ): Promise<Response> {
-  if (!hasPermission(ctx, 'users.delete')) {
+  if (ctx.role !== 'ADMIN') {
     return jsonResponse({ success: false, error: 'Accès non autorisé.' }, 403);
   }
 
@@ -142,7 +142,7 @@ async function executeCanonicalUserDeletion(
 
   const authUserId = beginRes.authUserId ? String(beginRes.authUserId) : null;
   if (authUserId) {
-    const sessRevoke = await updateMemberAuthAccountState(supabaseAdmin, authUserId, {
+    const sessRevoke = await updateMemberAuthAccount(supabaseAdmin, authUserId, {
       banUser: true,
     });
     if (!sessRevoke.success && !sessRevoke.notFound) {
@@ -151,7 +151,7 @@ async function executeCanonicalUserDeletion(
         p_actor_member_id: ctx.memberId,
         p_device_id: ctx.deviceId,
         p_target_member_id: cleanTargetId,
-        p_error: sessRevoke.error || 'Échec de révocation de session Auth.',
+        p_error: sessRevoke.error || 'Échec de blocage du compte Auth.',
       });
       return jsonResponse(
         {
@@ -159,7 +159,7 @@ async function executeCanonicalUserDeletion(
           retryable: true,
           pendingDeletion: true,
           error:
-            `Accès clinique révoqué, mais échec de révocation des sessions Auth (${sessRevoke.error}). Veuillez réessayer la suppression.` +
+            `Accès clinique révoqué, mais échec de blocage du compte Auth (${sessRevoke.error}). Veuillez réessayer la suppression.` +
             (recErr ? ` [Journal: ${recErr.message}]` : ''),
         },
         500
@@ -277,8 +277,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             userId: ctx.memberId,
             username: ctx.username,
             role: ctx.role,
-            customPermissions: ctx.customPermissions,
-            permissions: ctx.permissions,
             displayName: ctx.displayName,
             deviceId: ctx.deviceId,
           },
@@ -287,28 +285,27 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 2. Logout
       if (subPath === '/logout' && req.method === 'POST') {
-        const { data: revSessRes, error: revSessErr } = await supabaseAdmin.rpc(
-          'revoke_clinic_member_session_tx',
-          {
-            p_clinic_id: ctx.clinicId,
-            p_session_id: ctx.sessionId,
-            p_auth_user_id: ctx.authUserId,
-            p_member_id: ctx.memberId,
-            p_device_id: ctx.deviceId,
-          }
-        );
-
-        if (revSessErr || !revSessRes?.success) {
-          return jsonResponse(
+        if (ctx.sessionId) {
+          const { data: revRes, error: revErr } = await supabaseAdmin.rpc(
+            'revoke_clinic_member_session_by_id_tx',
             {
-              success: false,
-              error:
-                revSessRes?.error ||
-                revSessErr?.message ||
-                'Impossible de révoquer la session serveur.',
-            },
-            500
+              p_session_id: ctx.sessionId,
+              p_clinic_id: ctx.clinicId,
+              p_member_id: ctx.memberId,
+            }
           );
+          if (revErr || !revRes?.success) {
+            return jsonResponse(
+              {
+                success: false,
+                error:
+                  revRes?.error ||
+                  revErr?.message ||
+                  'Impossible de révoquer la session serveur.',
+              },
+              500
+            );
+          }
         }
 
         const { error: signOutErr } = await supabaseAdmin.auth.admin.signOut(ctx.jwt, 'local');
@@ -413,7 +410,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             ? rawIncoming.deletedRecords
             : [];
 
-        const tombstoneValidation = validateDeletedRecordsForRole(ctx, rawDeletedRecords);
+        const tombstoneValidation = validateDeletedRecordsForRole(ctx.role, rawDeletedRecords);
         if (!tombstoneValidation.valid) {
           return jsonResponse(
             { success: false, error: tombstoneValidation.error },
@@ -444,7 +441,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
         const candidateSanitized = sanitizeDatabasePayloadForSync(rawIncoming);
         const rbac = validateSyncRbac(
-          ctx,
+          ctx.role,
           (curRow?.database_data as Record<string, unknown>) || null,
           candidateSanitized
         );
@@ -499,7 +496,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           );
         }
 
-        const roleCheck = canRoleDeleteTable(ctx, canonicalTable);
+        const roleCheck = canRoleDeleteTable(ctx.role, canonicalTable);
         if (!roleCheck.allowed) {
           return jsonResponse({ success: false, error: roleCheck.error }, 403);
         }
@@ -547,9 +544,9 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         });
       }
 
-      // 6. List Devices
+      // 6. List Devices (ADMIN only)
       if (subPath === '/devices' && req.method === 'GET') {
-        if (!hasPermission(ctx, 'devices.view')) {
+        if (ctx.role !== 'ADMIN') {
           return jsonResponse({ success: false, error: 'Accès non autorisé.' }, 403);
         }
 
@@ -582,13 +579,13 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         });
       }
 
-      // 7. Revoke Device
+      // 7. Revoke Device (ADMIN only, Atomic DB TX revoking device & associated server sessions)
       if (subPath === '/devices/revoke' && req.method === 'POST') {
-        if (!hasPermission(ctx, 'devices.revoke')) {
+        if (ctx.role !== 'ADMIN') {
           return jsonResponse(
             {
               success: false,
-              error: "Accès non autorisé. Permission requise pour révoquer un appareil.",
+              error: "Accès non autorisé. Seul l'administrateur peut révoquer un appareil.",
             },
             403
           );
@@ -599,61 +596,40 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           return jsonResponse({ success: false, error: "Identifiant d'appareil manquant." }, 400);
         }
 
-        const nowIso = new Date().toISOString();
-        const { error: revUpdErr } = await supabaseAdmin
-          .from('clinic_devices')
-          .update({ status: 'revoked', last_activity_at: nowIso })
-          .eq('clinic_id', ctx.clinicId)
-          .eq('device_id', targetDeviceId);
-
-        if (revUpdErr) {
-          return jsonResponse({ success: false, error: revUpdErr.message }, 500);
-        }
-
-        const { data: revDevSessRes, error: revDevSessErr } = await supabaseAdmin.rpc(
-          'revoke_clinic_device_sessions_tx',
+        const { data: revTxRes, error: revTxErr } = await supabaseAdmin.rpc(
+          'revoke_clinic_device_and_sessions_tx',
           {
             p_clinic_id: ctx.clinicId,
-            p_device_id: targetDeviceId,
+            p_actor_member_id: ctx.memberId,
+            p_actor_device_id: ctx.deviceId,
+            p_target_device_id: targetDeviceId,
           }
         );
 
-        if (revDevSessErr || !revDevSessRes?.success) {
+        if (revTxErr) {
+          return jsonResponse({ success: false, error: revTxErr.message }, 500);
+        }
+
+        if (!revTxRes?.success) {
           return jsonResponse(
             {
               success: false,
-              error:
-                revDevSessRes?.error ||
-                revDevSessErr?.message ||
-                "Impossible de révoquer les sessions associées à l'appareil.",
+              error: revTxRes?.error || "Impossible de révoquer cet appareil.",
             },
-            500
+            Number(revTxRes?.statusCode) || 400
           );
-        }
-
-        const { error: auditErr } = await supabaseAdmin.from('clinic_audit_log').insert({
-          id: `aud-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
-          clinic_id: ctx.clinicId,
-          event_type: 'DEVICE_REVOKED',
-          member_id: ctx.memberId,
-          device_id: ctx.deviceId,
-          details: `Poste ${targetDeviceId} révoqué`,
-        });
-
-        if (auditErr) {
-          return jsonResponse({ success: false, error: auditErr.message }, 500);
         }
 
         return jsonResponse({ success: true });
       }
 
-      // 8. Create Employee/User Account (RBAC users.create, Atomic DB TX)
+      // 8. Create Employee/User Account (ADMIN only, Atomic DB TX)
       if (subPath === '/users/create' && req.method === 'POST') {
-        if (!hasPermission(ctx, 'users.create')) {
+        if (ctx.role !== 'ADMIN') {
           return jsonResponse(
             {
               success: false,
-              error: "Accès non autorisé. Permission requise pour créer des utilisateurs.",
+              error: "Accès non autorisé. Seul l'administrateur peut créer des utilisateurs.",
             },
             403
           );
@@ -666,8 +642,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           userPayload?.displayName || userPayload?.fullName || cleanUsername
         ).trim();
         const targetRole = String(userPayload?.role || 'SECRETARY').toUpperCase();
-        const rawCustomPermissions =
-          body?.customPermissions ?? userPayload?.customPermissions ?? null;
 
         if (!cleanUsername) {
           return jsonResponse({ success: false, error: "Nom d'utilisateur requis." }, 400);
@@ -681,8 +655,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         if (!['ADMIN', 'DOCTOR', 'SECRETARY'].includes(targetRole)) {
           return jsonResponse({ success: false, error: 'Rôle utilisateur invalide.' }, 400);
         }
-
-        const customPermissions = normalizeCustomPermissions(targetRole, rawCustomPermissions);
 
         const { data: existing, error: existingErr } = await supabaseAdmin
           .from('clinic_members')
@@ -720,7 +692,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           },
         });
 
-        if (authErr || !createdAuth?.user) {
+        if (authErr || !createdAuth?.user?.id) {
           return jsonResponse(
             { success: false, error: authErr?.message || 'Erreur lors de la création Auth.' },
             500
@@ -738,7 +710,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
           p_display_name: displayName,
           p_role: targetRole,
           p_requires_password_change: reqPwdChange,
-          p_permissions_json: customPermissions,
         });
 
         if (rpcErr || !rpcRes?.success) {
@@ -774,68 +745,9 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         });
       }
 
-      // 8b. Update Employee Role & Custom Permissions
-      if (subPath === '/users/update-access' && req.method === 'POST') {
-        if (!hasPermission(ctx, 'users.manage_permissions')) {
-          return jsonResponse(
-            {
-              success: false,
-              error: 'Accès non autorisé. Permission requise : gestion des droits utilisateurs.',
-            },
-            403
-          );
-        }
-
-        const targetUserId = String(body?.userId || '').trim();
-        const targetRole = String(body?.role || '').trim().toUpperCase();
-        if (!targetUserId) {
-          return jsonResponse({ success: false, error: 'Identifiant utilisateur manquant.' }, 400);
-        }
-        if (!['ADMIN', 'DOCTOR', 'SECRETARY'].includes(targetRole)) {
-          return jsonResponse({ success: false, error: 'Rôle utilisateur invalide.' }, 400);
-        }
-
-        const normalizedCustom = normalizeCustomPermissions(
-          targetRole,
-          body?.customPermissions ?? null
-        );
-
-        const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc(
-          'update_clinic_member_access_tx',
-          {
-            p_clinic_id: ctx.clinicId,
-            p_actor_member_id: ctx.memberId,
-            p_device_id: ctx.deviceId,
-            p_target_member_id: targetUserId,
-            p_role: targetRole,
-            p_permissions_json: normalizedCustom,
-          }
-        );
-
-        if (rpcErr) {
-          return jsonResponse({ success: false, error: rpcErr.message }, 500);
-        }
-
-        if (!rpcRes?.success) {
-          return jsonResponse(
-            {
-              success: false,
-              error: rpcRes?.error || "Impossible de mettre à jour les droits d'accès.",
-            },
-            Number(rpcRes?.statusCode) || 400
-          );
-        }
-
-        return jsonResponse({
-          success: true,
-          user: rpcRes.user,
-          version: rpcRes.version,
-        });
-      }
-
-      // 9. Toggle User Active Status (Atomic DB TX + Authoritative Session Revocation)
+      // 9. Toggle User Active Status (ADMIN only, Atomic DB TX + Authoritative Session Revocation)
       if (subPath === '/users/toggle-active' && req.method === 'POST') {
-        if (!hasPermission(ctx, 'users.manage_status')) {
+        if (ctx.role !== 'ADMIN') {
           return jsonResponse({ success: false, error: 'Accès non autorisé.' }, 403);
         }
 
@@ -869,7 +781,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
         const targetAuthUserId = rpcRes.authUserId ? String(rpcRes.authUserId) : null;
         if (!isActive && targetAuthUserId) {
-          const revokeRes = await updateMemberAuthAccountState(supabaseAdmin, targetAuthUserId, {
+          const revokeRes = await updateMemberAuthAccount(supabaseAdmin, targetAuthUserId, {
             banUser: true,
           });
           if (!revokeRes.success && !revokeRes.notFound) {
@@ -883,8 +795,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             );
           }
         } else if (isActive && rpcRes.previousIsActive === false && targetAuthUserId) {
-          // Ensure pre-deactivation JWTs cannot survive reactivation; unban in Auth while old sessions remain revoked in clinic_member_sessions
-          const clearOldRes = await updateMemberAuthAccountState(supabaseAdmin, targetAuthUserId, {
+          const clearOldRes = await updateMemberAuthAccount(supabaseAdmin, targetAuthUserId, {
             unbanUser: true,
           });
           if (!clearOldRes.success && !clearOldRes.notFound) {
@@ -892,7 +803,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
               {
                 success: false,
                 sessionRevocationFailed: true,
-                error: `Compte réactivé, mais échec de mise à jour du compte Auth (${clearOldRes.error}).`,
+                error: `Compte réactivé, mais échec de déblocage du compte Auth (${clearOldRes.error}).`,
               },
               500
             );
@@ -920,7 +831,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
             400
           );
         }
-        if (targetUserId !== ctx.memberId && !hasPermission(ctx, 'users.reset_password')) {
+        if (targetUserId !== ctx.memberId && ctx.role !== 'ADMIN') {
           return jsonResponse({ success: false, error: 'Accès non autorisé.' }, 403);
         }
 
@@ -955,11 +866,8 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         let linkedAuthUserId: string | null = null;
         let linkedInternalEmail: string | null = null;
 
-        const preserveCurrentSession =
-          targetUserId === ctx.memberId && ctx.sessionId ? ctx.sessionId : null;
-
         if (target.auth_user_id) {
-          const updRes = await updateMemberAuthAccountState(
+          const updRes = await updateMemberAuthAccount(
             supabaseAdmin,
             String(target.auth_user_id),
             {
@@ -988,12 +896,15 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
               role: target.role,
             },
           });
-          if (crErr || !created?.user) {
+          if (crErr || !created?.user?.id) {
             return jsonResponse({ success: false, error: crErr?.message || 'Erreur Auth.' }, 500);
           }
           linkedAuthUserId = created.user.id;
           linkedInternalEmail = email;
         }
+
+        const preserveCurrentSession =
+          targetUserId === ctx.memberId && ctx.sessionId ? ctx.sessionId : null;
 
         const { data: pwdTxRes, error: pwdTxErr } = await supabaseAdmin.rpc(
           'update_clinic_member_password_state_tx',
@@ -1030,7 +941,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 12. Admin Reset Employee Password (verifies Admin password & revokes active sessions)
       if (subPath === '/users/admin-reset-password' && req.method === 'POST') {
-        if (!hasPermission(ctx, 'users.reset_password')) {
+        if (ctx.role !== 'ADMIN') {
           return jsonResponse({ success: false, error: 'Accès non autorisé.' }, 403);
         }
 
@@ -1099,7 +1010,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         let linkedInternalEmail: string | null = null;
 
         if (target.auth_user_id) {
-          const resetRes = await updateMemberAuthAccountState(
+          const resetRes = await updateMemberAuthAccount(
             supabaseAdmin,
             String(target.auth_user_id),
             {
@@ -1131,7 +1042,7 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
               role: target.role,
             },
           });
-          if (crErr || !created?.user) {
+          if (crErr || !created?.user?.id) {
             return jsonResponse({ success: false, error: crErr?.message || 'Erreur Auth.' }, 500);
           }
           linkedAuthUserId = created.user.id;
@@ -1176,18 +1087,17 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         });
       }
 
-      // 13. Security Audit Logs
+      // 13. Security Audit Logs (ADMIN only)
       if (subPath === '/audit-logs' && req.method === 'GET') {
-        if (!hasPermission(ctx, 'audit_logs.view')) {
+        if (ctx.role !== 'ADMIN') {
           return jsonResponse({ success: false, error: 'Accès non autorisé.' }, 403);
         }
-        const limitParam = Math.min(Math.max(Number(new URL(req.url).searchParams.get('limit') || 100), 1), 250);
         const { data: logs, error } = await supabaseAdmin
           .from('clinic_audit_log')
           .select('*')
           .eq('clinic_id', ctx.clinicId)
           .order('created_at', { ascending: false })
-          .limit(limitParam);
+          .limit(100);
         if (error) {
           return jsonResponse({ success: false, error: error.message }, 500);
         }
@@ -1196,12 +1106,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 14. Private Storage Signed Upload URL (clinic-scoped path enforced)
       if (subPath === '/attachments/sign-upload' && req.method === 'POST') {
-        if (!hasPermission(ctx, 'medical_documents.create')) {
-          return jsonResponse(
-            { success: false, error: "Accès non autorisé pour téléverser des documents médicaux." },
-            403
-          );
-        }
         const patientId = sanitizeStorageFilename(String(body?.patientId || 'general'));
         const attachmentId = sanitizeStorageFilename(
           String(body?.attachmentId || `att-${Date.now()}`)
@@ -1242,12 +1146,6 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
 
       // 15. Private Storage Signed Download URL (strict canonical path + clinic prefix check)
       if (subPath === '/attachments/sign-download' && req.method === 'POST') {
-        if (!hasAnyPermission(ctx, ['medical_documents.view', 'patients.view', 'consultations.view'])) {
-          return jsonResponse(
-            { success: false, error: "Accès non autorisé pour consulter les pièces jointes." },
-            403
-          );
-        }
         const storagePath = String(body?.storagePath || '').trim();
         const pathCheck = validateStorageAttachmentPath(storagePath, ctx.clinicId);
         if (!pathCheck.valid) {
@@ -1278,14 +1176,14 @@ export function createClinicApiHandler(deps: ClinicApiHandlerDeps) {
         });
       }
 
-      // 16. Delete Storage Object (RBAC + strict canonical path + verified clinic attachment record)
+      // 16. Delete Storage Object (ADMIN only + strict canonical path + verified clinic attachment record)
       if (subPath === '/attachments/delete' && req.method === 'POST') {
-        if (!hasAnyPermission(ctx, ['medical_documents.delete', 'archives.permanent_delete'])) {
+        if (ctx.role !== 'ADMIN') {
           return jsonResponse(
             {
               success: false,
               error:
-                "Accès refusé : autorisation requise pour supprimer des pièces jointes médicales.",
+                "Accès refusé : Seul l'administrateur de la clinique peut supprimer des pièces jointes médicales.",
             },
             403
           );

@@ -34,6 +34,15 @@ export interface LicenseData {
   activatedAt: string;
   expiresAt: string | null;
   lastVerifiedAt: number;
+  isExistingClinic?: boolean;
+  requiresEmployeeLogin?: boolean;
+  isDeviceRegistered?: boolean;
+  clinic?: {
+    id?: string;
+    clinicName: string;
+    doctorName?: string;
+    licenseKey?: string;
+  } | null;
 }
 
 export interface ClinicDevice {
@@ -81,7 +90,9 @@ export interface LicenseVerifyResult {
   isNewClinic?: boolean;
   requiresClinicSetup?: boolean;
   requiresEmployeeLogin?: boolean;
-  clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName: string };
+  requiresLicenseActivation?: boolean;
+  errorCode?: string;
+  clinic?: ClinicInfo | { id?: string; clinicName: string; doctorName?: string; licenseKey?: string };
 }
 
 export interface SyncRejectedItem {
