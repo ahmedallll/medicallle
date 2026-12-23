@@ -339,9 +339,24 @@ async function main() {
     else process.env.MEDIFLOW_FORCE_REMOTE_WORKER_VERIFY = prevForceRemote;
     global.fetch = originalFetch;
     if (startedServer) {
-      await startedServer.close();
+      try {
+        await startedServer.close();
+      } catch {}
     }
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    try {
+      const localDbInstance = database.getDbInstance?.();
+      if (localDbInstance && typeof localDbInstance.close === 'function') {
+        localDbInstance.close();
+      }
+    } catch {}
+    try {
+      fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+    } catch (cleanupErr: any) {
+      if (cleanupErr?.code !== 'EPERM' && cleanupErr?.code !== 'EBUSY' && cleanupErr?.code !== 'ENOENT') {
+        throw cleanupErr;
+      }
+      console.warn(`   ⚠ Cleanup warning (${cleanupErr.code}) removing ${tmpRoot}`);
+    }
   }
 }
 

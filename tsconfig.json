@@ -33,5 +33,5 @@
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  "exclude": ["node_modules", "dist", "release", "supabase"]
+  "exclude": ["node_modules", "dist", "release", "supabase", "scripts/test-ai-list-accuracy.ts"]
 }

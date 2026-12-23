@@ -154,7 +154,23 @@ async function runTests() {
 
   // Verification 4: Proportional sizing and aspect ratio preservation
   assert(watermarkHtml.includes('object-contain'), 'Watermark must use object-contain to preserve original logo proportions');
-  assert(watermarkHtml.includes('w-[52%]'), 'Watermark width must occupy approximately 45-60% of printable page width');
+  const extractWidthPercent = (html: string): number | null => {
+    const m = html.match(/w-\[(\d+(?:\.\d+)?)%\]/);
+    return m ? Number(m[1]) : null;
+  };
+  const defaultWidthPct = extractWidthPercent(watermarkHtml);
+  assert(
+    defaultWidthPct !== null && defaultWidthPct >= 45 && defaultWidthPct <= 60,
+    `Watermark width must occupy approximately 45-60% of printable page width (got ${defaultWidthPct}%)`
+  );
+  const a4WatermarkHtml = renderToStaticMarkup(
+    ReactModule.createElement(PrescriptionWatermark, { logoUrl: sampleLogo, opacity: 0.35, paperSize: 'A4' })
+  );
+  const a4WidthPct = extractWidthPercent(a4WatermarkHtml);
+  assert(
+    a4WidthPct !== null && a4WidthPct >= 45 && a4WidthPct <= 60,
+    `A4 watermark width must occupy approximately 45-60% of printable page width (got ${a4WidthPct}%)`
+  );
   assert(watermarkHtml.includes('print-color-adjust:exact'), 'Watermark must specify print-color-adjust: exact');
   console.log('✅ PASS: Prescription watermark matches 35% opacity, z-0 layering, centering, and print contract.');
   passed++;

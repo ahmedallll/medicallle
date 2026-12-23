@@ -595,6 +595,198 @@ export const AboutLicenseView: React.FC = () => {
         </div>
       )}
 
+      {isAdmin && (
+        canResetDevice ? (
+          <div
+            data-testid="device-reset-danger-zone"
+            className="bg-rose-50/70 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/60 p-6 shadow-xs space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-rose-900 dark:text-rose-200 uppercase tracking-wider">
+                  {t('license.dangerZoneTitle', 'Zone dangereuse')}
+                </h2>
+                <p className="text-xs text-rose-700/90 dark:text-rose-300/90">
+                  {t(
+                    'license.dangerZoneSubtitle',
+                    'Réinitialiser cet ordinateur comme une nouvelle installation MediFlow DZ sans affecter la clinique dans le cloud.'
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-900/60">
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                  {t('license.dangerZoneActionTitle', 'Réinitialiser cet appareil')}
+                </h3>
+                <p className="text-2xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {t(
+                    'license.dangerZoneActionDesc',
+                    'Supprime uniquement la copie locale (base SQLite, cache, logos, session et clé locale) et vous renvoie vers l’écran d’activation de licence. Aucune donnée partagée sur le serveur central ni la licence commerciale ne seront supprimées.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="open-device-reset-btn"
+                onClick={handleOpenResetModal}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{t('license.dangerZoneBtn', 'Réinitialiser cet appareil')}</span>
+              </button>
+            </div>
+          </div>
+        ) : null
+      )}
+
+      {/* Device Reset Confirmation Modal (Admin + device.reset only) */}
+      {isAdmin && (
+        canResetDevice && isResetModalOpen ? (
+          <div
+            dir={dir}
+            role="dialog"
+            aria-modal="true"
+            data-testid="device-reset-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          >
+            <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <ShieldAlert className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      {t('license.resetModalTitle', 'Réinitialiser cet appareil ?')}
+                    </h3>
+                    <p className="text-2xs text-rose-600 dark:text-rose-400 font-medium">
+                      {t('license.resetModalSubtitle', 'Action locale irréversible sur cet ordinateur uniquement')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isResettingDevice}
+                  onClick={() => setIsResetModalOpen(false)}
+                  aria-label={t('common.close')}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {effectiveDeviceId && (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-2xs">
+                  <span className="text-slate-500 block font-semibold">
+                    {t('license.resetDeviceIdLabel', 'Identifiant machine conservé (Device ID)')}
+                  </span>
+                  <span dir="ltr" className="font-mono font-bold text-slate-900 dark:text-white mt-0.5 block truncate">
+                    {effectiveDeviceId}
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-3 text-2xs leading-relaxed">
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 text-rose-800 dark:text-rose-200 space-y-1">
+                  <p className="font-bold">
+                    {t('license.resetRemovedTitle', 'Supprimé sur cet ordinateur uniquement :')}
+                  </p>
+                  <ul className="list-disc list-inside space-y-0.5">
+                    <li>{t('license.resetRemovedItem1', 'Session utilisateur active et état de configuration local')}</li>
+                    <li>{t('license.resetRemovedItem2', 'Base de données SQLite locale et caches d’images/logos')}</li>
+                    <li>{t('license.resetRemovedItem3', 'Enregistrement local de la clé de licence sur ce poste')}</li>
+                  </ul>
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-200 space-y-1">
+                  <p className="font-bold">
+                    {t('license.resetPreservedTitle', 'Strictement conservé :')}
+                  </p>
+                  <ul className="list-disc list-inside space-y-0.5">
+                    <li>{t('license.resetPreservedItem1', 'Clinique, patients, dossiers médicaux et comptes employés sur le serveur central')}</li>
+                    <li>{t('license.resetPreservedItem2', 'Licence commerciale et identifiant permanent du poste (Device ID)')}</li>
+                  </ul>
+                </div>
+
+                <p className="text-slate-600 dark:text-slate-300 font-medium">
+                  {t(
+                    'license.resetSyncWarning',
+                    'Les modifications locales en attente seront d’abord synchronisées vers le serveur central. En cas d’échec de synchronisation, la réinitialisation sera annulée sans perte de données. Pour simplement changer d’utilisateur, utilisez la déconnexion normale.'
+                  )}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="device-reset-confirm-input"
+                  className="text-xs font-bold text-slate-800 dark:text-slate-200 block"
+                >
+                  {t('license.resetTypeConfirmLabel', 'Tapez RESET en majuscules pour confirmer :')}
+                </label>
+                <input
+                  id="device-reset-confirm-input"
+                  data-testid="device-reset-confirm-input"
+                  type="text"
+                  dir="ltr"
+                  value={resetConfirmInput}
+                  disabled={isResettingDevice}
+                  onChange={(e) => setResetConfirmInput(e.target.value)}
+                  placeholder="RESET"
+                  autoComplete="off"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white font-mono font-bold text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              {resetError && (
+                <div
+                  role="alert"
+                  data-testid="device-reset-error"
+                  className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs font-medium"
+                >
+                  {resetError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  data-testid="cancel-device-reset-btn"
+                  disabled={isResettingDevice}
+                  onClick={() => setIsResetModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  {t('license.cancelBtn', 'Annuler')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-device-reset-btn"
+                  disabled={isResettingDevice || resetConfirmInput !== 'RESET'}
+                  onClick={handleConfirmDeviceReset}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  {isResettingDevice ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{t('license.resetRunningBtn', 'Synchronisation et réinitialisation...')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <RotateCcw className="w-4 h-4" />
+                      <span>{t('license.resetConfirmBtn', 'Confirmer la réinitialisation locale')}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null
+      )}
+
     </div>
   );
 };

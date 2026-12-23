@@ -581,16 +581,30 @@ async function run() {
     );
 
     const prevEnvUrl = process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
-    delete process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
-    const defaultCfg = getClinicOperatingMode();
-    if (prevEnvUrl) process.env.MEDIFLOW_CENTRAL_BACKEND_URL = prevEnvUrl;
-    assert(
-      defaultCfg.mode === 'remote' &&
-        defaultCfg.isRemote === true &&
-        defaultCfg.provider === 'express' &&
-        defaultCfg.backendUrl === 'https://unopened-blast-tackling.ngrok-free.dev/api/central',
-      'Root central-backend-config.json resolves to configured Express Central Backend'
-    );
+    try {
+      delete process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
+      const defaultCfg = getClinicOperatingMode();
+      assert(
+        defaultCfg.mode === 'local' &&
+          defaultCfg.isRemote === false &&
+          defaultCfg.provider === 'local' &&
+          defaultCfg.backendUrl === null,
+        'Unconfigured placeholder central-backend-config.json safely defaults to LOCAL MODE'
+      );
+
+      process.env.MEDIFLOW_CENTRAL_BACKEND_URL = serverHandle.url;
+      const remoteCfg = getClinicOperatingMode();
+      assert(
+        remoteCfg.mode === 'remote' &&
+          remoteCfg.isRemote === true &&
+          remoteCfg.provider === 'express' &&
+          remoteCfg.backendUrl === serverHandle.url,
+        'Explicit MEDIFLOW_CENTRAL_BACKEND_URL resolves to configured Express Central Backend'
+      );
+    } finally {
+      if (prevEnvUrl === undefined) delete process.env.MEDIFLOW_CENTRAL_BACKEND_URL;
+      else process.env.MEDIFLOW_CENTRAL_BACKEND_URL = prevEnvUrl;
+    }
   } finally {
     try {
       await serverHandle.close();

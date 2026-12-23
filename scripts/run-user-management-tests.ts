@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
 
 const require = createRequire(import.meta.url);
 
@@ -337,7 +338,7 @@ async function run() {
   );
 
   // 13k. Preload, main IPC, and SupabaseSyncClient wiring checks
-  const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const preloadSrc = fs.readFileSync(path.join(rootDir, 'electron/preload.cjs'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(rootDir, 'electron/main.cjs'), 'utf8');
   const supaSrc = fs.readFileSync(path.join(rootDir, 'electron/supabaseSyncClient.cjs'), 'utf8');

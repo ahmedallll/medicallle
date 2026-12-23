@@ -2784,7 +2784,22 @@ function startCentralBackendHttpServer(port = 3030, dbPath = null) {
         port: activePort,
         backend,
         url: `http://127.0.0.1:${activePort}/api/central`,
-        close: () => new Promise((res) => server.close(res)),
+        close: () =>
+          new Promise((res) => {
+            try {
+              if (typeof server.closeAllConnections === 'function') {
+                server.closeAllConnections();
+              }
+            } catch {}
+            server.close(() => {
+              try {
+                if (backend && backend.db && typeof backend.db.close === 'function') {
+                  backend.db.close();
+                }
+              } catch {}
+              res();
+            });
+          }),
       });
     });
     server.on('error', reject);
