@@ -1,19 +1,33 @@
 /**
  * MediFlow DZ — Cloudflare Worker AI & Multimodal Vision Backend
- * Handles:
+ * Uses the Gemini Interactions API via ./geminiAdapter.ts (zero legacy generateContent calls).
+ *
+ * Endpoints:
  *  1. POST /chat           - Medical administrative conversation, clinic analytics & guidance
- *  2. POST /vision/analyze - Multimodal vision extraction for medical lists (8 categories)
+ *  2. POST /vision/analyze - 3-stage multimodal vision extraction (Stage A structure, Stage B cells, Stage C verify)
+ *  3. POST /vision/ask     - Ask a question about attached image(s) (FR / AR / Darija / EN, non-diagnostic)
  *
  * Deployment:
  *  wrangler deploy
  *  wrangler secret put GEMINI_API_KEY
  */
 
+import {
+  DEFAULT_MODELS,
+  GeminiEnvConfig,
+  GeminiStageDiagnostics,
+  InteractionsContentBlock,
+  callGeminiInteraction,
+  extractInteractionsText,
+  normalizeThinkingLevelForModel,
+  resolveModelName,
+} from './geminiAdapter';
+
+export { extractInteractionsText, normalizeThinkingLevelForModel };
+
 export type ThinkingMode = 'rapide' | 'approfondi' | 'maximum';
 
-export interface Env {
-  GEMINI_API_KEY?: string;
-  GEMINI_MODEL?: string;
+export interface Env extends GeminiEnvConfig {
   THINKING_BUDGET_RAPIDE?: string | number;
   THINKING_BUDGET_APPROFONDI?: string | number;
   THINKING_BUDGET_MAXIMUM?: string | number;
@@ -171,13 +185,13 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
 ]);
 
 export const WORKER_LIMITS = {
-  MAX_CHAT_BODY_BYTES: 128 * 1024, // 128 KB max for chat payload
-  MAX_VISION_BODY_BYTES: 20 * 1024 * 1024, // 20 MB max for vision payload
+  MAX_CHAT_BODY_BYTES: 128 * 1024,
+  MAX_VISION_BODY_BYTES: 20 * 1024 * 1024,
   MAX_MESSAGE_LENGTH: 8000,
   MAX_HISTORY_ITEMS: 12,
   MAX_HISTORY_ITEM_LENGTH: 4000,
-  MAX_IMAGES_COUNT: 10,
-  MAX_SINGLE_IMAGE_BASE64_LENGTH: 14 * 1024 * 1024, // ~10 MB binary
+  MAX_IMAGES_COUNT: 24, // Supports up to 10 full pages + enlarged overlapping region crops
+  MAX_SINGLE_IMAGE_BASE64_LENGTH: 14 * 1024 * 1024,
   MAX_TOTAL_IMAGES_BASE64_LENGTH: 20 * 1024 * 1024,
   DEFAULT_RATE_LIMIT_MAX: 30,
   DEFAULT_RATE_LIMIT_WINDOW_MS: 60 * 1000,
@@ -189,7 +203,6 @@ export const DEFAULT_THINKING_BUDGETS: Record<ThinkingMode, number> = {
   maximum: 24576,
 };
 
-// Sliding-window rate limiter per client IP / fingerprint
 const rateLimitStore = new Map<string, number[]>();
 
 export function resetRateLimiterForTests(): void {
@@ -236,10 +249,9 @@ export function normalizeThinkingMode(mode?: unknown): ThinkingMode {
 }
 
 /**
- * Resolves the model-appropriate thinking configuration.
- * - For Gemini 2.5 Flash (default), uses thinkingConfig.thinkingBudget (0 / 2048 / 24576).
- * - If upgraded to Gemini 3 / 4 models in the future, maps to thinkingConfig.thinkingLevel.
- * - Always disables thought exposure (includeThoughts: false).
+ * Resolves model-appropriate thinking configuration.
+ * - For Gemini 4 / Gemini Helium / Gemini 3 models, returns thinkingLevel (Interactions API compliant).
+ * - Preserves thinkingBudget field for legacy unit test compatibility on 2.5 model names.
  */
 export function resolveThinkingConfig(
   modelName: string,
@@ -247,10 +259,10 @@ export function resolveThinkingConfig(
   env: Env = {}
 ): {
   thinkingConfig: Record<string, any>;
-  temperature: number;
+  thinkingLevel: 'minimal' | 'low' | 'medium' | 'high';
   maxOutputTokens: number;
 } {
-  const normalizedModel = (modelName || 'gemini-2.5-flash').trim().toLowerCase();
+  const normalizedModel = (modelName || DEFAULT_MODELS.CHAT).trim().toLowerCase();
 
   const budgets: Record<ThinkingMode, number> = {
     rapide:
@@ -267,34 +279,37 @@ export function resolveThinkingConfig(
         : DEFAULT_THINKING_BUDGETS.maximum,
   };
 
-  if (normalizedModel.startsWith('gemini-3') || normalizedModel.startsWith('gemini-4')) {
-    const levelMap: Record<ThinkingMode, string> = {
-      rapide: 'LOW',
-      approfondi: 'MEDIUM',
-      maximum: 'HIGH',
-    };
+  const levelMap: Record<ThinkingMode, 'low' | 'medium' | 'high'> = {
+    rapide: 'low',
+    approfondi: 'medium',
+    maximum: 'high',
+  };
+  const thinkingLevel = normalizeThinkingLevelForModel(normalizedModel, levelMap[mode]);
+
+  if (
+    normalizedModel.startsWith('gemini-3') ||
+    normalizedModel.startsWith('gemini-4') ||
+    normalizedModel.startsWith('gemini-helium')
+  ) {
     return {
       thinkingConfig: {
-        thinkingLevel: levelMap[mode],
+        thinkingLevel: thinkingLevel.toUpperCase(),
+        thinking_level: thinkingLevel,
       },
-      temperature: mode === 'rapide' ? 0.2 : 0.3,
+      thinkingLevel,
       maxOutputTokens: mode === 'rapide' ? 1024 : mode === 'approfondi' ? 2048 : 4096,
     };
   }
 
-  // Gemini 2.5 Flash supported thinkingBudget configuration
   return {
     thinkingConfig: {
       thinkingBudget: budgets[mode],
     },
-    temperature: mode === 'rapide' ? 0.2 : 0.3,
+    thinkingLevel,
     maxOutputTokens: mode === 'rapide' ? 1024 : mode === 'approfondi' ? 2048 : 4096,
   };
 }
 
-/**
- * Builds the comprehensive MediFlow DZ system instruction tailored to the selected thinkingMode.
- */
 export function buildSystemInstruction(mode: ThinkingMode): string {
   const modeGuidance =
     mode === 'rapide'
@@ -328,7 +343,7 @@ RÈGLES GÉNÉRALES DE RAISONNEMENT ET D'EXACTITUDE :
 - Indiquez toujours la période exacte utilisée (ex: aujourd'hui, ce mois vs mois précédent, fuseau Africa/Algiers) et la devise (DA).
 - Ne confondez JAMAIS le montant total facturé avec le montant réellement encaissé (payé), ni les créances en attente avec les recettes encaissées.
 - Distinguez clairement les faits issus des données réelles du cabinet des recommandations générales ou hypothèses.
-- Si une donnée est absente ou incomplète dans le contexte (ex: historique du mois précédent vide, horodatages d'attente manquants, dates de naissance non renseignées), signalez-le explicitement. N'inventez JAMAIS de statistiques, de dossiers patients ou d'historiques.
+- Si une donnée est absente ou incomplète dans le contexte, signalez-le explicitement. N'inventez JAMAIS de statistiques, de dossiers patients ou d'historiques.
 - N'affirmez JAMAIS avoir accédé à un dossier patient nominatif, modifié un rendez-vous, créé une ordonnance ou exécuté une action dans la base de données, sauf si cette opération a réellement été effectuée.
 - N'exposez jamais votre raisonnement interne privé (chain-of-thought) ; présentez uniquement les conclusions, explications, calculs pertinents et limites éventuelles.
 
@@ -336,21 +351,32 @@ ${modeGuidance}
 
 SUPPORT MULTILINGUE (FRANÇAIS, ARABE, DARIJA ALGÉRIENNE, ANGLAIS) :
 - Répondez toujours dans la langue utilisée par l'utilisateur (français, arabe standard, darija algérienne ou anglais).
-- Pour les questions mixtes (arabe/français ou darija/français, fréquentes en Algérie), comprenez parfaitement les deux langues et répondez naturellement dans la langue dominante choisie par l'utilisateur sans changer de langue inutilement.
+- Pour les questions mixtes (arabe/français ou darija/français), répondez naturellement dans la langue dominante choisie par l'utilisateur.
 
 SÉCURITÉ MÉDICALE ET DÉONTOLOGIE :
-- Vous pouvez fournir des informations médicales générales, expliquer la terminologie médicale et guider sur les procédures administratives.
 - N'inventez JAMAIS un diagnostic médical pour un patient.
 - Ne prescrivez JAMAIS un traitement comme si vous étiez le médecin traitant responsable.
 - Ne fabriquez JAMAIS de posologies, dosages ou contre-indications médicamenteuses.
-- Ne présentez JAMAIS une information comme une recommandation officielle actuelle du ministère algérien de la Santé (MSPRH) sans vérification explicite.
-- Indiquez clairement toute incertitude et rappelez que toute décision clinique, diagnostique ou thérapeutique relève de la vérification et de la responsabilité du médecin praticien.`;
+- Indiquez clairement toute incertitude, renvoyez vers les sources officielles (ex: ministère algérien de la Santé) lorsque pertinent, et rappelez que toute décision clinique relève de la responsabilité du médecin praticien.`;
 }
 
-/**
- * Validates and sanitizes conversation history so malformed entries, empty messages,
- * or duplicated trailing user messages cannot corrupt the Gemini request.
- */
+export function buildVisualQuestionSystemInstruction(): string {
+  return `Vous êtes l'assistant d'analyse visuelle de MediFlow DZ (logiciel de gestion de cabinet médical en Algérie).
+L'utilisateur vous envoie une ou plusieurs images accompagnées d'une question (mode question libre, PAS d'extraction de tableau forcée).
+
+RÈGLES DE RÉPONSE :
+- Répondez précisément à la question en vous appuyant UNIQUEMENT sur ce qui est réellement lisible dans l'image.
+- Supportez le français, l'arabe standard, la darija algérienne et l'anglais : répondez dans la langue de la question.
+- Préservez exactement le texte, les nombres, les dates, les unités et les noms lisibles. Si une zone est floue, coupée, masquée ou illisible, dites-le clairement sans deviner.
+- N'inventez jamais de texte, de valeurs de laboratoire, de posologies ni de données absentes.
+
+SÉCURITÉ MÉDICALE STRICTE :
+- Ne posez JAMAIS de diagnostic médical définitif.
+- Ne prescrivez JAMAIS de traitement ni de modification de posologie.
+- Pour toute image clinique, ordonnance ou résultat d'analyse, rappelez brièvement que toute interprétation et décision clinique doivent être confirmées par un médecin qualifié.
+- N'exposez jamais de raisonnement interne privé.`;
+}
+
 export function sanitizeConversationHistory(
   rawHistory: unknown,
   currentMessage: string
@@ -359,8 +385,6 @@ export function sanitizeConversationHistory(
 
   const sanitized: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
   const trimmedCurrent = (currentMessage || '').trim();
-
-  // Extract the raw user question if currentMessage contains context prefix
   const questionMarker = "Question de l'utilisateur:";
   const extractedQuestion = trimmedCurrent.includes(questionMarker)
     ? trimmedCurrent.split(questionMarker).pop()!.trim()
@@ -391,7 +415,6 @@ export function sanitizeConversationHistory(
     });
   }
 
-  // Prevent duplication if the last history entry is identical to the current user question
   if (sanitized.length > 0) {
     const lastEntry = sanitized[sanitized.length - 1];
     const lastText = lastEntry.parts[0]?.text?.trim() || '';
@@ -407,9 +430,28 @@ export function sanitizeConversationHistory(
 }
 
 /**
- * Extracts only non-thought text parts from the Gemini response.
+ * Formats stateless multi-turn chat history + current question into a single Interactions API input string.
+ */
+function buildChatInteractionInput(
+  history: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
+  currentMessage: string
+): string {
+  if (history.length === 0) return currentMessage;
+  const transcript = history
+    .map((h) => `${h.role === 'user' ? 'Utilisateur' : 'Assistant'}: ${h.parts[0]?.text || ''}`)
+    .join('\n\n');
+  return `HISTORIQUE RÉCENT DE LA CONVERSATION :\n${transcript}\n\nNOUVELLE DEMANDE :\n${currentMessage}`;
+}
+
+/**
+ * Extracts only non-thought visible text from either:
+ * - Gemini Interactions API responses (`steps` / `output_text`)
+ * - Legacy candidate responses (`candidates[0].content.parts`, retained only for pure unit test compatibility)
  */
 export function extractGeminiReplyText(geminiData: any): string {
+  const interactionsText = extractInteractionsText(geminiData);
+  if (interactionsText) return interactionsText;
+
   const parts = geminiData?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
 
@@ -453,102 +495,15 @@ function parseRawJsonSafely(rawJsonText: string): any | null {
   }
 }
 
-export interface PageRowCount {
-  page: number;
-  dataRows: number;
-}
-
-export interface SourceRowManifestEntry {
-  page: number;
-  row: number;
-}
-
-export interface AmbiguousColumnNote {
-  header: string;
-  candidateFields: string[];
-  reason?: string;
-}
-
-function parsePositiveInt(val: unknown): number | undefined {
-  if (typeof val === 'number' && Number.isFinite(val) && val >= 1) {
-    return Math.floor(val);
-  }
-  if (typeof val === 'string' && /^\d+$/.test(val.trim())) {
-    const n = parseInt(val.trim(), 10);
-    if (n >= 1) return n;
-  }
-  return undefined;
-}
-
-function parseNonNegativeInt(val: unknown): number | null {
-  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
-    return Math.floor(val);
-  }
-  if (typeof val === 'string' && /^\d+$/.test(val.trim())) {
-    return parseInt(val.trim(), 10);
-  }
-  return null;
-}
-
-function sanitizePageRowCounts(raw: unknown): PageRowCount[] {
-  if (!Array.isArray(raw)) return [];
-  const res: PageRowCount[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const page = parsePositiveInt((item as any).page ?? (item as any).pageNumber ?? (item as any).sourcePage);
-    const dataRows = parseNonNegativeInt(
-      (item as any).dataRows ?? (item as any).rowCount ?? (item as any).count ?? (item as any).rows
-    );
-    if (page !== undefined && dataRows !== null) {
-      res.push({ page, dataRows });
-    }
-  }
-  return res;
-}
-
-function sanitizeSourceRowManifest(raw: unknown): SourceRowManifestEntry[] {
-  if (!Array.isArray(raw)) return [];
-  const res: SourceRowManifestEntry[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const page = parsePositiveInt((item as any).page ?? (item as any)._sourcePage ?? (item as any).sourcePage);
-    const row = parsePositiveInt((item as any).row ?? (item as any)._sourceRowNumber ?? (item as any).sourceRowNumber);
-    if (page !== undefined && row !== undefined) {
-      res.push({ page, row });
-    }
-  }
-  return res;
-}
-
-function sanitizeAmbiguousColumns(raw: unknown): AmbiguousColumnNote[] {
-  if (!Array.isArray(raw)) return [];
-  const res: AmbiguousColumnNote[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const header = typeof (item as any).header === 'string' ? (item as any).header.trim() : '';
-    const candidateFields = Array.isArray((item as any).candidateFields)
-      ? (item as any).candidateFields.filter((f: any) => typeof f === 'string').map((f: string) => f.trim()).filter(Boolean)
-      : [];
-    const reason = typeof (item as any).reason === 'string' ? (item as any).reason.trim() : undefined;
-    if (header) {
-      res.push({ header, candidateFields, reason });
-    }
-  }
-  return res;
-}
-
 function sanitizeExtractedRowsArray(
   candidateArray: any[],
-  schemaFields: Array<{ key: string; required?: boolean }>
+  schemaFields: Array<{ key: string }>
 ): Record<string, any>[] {
   const allowedKeys = new Set(
     Array.isArray(schemaFields) && schemaFields.length > 0
       ? schemaFields.map((f) => String(f.key))
       : []
   );
-  const requiredKeys = Array.isArray(schemaFields)
-    ? schemaFields.filter((f) => f.required).map((f) => String(f.key))
-    : [];
 
   const validRows: Record<string, any>[] = [];
   for (const item of candidateArray) {
@@ -563,7 +518,6 @@ function sanitizeExtractedRowsArray(
       if (val === undefined || val === null) {
         cleanRow[key] = '';
       } else if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-        // Collapse internal multiline linebreaks inside a single cell without splitting on punctuation
         const strVal = String(val).replace(/\s*\r?\n\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
         cleanRow[key] = strVal;
         if (strVal !== '') hasNonEmptyField = true;
@@ -572,7 +526,6 @@ function sanitizeExtractedRowsArray(
       }
     }
 
-    // Preserve explicit uncertainFields array if the model flagged low-confidence cells
     const rawUncertain = Array.isArray(item._uncertainFields)
       ? item._uncertainFields
       : Array.isArray(item.uncertainFields)
@@ -585,30 +538,32 @@ function sanitizeExtractedRowsArray(
       cleanRow._uncertainFields = Array.from(new Set(cleanUncertain));
     }
 
-    const sourcePage = parsePositiveInt(item._sourcePage ?? item.sourcePage);
-    const sourceRowNumber = parsePositiveInt(item._sourceRowNumber ?? item.sourceRowNumber);
-    if (sourcePage !== undefined) {
-      cleanRow._sourcePage = sourcePage;
+    if (typeof item._sourcePage === 'number' && Number.isFinite(item._sourcePage)) {
+      cleanRow._sourcePage = item._sourcePage;
     }
-    if (sourceRowNumber !== undefined) {
-      cleanRow._sourceRowNumber = sourceRowNumber;
+    if (typeof item._sourceRowNumber === 'number' && Number.isFinite(item._sourceRowNumber)) {
+      cleanRow._sourceRowNumber = item._sourceRowNumber;
     }
-
-    const hasProvenance = sourcePage !== undefined && sourceRowNumber !== undefined;
-
-    // Zero silent row drops: if a row has valid provenance (e.g., an unreadable blurred table row),
-    // preserve it with empty fields and flag required/first fields in _uncertainFields.
-    if (!hasNonEmptyField && hasProvenance && (!cleanRow._uncertainFields || cleanRow._uncertainFields.length === 0)) {
-      const fallbackFlagKeys =
-        requiredKeys.length > 0
-          ? requiredKeys
-          : keysToProcess.filter((k) => !k.startsWith('_')).slice(0, 1);
-      if (fallbackFlagKeys.length > 0) {
-        cleanRow._uncertainFields = fallbackFlagKeys;
+    if (typeof item._sourceRegion === 'string' && item._sourceRegion.trim()) {
+      cleanRow._sourceRegion = item._sourceRegion.trim().slice(0, 64);
+    }
+    if (item._fieldConfidence && typeof item._fieldConfidence === 'object' && !Array.isArray(item._fieldConfidence)) {
+      const cleanConf: Record<string, string> = {};
+      for (const [k, v] of Object.entries(item._fieldConfidence)) {
+        if ((allowedKeys.size === 0 || allowedKeys.has(k)) && typeof v === 'string') {
+          const norm = v.trim().toLowerCase();
+          if (norm === 'high' || norm === 'medium' || norm === 'low') {
+            cleanConf[k] = norm;
+          }
+        }
+      }
+      if (Object.keys(cleanConf).length > 0) {
+        cleanRow._fieldConfidence = cleanConf;
       }
     }
+    cleanRow._extractionMethod = 'remote_ai';
 
-    if (hasNonEmptyField || hasProvenance || (cleanRow._uncertainFields && cleanRow._uncertainFields.length > 0)) {
+    if (hasNonEmptyField || (cleanRow._uncertainFields && cleanRow._uncertainFields.length > 0)) {
       validRows.push(cleanRow);
     }
   }
@@ -616,13 +571,9 @@ function sanitizeExtractedRowsArray(
   return validRows;
 }
 
-/**
- * Validates and cleans extracted vision rows against the allowed schema keys.
- * Preserves compatibility with direct array payloads and legacy test assertions.
- */
 export function validateExtractedRowsJson(
   rawJsonText: string,
-  schemaFields: Array<{ key: string; required?: boolean }>
+  schemaFields: Array<{ key: string }>
 ): { valid: boolean; rows: Record<string, any>[]; error?: string } {
   if (!rawJsonText || typeof rawJsonText !== 'string') {
     return { valid: false, rows: [], error: 'Réponse vide du modèle de vision.' };
@@ -652,6 +603,149 @@ export function validateExtractedRowsJson(
   return { valid: true, rows: sanitizeExtractedRowsArray(candidateArray, schemaFields) };
 }
 
+export interface StageAStructureResult {
+  valid: boolean;
+  tableFound: boolean;
+  detectedCategory: VisionCategory | null;
+  categoryMatchesHint: boolean;
+  categoryAmbiguous: boolean;
+  candidateCategories: VisionCategory[];
+  multipleTablesAmbiguous: boolean;
+  detectedHeaders: string[];
+  detectedColumnCount: number;
+  expectedRowCount: number;
+  scriptDirection: 'ltr' | 'rtl' | 'mixed';
+  hasRepeatedHeaders: boolean;
+  hasMergedCells: boolean;
+  hasEmptyCells: boolean;
+  ignoredNonTableElements: string[];
+  pageRowCounts: Array<{ pageIndex: number; rowCount: number }>;
+  noTableReason: string;
+  error?: string;
+}
+
+/**
+ * Validates Stage A structural recognition output (layout & structure only — no cell values).
+ */
+export function validateStageAStructureJson(
+  rawJsonText: string,
+  requestedCategory: VisionCategory | null
+): StageAStructureResult {
+  const emptyErr = (error: string): StageAStructureResult => ({
+    valid: false,
+    tableFound: false,
+    detectedCategory: requestedCategory,
+    categoryMatchesHint: true,
+    categoryAmbiguous: false,
+    candidateCategories: [],
+    multipleTablesAmbiguous: false,
+    detectedHeaders: [],
+    detectedColumnCount: 0,
+    expectedRowCount: 0,
+    scriptDirection: 'ltr',
+    hasRepeatedHeaders: false,
+    hasMergedCells: false,
+    hasEmptyCells: false,
+    ignoredNonTableElements: [],
+    pageRowCounts: [],
+    noTableReason: '',
+    error,
+  });
+
+  const parsed = parseRawJsonSafely(rawJsonText);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return emptyErr('Structure JSON Stage A invalide.');
+  }
+
+  const rawDetectedCat = typeof parsed.detectedCategory === 'string' ? parsed.detectedCategory.trim() : '';
+  const detectedCategory: VisionCategory | null = ALLOWED_CATEGORIES.has(rawDetectedCat)
+    ? (rawDetectedCat as VisionCategory)
+    : requestedCategory;
+
+  const candidateCategories: VisionCategory[] = Array.isArray(parsed.candidateCategories)
+    ? parsed.candidateCategories
+        .filter((c: any) => typeof c === 'string' && ALLOWED_CATEGORIES.has(c.trim()))
+        .map((c: string) => c.trim() as VisionCategory)
+    : [];
+
+  const detectedHeaders = Array.isArray(parsed.detectedHeaders)
+    ? parsed.detectedHeaders.filter((h: any) => typeof h === 'string').map((h: string) => h.trim()).filter(Boolean)
+    : [];
+
+  const detectedColumnCount =
+    typeof parsed.detectedColumnCount === 'number' && Number.isFinite(parsed.detectedColumnCount)
+      ? Math.max(0, Math.round(parsed.detectedColumnCount))
+      : detectedHeaders.length;
+
+  const expectedRowCount =
+    typeof parsed.expectedRowCount === 'number' && Number.isFinite(parsed.expectedRowCount)
+      ? Math.max(0, Math.round(parsed.expectedRowCount))
+      : typeof parsed.detectedRowCount === 'number' && Number.isFinite(parsed.detectedRowCount)
+      ? Math.max(0, Math.round(parsed.detectedRowCount))
+      : 0;
+
+  const scriptDirRaw = String(parsed.scriptDirection || '').toLowerCase();
+  const scriptDirection: 'ltr' | 'rtl' | 'mixed' =
+    scriptDirRaw === 'rtl' || scriptDirRaw === 'mixed' ? scriptDirRaw : 'ltr';
+
+  const pageRowCounts = Array.isArray(parsed.pageRowCounts)
+    ? parsed.pageRowCounts
+        .filter((p: any) => p && typeof p.pageIndex === 'number' && typeof p.rowCount === 'number')
+        .map((p: any) => ({
+          pageIndex: Math.max(1, Math.round(p.pageIndex)),
+          rowCount: Math.max(0, Math.round(p.rowCount)),
+        }))
+    : [];
+
+  const ignoredNonTableElements = Array.isArray(parsed.ignoredNonTableElements)
+    ? parsed.ignoredNonTableElements
+        .filter((x: any) => typeof x === 'string')
+        .map((x: string) => x.trim())
+        .filter(Boolean)
+        .slice(0, 20)
+    : [];
+
+  const tableFound = Boolean(parsed.tableFound);
+  const multipleTablesAmbiguous = Boolean(parsed.multipleTablesAmbiguous);
+  const categoryAmbiguous = Boolean(parsed.categoryAmbiguous);
+  const categoryMatchesHint =
+    requestedCategory === null
+      ? true
+      : typeof parsed.categoryMatchesHint === 'boolean'
+      ? parsed.categoryMatchesHint
+      : !detectedCategory || detectedCategory === requestedCategory;
+
+  const noTableReason = typeof parsed.noTableReason === 'string' ? parsed.noTableReason.trim() : '';
+
+  return {
+    valid: true,
+    tableFound,
+    detectedCategory,
+    categoryMatchesHint,
+    categoryAmbiguous,
+    candidateCategories,
+    multipleTablesAmbiguous,
+    detectedHeaders,
+    detectedColumnCount,
+    expectedRowCount,
+    scriptDirection,
+    hasRepeatedHeaders: Boolean(parsed.hasRepeatedHeaders),
+    hasMergedCells: Boolean(parsed.hasMergedCells),
+    hasEmptyCells: Boolean(parsed.hasEmptyCells),
+    ignoredNonTableElements,
+    pageRowCounts,
+    noTableReason:
+      noTableReason ||
+      (!tableFound
+        ? "Aucun tableau médical structuré n'a été détecté sur cette image."
+        : multipleTablesAmbiguous
+        ? 'Plusieurs tableaux distincts ont été détectés sur cette image.'
+        : categoryAmbiguous && !detectedCategory
+        ? 'La catégorie du tableau est ambiguë et nécessite votre confirmation.'
+        : ''),
+  };
+}
+
 export interface VisionEnvelopeValidationResult {
   valid: boolean;
   tableFound: boolean;
@@ -663,23 +757,16 @@ export interface VisionEnvelopeValidationResult {
   detectedHeaders: string[];
   detectedColumnCount: number;
   detectedRowCount: number;
-  observedDataRowCount: number | null;
-  pageRowCounts: PageRowCount[];
-  tablesPerPage: Array<{ page: number; tableCount: number }>;
-  ambiguousColumns: AmbiguousColumnNote[];
   scriptDirection: 'ltr' | 'rtl' | 'mixed';
   noTableReason: string;
   rows: Record<string, any>[];
   error?: string;
 }
 
-/**
- * Validates the structured Stage A + Stage B JSON envelope returned by the multimodal Gemini model.
- */
 export function validateVisionExtractionEnvelope(
   rawJsonText: string,
   requestedCategory: VisionCategory | null,
-  schemaOverride?: Array<{ key: string; required?: boolean }>
+  schemaOverride?: Array<{ key: string }>
 ): VisionEnvelopeValidationResult {
   const emptyError = (error: string): VisionEnvelopeValidationResult => ({
     valid: false,
@@ -692,10 +779,6 @@ export function validateVisionExtractionEnvelope(
     detectedHeaders: [],
     detectedColumnCount: 0,
     detectedRowCount: 0,
-    observedDataRowCount: null,
-    pageRowCounts: [],
-    tablesPerPage: [],
-    ambiguousColumns: [],
     scriptDirection: 'ltr',
     noTableReason: '',
     rows: [],
@@ -707,7 +790,6 @@ export function validateVisionExtractionEnvelope(
     return emptyError('Format JSON retourné invalide.');
   }
 
-  // Fallback compatibility if Gemini returned a direct array
   if (Array.isArray(parsed)) {
     const fallbackCat = requestedCategory || 'patients';
     const fields =
@@ -726,10 +808,6 @@ export function validateVisionExtractionEnvelope(
       detectedHeaders: [],
       detectedColumnCount: fields.length,
       detectedRowCount: rows.length,
-      observedDataRowCount: rows.length,
-      pageRowCounts: [],
-      tablesPerPage: [],
-      ambiguousColumns: [],
       scriptDirection: 'ltr',
       noTableReason: rows.length === 0 ? 'Aucun tableau médical structuré détecté.' : '',
       rows,
@@ -774,18 +852,6 @@ export function validateVisionExtractionEnvelope(
       ? Math.max(0, parsed.detectedColumnCount)
       : detectedHeaders.length;
 
-  const pageRowCounts = sanitizePageRowCounts(parsed.pageRowCounts);
-  const tablesPerPage = Array.isArray(parsed.tablesPerPage)
-    ? parsed.tablesPerPage
-        .filter((t: any) => t && typeof t === 'object')
-        .map((t: any) => ({
-          page: parsePositiveInt(t.page) ?? 1,
-          tableCount: parseNonNegativeInt(t.tableCount ?? t.tables) ?? 1,
-        }))
-    : [];
-  const ambiguousColumns = sanitizeAmbiguousColumns(parsed.ambiguousColumns);
-  const observedDataRowCount = parseNonNegativeInt(parsed.observedDataRowCount ?? parsed.detectedRowCount);
-
   const scriptDirRaw = String(parsed.scriptDirection || '').toLowerCase();
   const scriptDirection: 'ltr' | 'rtl' | 'mixed' =
     scriptDirRaw === 'rtl' || scriptDirRaw === 'mixed' ? scriptDirRaw : 'ltr';
@@ -804,10 +870,6 @@ export function validateVisionExtractionEnvelope(
       detectedHeaders,
       detectedColumnCount,
       detectedRowCount: 0,
-      observedDataRowCount: 0,
-      pageRowCounts,
-      tablesPerPage,
-      ambiguousColumns,
       scriptDirection,
       noTableReason:
         noTableReason ||
@@ -843,10 +905,6 @@ export function validateVisionExtractionEnvelope(
       detectedHeaders,
       detectedColumnCount,
       detectedRowCount: 0,
-      observedDataRowCount,
-      pageRowCounts,
-      tablesPerPage,
-      ambiguousColumns,
       scriptDirection,
       noTableReason:
         noTableReason || 'Impossible de déterminer avec certitude la catégorie médicale de ce tableau.',
@@ -876,10 +934,6 @@ export function validateVisionExtractionEnvelope(
     detectedHeaders,
     detectedColumnCount,
     detectedRowCount,
-    observedDataRowCount,
-    pageRowCounts,
-    tablesPerPage,
-    ambiguousColumns,
     scriptDirection,
     noTableReason:
       sanitizedRows.length === 0
@@ -889,33 +943,21 @@ export function validateVisionExtractionEnvelope(
   };
 }
 
-export interface VerificationResponseValidationResult {
+export function validateVerificationResponseJson(
+  rawJsonText: string,
+  schemaFields: Array<{ key: string }>
+): {
   valid: boolean;
   verified: boolean;
-  observedDataRowCount: number | null;
-  pageRowCounts: PageRowCount[];
-  sourceRowManifest: SourceRowManifestEntry[];
   discrepanciesFound: string[];
   correctionsApplied: string[];
   rows: Record<string, any>[];
-}
-
-/**
- * Validates Stage C independent verification pass JSON output.
- * CRITICAL: verified is ONLY true when parsed.verified === true explicitly.
- */
-export function validateVerificationResponseJson(
-  rawJsonText: string,
-  schemaFields: Array<{ key: string; required?: boolean }>
-): VerificationResponseValidationResult {
+} {
   const parsed = parseRawJsonSafely(rawJsonText);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return {
       valid: false,
       verified: false,
-      observedDataRowCount: null,
-      pageRowCounts: [],
-      sourceRowManifest: [],
       discrepanciesFound: [],
       correctionsApplied: [],
       rows: [],
@@ -932,9 +974,6 @@ export function validateVerificationResponseJson(
     return {
       valid: false,
       verified: false,
-      observedDataRowCount: null,
-      pageRowCounts: [],
-      sourceRowManifest: [],
       discrepanciesFound: [],
       correctionsApplied: [],
       rows: [],
@@ -949,430 +988,261 @@ export function validateVerificationResponseJson(
     ? parsed.correctionsApplied.filter((s: any) => typeof s === 'string').map((s: string) => s.trim()).filter(Boolean)
     : [];
 
-  const observedDataRowCount = parseNonNegativeInt(parsed.observedDataRowCount);
-  const pageRowCounts = sanitizePageRowCounts(parsed.pageRowCounts);
-  const sourceRowManifest = sanitizeSourceRowManifest(parsed.sourceRowManifest);
-
   return {
     valid: true,
-    verified: parsed.verified === true,
-    observedDataRowCount,
-    pageRowCounts,
-    sourceRowManifest,
+    verified: typeof parsed.verified === 'boolean' ? parsed.verified : false,
     discrepanciesFound,
     correctionsApplied,
     rows,
   };
 }
 
-export interface StageCReconciliationResult {
-  accepted: boolean;
-  verified: boolean;
-  rows: Record<string, any>[];
-  observedDataRowCount: number | null;
-  pageRowCounts: PageRowCount[];
-  sourceRowManifest: SourceRowManifestEntry[];
-  rowCountDiscrepancy: boolean;
-  affectedPages: number[];
-  discrepanciesFound: string[];
-  correctionsApplied: string[];
-  manualReviewRequired: boolean;
+function buildRowContentFingerprint(row: Record<string, any>): string {
+  const pairs = Object.keys(row)
+    .filter((k) => !k.startsWith('_'))
+    .sort()
+    .map((k) => `${k}:${String(row[k] ?? '').trim().toLowerCase()}`);
+  return pairs.join('|');
 }
 
 /**
- * Rigorously reconciles Stage C verification output against Stage B provisional rows and image provenance.
- * Rejects silent Stage C truncation, provenance corruption, count mismatches, or verified=false overwrites.
+ * Safe reconciliation between Stage B rows and Stage C verified rows.
+ * - Rejects silent row drops (unless explicitly justified as overlap/header cleanup in correctionsApplied).
+ * - Rejects accidental duplicate provenance insertions.
+ * - Falls back to Stage B rows with verified=false whenever Stage C output is unsafe.
  */
-export function reconcileStageCVerification(
-  stageBRows: Record<string, any>[],
-  stageC: VerificationResponseValidationResult,
-  stageBObservedCount: number | null = null,
-  stageBPageRowCounts: PageRowCount[] = []
-): StageCReconciliationResult {
+export function reconcileStageBAndStageC(params: {
+  stageBRows: Record<string, any>[];
+  stageC: {
+    valid: boolean;
+    verified: boolean;
+    discrepanciesFound: string[];
+    correctionsApplied: string[];
+    rows: Record<string, any>[];
+  };
+  expectedRowCount?: number;
+}): {
+  rows: Record<string, any>[];
+  verified: boolean;
+  reconciliationSafe: boolean;
+  discrepanciesFound: string[];
+  correctionsApplied: string[];
+} {
+  const { stageBRows, stageC, expectedRowCount } = params;
   const discrepancies = [...stageC.discrepanciesFound];
-  const affectedPagesSet = new Set<number>();
+  const corrections = [...stageC.correctionsApplied];
 
-  // 1. Must be valid JSON with at least 1 row and explicit verified === true
   if (!stageC.valid || stageC.rows.length === 0) {
+    discrepancies.push(
+      'La passe de vérification (Stage C) est invalide ou vide ; les lignes Stage B ont été conservées pour revue manuelle.'
+    );
     return {
-      accepted: false,
-      verified: false,
       rows: stageBRows,
-      observedDataRowCount: stageC.observedDataRowCount ?? stageBObservedCount,
-      pageRowCounts: stageC.pageRowCounts.length > 0 ? stageC.pageRowCounts : stageBPageRowCounts,
-      sourceRowManifest: stageC.sourceRowManifest,
-      rowCountDiscrepancy: stageC.valid && stageC.rows.length !== stageBRows.length,
-      affectedPages: [],
-      discrepanciesFound:
-        discrepancies.length > 0
-          ? discrepancies
-          : ['La vérification secondaire a retourné un résultat invalide ou vide ; lignes Stage B conservées pour révision manuelle.'],
-      correctionsApplied: [],
-      manualReviewRequired: true,
+      verified: false,
+      reconciliationSafe: false,
+      discrepanciesFound: discrepancies,
+      correctionsApplied: corrections,
     };
   }
 
-  const effectiveObserved = stageC.observedDataRowCount ?? stageBObservedCount;
-  const effectivePageRowCounts =
-    stageC.pageRowCounts.length > 0 ? stageC.pageRowCounts : stageBPageRowCounts;
-
-  let rowCountDiscrepancy = false;
-
-  // 2. Check observedDataRowCount vs Stage C row count
-  if (effectiveObserved !== null && effectiveObserved !== stageC.rows.length) {
-    rowCountDiscrepancy = true;
+  // Check for silent row drops compared to Stage B
+  const mentionsDropJustification = corrections.some((c) =>
+    /doublon|duplicate|chevauchement|overlap|en-tête|header|total|footer|signature|fausse ligne|non-table/i.test(c)
+  );
+  if (stageC.rows.length < stageBRows.length && !mentionsDropJustification) {
     discrepancies.push(
-      `Écart du nombre de lignes : ${effectiveObserved} ligne(s) observée(s) sur les images contre ${stageC.rows.length} ligne(s) dans la vérification.`
+      `Stage C a réduit le nombre de lignes (${stageBRows.length} → ${stageC.rows.length}) sans justification ; les lignes Stage B ont été conservées.`
+    );
+    return {
+      rows: stageBRows,
+      verified: false,
+      reconciliationSafe: false,
+      discrepanciesFound: discrepancies,
+      correctionsApplied: corrections,
+    };
+  }
+
+  // Check for severe unexplained row drop (> 50% removed even with justification)
+  if (stageBRows.length >= 4 && stageC.rows.length < Math.ceil(stageBRows.length * 0.5)) {
+    discrepancies.push(
+      `Réduction excessive détectée entre Stage B (${stageBRows.length}) et Stage C (${stageC.rows.length}) ; les lignes Stage B ont été conservées.`
+    );
+    return {
+      rows: stageBRows,
+      verified: false,
+      reconciliationSafe: false,
+      discrepanciesFound: discrepancies,
+      correctionsApplied: corrections,
+    };
+  }
+
+  // Reject unverified duplicate provenance + identical content introduced by Stage C
+  const seenProv = new Set<string>();
+  const stageCProvDupes: string[] = [];
+  for (const row of stageC.rows) {
+    const p = row._sourcePage ?? '';
+    const r = row._sourceRowNumber ?? '';
+    const fp = buildRowContentFingerprint(row);
+    const key = `${p}:${r}:${fp}`;
+    if (p !== '' && r !== '' && seenProv.has(key)) {
+      stageCProvDupes.push(`page ${p} ligne ${r}`);
+    } else if (p !== '' && r !== '') {
+      seenProv.add(key);
+    }
+  }
+  if (stageCProvDupes.length > 0) {
+    discrepancies.push(
+      `Doublon de provenance détecté dans Stage C (${stageCProvDupes.slice(0, 3).join(', ')}) ; les lignes Stage B ont été conservées.`
+    );
+    return {
+      rows: stageBRows,
+      verified: false,
+      reconciliationSafe: false,
+      discrepanciesFound: discrepancies,
+      correctionsApplied: corrections,
+    };
+  }
+
+  // Carry over provenance from Stage B if Stage C omitted it on positional match
+  const mergedRows = stageC.rows.map((cRow, idx) => {
+    const bRow = stageBRows[idx];
+    if (!bRow) return cRow;
+    return {
+      ...cRow,
+      _sourcePage: cRow._sourcePage ?? bRow._sourcePage,
+      _sourceRowNumber: cRow._sourceRowNumber ?? bRow._sourceRowNumber,
+      _sourceRegion: cRow._sourceRegion ?? bRow._sourceRegion,
+      _fieldConfidence: cRow._fieldConfidence ?? bRow._fieldConfidence,
+      _extractionMethod: 'remote_ai',
+    };
+  });
+
+  // Never claim verified if expectedRowCount disagrees with final row count
+  let verified = Boolean(stageC.verified);
+  if (typeof expectedRowCount === 'number' && expectedRowCount > 0 && expectedRowCount !== mergedRows.length) {
+    verified = false;
+    discrepancies.push(
+      `Écart de comptage entre la reconnaissance de structure (Stage A: ${expectedRowCount}) et le résultat final (${mergedRows.length}). Vérification manuelle requise.`
     );
   }
 
-  // 3. Check pageRowCounts reconciliation against extracted rows per _sourcePage
-  if (effectivePageRowCounts.length > 0) {
-    const sumPageRows = effectivePageRowCounts.reduce((acc, p) => acc + p.dataRows, 0);
-    if (sumPageRows !== stageC.rows.length) {
-      rowCountDiscrepancy = true;
-      discrepancies.push(
-        `La somme des lignes par page (${sumPageRows}) ne correspond pas aux ${stageC.rows.length} ligne(s) vérifiée(s).`
-      );
-    }
-    const rowsByPage = new Map<number, number>();
-    for (const r of stageC.rows) {
-      if (typeof r._sourcePage === 'number') {
-        rowsByPage.set(r._sourcePage, (rowsByPage.get(r._sourcePage) || 0) + 1);
-      }
-    }
-    if (rowsByPage.size > 0) {
-      for (const pc of effectivePageRowCounts) {
-        const extractedOnPage = rowsByPage.get(pc.page) || 0;
-        if (extractedOnPage !== pc.dataRows) {
-          rowCountDiscrepancy = true;
-          affectedPagesSet.add(pc.page);
-          discrepancies.push(
-            `Page ${pc.page} : ${pc.dataRows} ligne(s) observée(s) contre ${extractedOnPage} extraite(s).`
-          );
-        }
-      }
-    }
+  return {
+    rows: mergedRows,
+    verified,
+    reconciliationSafe: true,
+    discrepanciesFound: discrepancies,
+    correctionsApplied: corrections,
+  };
+}
+
+interface ValidatedImagePayload {
+  base64: string;
+  mimeType: string;
+  pageIndex: number;
+  isCrop: boolean;
+  regionId: string;
+  cropBounds?: { x: number; y: number; width: number; height: number };
+}
+
+function validateImagesPayload(
+  images: unknown
+): { ok: true; items: ValidatedImagePayload[]; fullPageCount: number; cropCount: number; totalBase64Bytes: number } | { ok: false; status: number; code: string; error: string } {
+  if (!Array.isArray(images) || images.length === 0) {
+    return { ok: false, status: 400, code: 'NO_IMAGES', error: 'Aucune image fournie.' };
+  }
+  if (images.length > WORKER_LIMITS.MAX_IMAGES_COUNT) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'TOO_MANY_IMAGES',
+      error: `Nombre maximal d'images dépassé (maximum ${WORKER_LIMITS.MAX_IMAGES_COUNT} entrées par lot).`,
+    };
   }
 
-  // 4. Check sourceRowManifest consistency & duplicate provenance coordinates
-  if (stageC.sourceRowManifest.length > 0) {
-    if (stageC.sourceRowManifest.length !== stageC.rows.length) {
-      rowCountDiscrepancy = true;
-      discrepancies.push(
-        `Le manifeste source (${stageC.sourceRowManifest.length} entrée(s)) diffère du nombre de lignes vérifiées (${stageC.rows.length}).`
-      );
-    }
-    const seenManifestCoords = new Set<string>();
-    for (const entry of stageC.sourceRowManifest) {
-      const coord = `${entry.page}:${entry.row}`;
-      if (seenManifestCoords.has(coord)) {
-        rowCountDiscrepancy = true;
-        affectedPagesSet.add(entry.page);
-        discrepancies.push(`Coordonnée dupliquée dans le manifeste source (page ${entry.page}, ligne ${entry.row}).`);
-      }
-      seenManifestCoords.add(coord);
-    }
-  }
+  const items: ValidatedImagePayload[] = [];
+  let totalBase64Bytes = 0;
+  let fullPageCount = 0;
+  let cropCount = 0;
 
-  // Check duplicate (_sourcePage, _sourceRowNumber) coordinates inside Stage C rows
-  const stageCCoords = new Set<string>();
-  for (const r of stageC.rows) {
-    if (typeof r._sourcePage === 'number' && typeof r._sourceRowNumber === 'number') {
-      const coord = `${r._sourcePage}:${r._sourceRowNumber}`;
-      if (stageCCoords.has(coord)) {
-        rowCountDiscrepancy = true;
-        affectedPagesSet.add(r._sourcePage);
-        discrepancies.push(`Ligne source dupliquée détectée après vérification (page ${r._sourcePage}, ligne ${r._sourceRowNumber}).`);
-      }
-      stageCCoords.add(coord);
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i] as any;
+    if (!img || typeof img.base64 !== 'string' || !img.base64.trim()) {
+      return { ok: false, status: 400, code: 'INVALID_IMAGE_DATA', error: 'Données image base64 manquantes ou invalides.' };
     }
-  }
-
-  // 5. Check unexplained row count change between Stage B and Stage C
-  if (stageC.rows.length !== stageBRows.length) {
-    const hasExplicitRemovalExplanation =
-      stageC.correctionsApplied.length > 0 || stageC.discrepanciesFound.length > 0;
-    const observedMatchesStageC = effectiveObserved !== null && effectiveObserved === stageC.rows.length;
-    if (!stageC.verified || !hasExplicitRemovalExplanation || (effectiveObserved !== null && !observedMatchesStageC)) {
-      rowCountDiscrepancy = true;
-      for (const r of stageBRows) {
-        if (typeof r._sourcePage === 'number') affectedPagesSet.add(r._sourcePage);
-      }
-      discrepancies.push(
-        `Modification inexpliquée du nombre de lignes entre Stage B (${stageBRows.length}) et Stage C (${stageC.rows.length}).`
-      );
+    const mimeType = String(img.type || 'image/png').trim().toLowerCase();
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_MIME_TYPE',
+        error: `Format d'image non supporté (${mimeType}). Formats acceptés : PNG, JPEG, WEBP.`,
+      };
     }
-  }
+    if (img.base64.length > WORKER_LIMITS.MAX_SINGLE_IMAGE_BASE64_LENGTH) {
+      return {
+        ok: false,
+        status: 413,
+        code: 'IMAGE_TOO_LARGE',
+        error: "L'une des images dépasse la taille maximale autorisée (10 Mo).",
+      };
+    }
+    totalBase64Bytes += img.base64.length;
 
-  // 6. Check provenance consistency when Stage B rows carried provenance
-  const stageBHasProvenance = stageBRows.some((r) => typeof r._sourcePage === 'number' && typeof r._sourceRowNumber === 'number');
-  const stageCHasProvenance = stageC.rows.some((r) => typeof r._sourcePage === 'number' && typeof r._sourceRowNumber === 'number');
-  if (stageBHasProvenance && !stageCHasProvenance && stageC.rows.length === stageBRows.length) {
-    // Re-attach preserved provenance if 1:1 row correspondence holds cleanly
-    stageC.rows.forEach((r, idx) => {
-      if (r._sourcePage === undefined && stageBRows[idx]?._sourcePage !== undefined) {
-        r._sourcePage = stageBRows[idx]._sourcePage;
+    const isCrop = Boolean(img.isCrop);
+    if (isCrop) cropCount++;
+    else fullPageCount++;
+
+    const rawPageIndex = typeof img.pageIndex === 'number' && Number.isFinite(img.pageIndex) ? Math.max(1, Math.round(img.pageIndex)) : fullPageCount || i + 1;
+    const regionId = typeof img.regionId === 'string' && img.regionId.trim()
+      ? img.regionId.trim().slice(0, 64)
+      : isCrop
+      ? `page-${rawPageIndex}-crop`
+      : `page-${rawPageIndex}-full`;
+
+    let cropBounds: ValidatedImagePayload['cropBounds'];
+    if (img.cropBounds && typeof img.cropBounds === 'object') {
+      const { x, y, width, height } = img.cropBounds;
+      if ([x, y, width, height].every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1)) {
+        cropBounds = { x, y, width, height };
       }
-      if (r._sourceRowNumber === undefined && stageBRows[idx]?._sourceRowNumber !== undefined) {
-        r._sourceRowNumber = stageBRows[idx]._sourceRowNumber;
-      }
+    }
+
+    items.push({
+      base64: img.base64,
+      mimeType,
+      pageIndex: rawPageIndex,
+      isCrop,
+      regionId,
+      cropBounds,
     });
-  } else if (stageBHasProvenance && !stageCHasProvenance && stageC.rows.length !== stageBRows.length) {
-    rowCountDiscrepancy = true;
-    discrepancies.push('La provenance (_sourcePage / _sourceRowNumber) a été perdue lors de la passe de vérification.');
   }
 
-  // Reject Stage C rewrite when not verified OR when rowCountDiscrepancy was detected:
-  // Preserve Stage B provisional rows so no rows are silently deleted/corrupted.
-  if (!stageC.verified || rowCountDiscrepancy) {
-    const observedFinal =
-      effectiveObserved !== null
-        ? effectiveObserved
-        : Math.max(stageBRows.length, stageC.rows.length);
-
-    if (observedFinal !== stageBRows.length) {
-      rowCountDiscrepancy = true;
-    }
-
+  if (totalBase64Bytes > WORKER_LIMITS.MAX_TOTAL_IMAGES_BASE64_LENGTH) {
     return {
-      accepted: false,
-      verified: false,
-      rows: stageBRows,
-      observedDataRowCount: observedFinal,
-      pageRowCounts: effectivePageRowCounts,
-      sourceRowManifest: stageC.sourceRowManifest,
-      rowCountDiscrepancy,
-      affectedPages: Array.from(affectedPagesSet).sort((a, b) => a - b),
-      discrepanciesFound: Array.from(new Set(discrepancies)),
-      correctionsApplied: [],
-      manualReviewRequired: true,
+      ok: false,
+      status: 413,
+      code: 'PAYLOAD_TOO_LARGE',
+      error: 'La taille totale des images dépasse la limite maximale autorisée (20 Mo).',
     };
   }
 
-  return {
-    accepted: true,
-    verified: true,
-    rows: stageC.rows,
-    observedDataRowCount: effectiveObserved ?? stageC.rows.length,
-    pageRowCounts: effectivePageRowCounts,
-    sourceRowManifest: stageC.sourceRowManifest,
-    rowCountDiscrepancy: false,
-    affectedPages: [],
-    discrepanciesFound: Array.from(new Set(discrepancies)),
-    correctionsApplied: stageC.correctionsApplied,
-    manualReviewRequired: false,
-  };
+  return { ok: true, items, fullPageCount, cropCount, totalBase64Bytes };
 }
 
-export interface StageAColumnMapping {
-  header: string;
-  mappedFieldKey: string;
-  columnIndex?: number;
-  confidence?: string;
-}
-
-export interface StageATableRegion {
-  page: number;
-  tableCount: number;
-  headerSummary?: string;
-  dataRowCount: number;
-  hasTotalsOrFootersBelow?: boolean;
-}
-
-export interface StageAStructureResult {
-  valid: boolean;
-  tableFound: boolean;
-  detectedCategory: VisionCategory | null;
-  categoryMatchesHint: boolean;
-  categoryAmbiguous: boolean;
-  candidateCategories: VisionCategory[];
-  multipleTablesAmbiguous: boolean;
-  detectedHeaders: string[];
-  detectedColumnCount: number;
-  observedDataRowCount: number | null;
-  pageRowCounts: PageRowCount[];
-  tablesPerPage: Array<{ page: number; tableCount: number }>;
-  columnMappings: StageAColumnMapping[];
-  tableRegions: StageATableRegion[];
-  ambiguousColumns: AmbiguousColumnNote[];
-  scriptDirection: 'ltr' | 'rtl' | 'mixed';
-  noTableReason: string;
-  error?: string;
-}
-
-export function normalizeGeminiMimeType(rawMime?: unknown): 'image/png' | 'image/jpeg' | 'image/webp' {
-  const clean = String(rawMime || 'image/png').trim().toLowerCase();
-  if (clean === 'image/jpeg' || clean === 'image/jpg') return 'image/jpeg';
-  if (clean === 'image/webp') return 'image/webp';
-  return 'image/png';
-}
-
-export function stripBase64DataUrlPrefix(rawBase64: string): string {
-  const trimmed = rawBase64.trim();
-  const commaIdx = trimmed.indexOf(',');
-  if (trimmed.startsWith('data:') && commaIdx !== -1) {
-    return trimmed.slice(commaIdx + 1).trim();
+function buildLabeledImageBlocks(items: ValidatedImagePayload[]): InteractionsContentBlock[] {
+  const blocks: InteractionsContentBlock[] = [];
+  for (const item of items) {
+    const label = item.isCrop
+      ? `[Image — Page ${item.pageIndex}, Zoom/Crop région "${item.regionId}"${
+          item.cropBounds
+            ? ` (y: ${Math.round(item.cropBounds.y * 100)}%-${Math.round((item.cropBounds.y + item.cropBounds.height) * 100)}%)`
+            : ''
+        } — utilisez ce zoom pour lire les petits caractères et réconciliez tout chevauchement avec la page complète]`
+      : `[Image — Page ${item.pageIndex} (vue complète, région "${item.regionId}")]`;
+    blocks.push({ type: 'text', text: label });
+    blocks.push({ type: 'image', mime_type: item.mimeType, data: item.base64 });
   }
-  return trimmed;
-}
-
-export function validateStageAStructureEnvelope(
-  rawJsonText: string,
-  requestedCategory: VisionCategory | null
-): StageAStructureResult {
-  const parsed = parseRawJsonSafely(rawJsonText);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return {
-      valid: false,
-      tableFound: false,
-      detectedCategory: requestedCategory,
-      categoryMatchesHint: true,
-      categoryAmbiguous: false,
-      candidateCategories: [],
-      multipleTablesAmbiguous: false,
-      detectedHeaders: [],
-      detectedColumnCount: 0,
-      observedDataRowCount: null,
-      pageRowCounts: [],
-      tablesPerPage: [],
-      columnMappings: [],
-      tableRegions: [],
-      ambiguousColumns: [],
-      scriptDirection: 'ltr',
-      noTableReason: '',
-      error: 'Structure JSON de Stage A invalide.',
-    };
-  }
-
-  const rawDetectedCat = typeof parsed.detectedCategory === 'string' ? parsed.detectedCategory.trim() : '';
-  const detectedCategory: VisionCategory | null = ALLOWED_CATEGORIES.has(rawDetectedCat)
-    ? (rawDetectedCat as VisionCategory)
-    : requestedCategory;
-  const candidateCategories: VisionCategory[] = Array.isArray(parsed.candidateCategories)
-    ? parsed.candidateCategories
-        .filter((c: any) => typeof c === 'string' && ALLOWED_CATEGORIES.has(c.trim()))
-        .map((c: string) => c.trim() as VisionCategory)
-    : [];
-
-  const detectedHeaders = Array.isArray(parsed.detectedHeaders)
-    ? parsed.detectedHeaders.filter((h: any) => typeof h === 'string').map((h: string) => h.trim()).filter(Boolean)
-    : [];
-
-  const columnMappings: StageAColumnMapping[] = Array.isArray(parsed.columnMappings)
-    ? parsed.columnMappings
-        .filter((m: any) => m && typeof m === 'object' && typeof m.header === 'string' && typeof m.mappedFieldKey === 'string')
-        .map((m: any, idx: number) => ({
-          header: m.header.trim(),
-          mappedFieldKey: m.mappedFieldKey.trim(),
-          columnIndex: typeof m.columnIndex === 'number' ? m.columnIndex : idx + 1,
-          confidence: typeof m.confidence === 'string' ? m.confidence.trim() : undefined,
-        }))
-    : [];
-
-  const tableRegions: StageATableRegion[] = Array.isArray(parsed.tableRegions)
-    ? parsed.tableRegions
-        .filter((r: any) => r && typeof r === 'object')
-        .map((r: any) => ({
-          page: parsePositiveInt(r.page) ?? 1,
-          tableCount: parseNonNegativeInt(r.tableCount) ?? 1,
-          headerSummary: typeof r.headerSummary === 'string' ? r.headerSummary.trim() : undefined,
-          dataRowCount: parseNonNegativeInt(r.dataRowCount) ?? 0,
-          hasTotalsOrFootersBelow: Boolean(r.hasTotalsOrFootersBelow),
-        }))
-    : [];
-
-  const scriptDirRaw = String(parsed.scriptDirection || '').toLowerCase();
-  const scriptDirection: 'ltr' | 'rtl' | 'mixed' =
-    scriptDirRaw === 'rtl' || scriptDirRaw === 'mixed' ? scriptDirRaw : 'ltr';
-
-  return {
-    valid: true,
-    tableFound: typeof parsed.tableFound === 'boolean' ? parsed.tableFound : detectedHeaders.length > 0,
-    detectedCategory,
-    categoryMatchesHint:
-      requestedCategory === null
-        ? true
-        : typeof parsed.categoryMatchesHint === 'boolean'
-        ? parsed.categoryMatchesHint
-        : !detectedCategory || detectedCategory === requestedCategory,
-    categoryAmbiguous: Boolean(parsed.categoryAmbiguous),
-    candidateCategories,
-    multipleTablesAmbiguous: Boolean(parsed.multipleTablesAmbiguous),
-    detectedHeaders,
-    detectedColumnCount:
-      typeof parsed.detectedColumnCount === 'number' && Number.isFinite(parsed.detectedColumnCount)
-        ? Math.max(0, parsed.detectedColumnCount)
-        : detectedHeaders.length,
-    observedDataRowCount: parseNonNegativeInt(parsed.observedDataRowCount ?? parsed.detectedRowCount),
-    pageRowCounts: sanitizePageRowCounts(parsed.pageRowCounts),
-    tablesPerPage: Array.isArray(parsed.tablesPerPage)
-      ? parsed.tablesPerPage
-          .filter((t: any) => t && typeof t === 'object')
-          .map((t: any) => ({
-            page: parsePositiveInt(t.page) ?? 1,
-            tableCount: parseNonNegativeInt(t.tableCount ?? t.tables) ?? 1,
-          }))
-      : [],
-    columnMappings,
-    tableRegions,
-    ambiguousColumns: sanitizeAmbiguousColumns(parsed.ambiguousColumns),
-    scriptDirection,
-    noTableReason: typeof parsed.noTableReason === 'string' ? parsed.noTableReason.trim() : '',
-  };
-}
-
-export function buildStrictTableProtocolPrompt(): string {
-  return `STRICT TABLE IMAGE ANALYSIS PROTOCOL (MANDATORY RULES 1 TO 10):
-RULE 1 — GENUINE TABLE DETECTION:
-- Inspect the entire image visually first. Determine whether a genuine structured data table is actually present.
-- If there is NO real structured data table (blank page, severely unreadable photo, narrative letter, single prose report, prescription without structured list): return "tableFound": false, "rows": [], "observedDataRowCount": 0, and explain clearly in "noTableReason". NEVER invent or hallucinate rows.
-
-RULE 2 — EXCLUSION OF SURROUNDING NON-TABLE TEXT:
-- Extract ONLY records inside the actual data table body.
-- Strictly ignore clinic headers, cabinet names, doctor details, logos, phone numbers outside the table, document titles, explanatory notes/paragraphs, summary boxes, statistics boxes ("Total", "Hommes/Femmes", "المجموع"), page numbers ("Page 1/2"), stamps, cachets, and signatures.
-- Never include header rows, repeated page headers, subtotals, totals, or footers inside "rows", "observedDataRowCount", or "pageRowCounts".
-
-RULE 3 — MULTILINGUAL AND MULTI-SCRIPT ACCURACY (FR / AR / EN / MIXED):
-- Support French, Arabic, English, and mixed bilingual tables.
-- Respect LTR (French/English) and RTL (Arabic) visual column alignment.
-- Convert Eastern Arabic-Indic numerals (٠١٢٣٤٥٦٧٨٩) to Western digits (0123456789) inside dates, times, phone numbers, ages, and monetary/numerical fields.
-- Preserve Arabic and French medical text faithfully in its original language. NEVER translate names, motifs, diagnoses, medications, or observations.
-
-RULE 4 — EXACT COLUMN MAPPING BY SEMANTIC HEADER MEANING:
-- Identify every column by the actual semantic meaning of its visual header, NEVER assuming a fixed column order.
-- Handle rearranged columns, abbreviated headers, multilingual synonyms, and extra decorative index columns ("N°", "رقم", "#") which indicate row order only and must NEVER be placed into "patientReference", "reference", or "patientName".
-- If any column header is genuinely ambiguous between target schema fields, record it in "ambiguousColumns": [{"header": "...", "candidateFields": ["..."], "reason": "..."}].
-
-RULE 5 — EMPTY CELL PRESERVATION (ZERO COLUMN SHIFTING):
-- Check visual column grid borders and vertical alignment carefully.
-- When a cell is blank or contains only "-" or "/" placeholder, output "" for that column and NEVER shift subsequent cells left or right into the wrong column.
-
-RULE 6 — MULTI-LINE AND MERGED CELL PRESERVATION:
-- When a cell wraps onto 2+ visual lines inside the same table row (e.g., long Motif, Diagnostic, Examen clinique, Traitement, Observations, Recommandations), concatenate all wrapped lines with a single space inside that same cell. NEVER split wrapped text into phantom extra rows.
-
-RULE 7 — PUNCTUATION PRESERVATION:
-- NEVER split or truncate a cell on ":", ".", "/", "-", ",", or "()". Keep expressions such as "Douleurs thoraciques : depuis 3 jours", "TA: 12/8", "09:30", "12/05/2026", "0550-12-34-56", "1g/125mg", "1 500,50 DA", "Syndrome bronchique (aigu)" intact inside their exact column.
-
-RULE 8 — CATEGORY-SPECIFIC SCHEMAS AND FIELD RULES (8 AUTHORIZED CATEGORIES):
-- patients: preserve "lastName" vs "firstName" accurately; NEVER invent missing gender or birthDate.
-- consultations: map cleanly to "patientReference", "patientName", "date", "reason" (Motif), "diagnosis" (Diagnostic), "clinicalExamination" (Examen clinique), "observations" (Observations), "plannedTreatment" (Traitement), "recommendations" (Recommandations), "followUpDate" (Date de contrôle). Keep full clinical phrases intact without truncating.
-- appointments: extract "date" (YYYY-MM-DD) and "time" (HH:mm) accurately; never fabricate missing time or duration.
-- prescriptions: strictly separate "medicationName", "dci", "dosage", "form", "quantity", "posology", "duration", "instructions".
-- documents: strictly separate "patientReference", "patientName", "type", "date", "title", "content", "doctorName".
-- payments: strictly separate "amount" (total due) and "amountPaid" (amount actually paid); NEVER assume full payment or invent "amountPaid" when blank.
-- medicines: strictly separate "brandName", "dci", "dosage", "form", "packaging", "laboratory", "registrationNumber".
-- acts: extract unit "price" per act and keep separate from quantity/total columns.
-
-RULE 9 — MULTI-PAGE AND MULTI-TABLE HANDLING:
-- If multiple sequential page images belong to the same continuous table, preserve all legitimate rows across all pages in exact visual order, removing ONLY repeated top-of-page header rows without ever suppressing similar legitimate patient/medical rows.
-- If an image contains multiple distinct unrelated tables, set "multipleTablesAmbiguous": true, list "candidateCategories", explain in "noTableReason", and return "rows": [].
-
-RULE 10 — NO SILENT ROW DROPPING AND UNCERTAINTY PRESERVATION:
-- NEVER invent missing dates, genders, amounts, references, medications, or diagnoses.
-- NEVER silently omit a visible data row even if partially blurred or containing blank cells.
-- If a cell is blurred, clipped, stamped over, or uncertain, keep "" (or best partial text ONLY if clear enough to inspect, "" if unreadable) and list its exact field key in "_uncertainFields".
-- Every extracted row MUST include "_sourcePage" (1-based) and "_sourceRowNumber" (1-based on that page).`;
+  return blocks;
 }
 
 const CORS_HEADERS = {
@@ -1392,16 +1262,79 @@ function jsonResponse(payload: Record<string, any>, status = 200, extraHeaders: 
   });
 }
 
+async function handleVisualQuestionRequest(body: any, env: Env): Promise<Response> {
+  const validation = validateImagesPayload(body?.images);
+  if (!validation.ok) {
+    return jsonResponse({ error: validation.error, code: validation.code }, validation.status);
+  }
+
+  const question = typeof body?.question === 'string' ? body.question.trim() : typeof body?.userMessage === 'string' ? body.userMessage.trim() : '';
+  if (!question) {
+    return jsonResponse({ error: 'Veuillez poser une question sur l’image.', code: 'EMPTY_QUESTION' }, 400);
+  }
+  if (question.length > WORKER_LIMITS.MAX_MESSAGE_LENGTH) {
+    return jsonResponse({ error: 'La question dépasse la longueur maximale autorisée.', code: 'MESSAGE_TOO_LONG' }, 400);
+  }
+
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return jsonResponse(
+      { error: "Le service d'analyse visuelle distant n'est pas disponible actuellement (clé serveur non configurée).", code: 'SERVICE_UNAVAILABLE' },
+      503
+    );
+  }
+
+  const modelRes = resolveModelName(env.GEMINI_VISION_MODEL, DEFAULT_MODELS.VISION, env.GEMINI_MODEL);
+  const timeoutMs = Number(env.GEMINI_VISION_TIMEOUT_MS) || 180000;
+  const thinkingLevel = normalizeThinkingLevelForModel(modelRes.model, env.GEMINI_VISION_EXTRACT_THINKING || 'medium');
+
+  const inputBlocks: InteractionsContentBlock[] = [
+    { type: 'text', text: `Question de l'utilisateur sur l'image :\n${question}` },
+    ...buildLabeledImageBlocks(validation.items),
+  ];
+
+  const result = await callGeminiInteraction({
+    apiKey,
+    model: modelRes.model,
+    requestedModel: env.GEMINI_VISION_MODEL || DEFAULT_MODELS.VISION,
+    fallbackUsed: modelRes.fallbackUsed,
+    stage: 'vision_ask',
+    input: inputBlocks,
+    systemInstruction: buildVisualQuestionSystemInstruction(),
+    thinkingLevel,
+    timeoutMs,
+    imageCount: validation.fullPageCount,
+    cropCount: validation.cropCount,
+  });
+
+  if (!result.ok) {
+    const httpStatus = result.status === 429 ? 429 : result.status === 413 ? 413 : result.status === 504 ? 504 : 502;
+    return jsonResponse(
+      {
+        error: result.errorMessage || "Le service d'analyse visuelle n'a pas pu répondre.",
+        code: result.errorCode || 'UPSTREAM_ERROR',
+        diagnostics: [result.diagnostics],
+      },
+      httpStatus
+    );
+  }
+
+  return jsonResponse({
+    success: true,
+    mode: 'question',
+    answer: result.text || "Je n'ai pas pu lire suffisamment d'informations sur cette image pour répondre.",
+    diagnostics: [result.diagnostics],
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    // Handle CORS preflight
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    // Enforce rate limiting and abuse protection
     const rateCheck = checkRateLimit(request, env);
     if (!rateCheck.allowed) {
       return jsonResponse(
@@ -1414,39 +1347,17 @@ export default {
       );
     }
 
-    // 0. HEALTH CHECK ENDPOINT
-    if (url.pathname === '/health' && request.method === 'GET') {
-      const modelName = (env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-      return jsonResponse({
-        ok: true,
-        service: 'techdesk-ai-api',
-        apiKeyConfigured: Boolean(env.GEMINI_API_KEY?.trim()),
-        model: modelName,
-        capabilities: {
-          chat: true,
-          vision: true,
-          threeStageVerification: true,
-        },
-      });
-    }
-
     // 1. TEXT CHAT ENDPOINT
     if (url.pathname === '/chat' && request.method === 'POST') {
       try {
         const contentLength = Number(request.headers.get('content-length') || 0);
         if (contentLength > WORKER_LIMITS.MAX_CHAT_BODY_BYTES) {
-          return jsonResponse(
-            { error: 'La taille de la requête dépasse la limite autorisée.', code: 'PAYLOAD_TOO_LARGE' },
-            413
-          );
+          return jsonResponse({ error: 'La taille de la requête dépasse la limite autorisée.', code: 'PAYLOAD_TOO_LARGE' }, 413);
         }
 
         const rawText = await request.text();
         if (rawText.length > WORKER_LIMITS.MAX_CHAT_BODY_BYTES) {
-          return jsonResponse(
-            { error: 'La taille de la requête dépasse la limite autorisée.', code: 'PAYLOAD_TOO_LARGE' },
-            413
-          );
+          return jsonResponse({ error: 'La taille de la requête dépasse la limite autorisée.', code: 'PAYLOAD_TOO_LARGE' }, 413);
         }
 
         let body: any;
@@ -1478,100 +1389,92 @@ export default {
         const apiKey = env.GEMINI_API_KEY?.trim();
         if (!apiKey) {
           return jsonResponse(
-            {
-              error: "Le service IA distant n'est pas disponible actuellement (clé serveur non configurée).",
-              code: 'SERVICE_UNAVAILABLE',
-            },
+            { error: "Le service IA distant n'est pas disponible actuellement (clé serveur non configurée).", code: 'SERVICE_UNAVAILABLE' },
             503
           );
         }
 
         const thinkingMode = normalizeThinkingMode(body.thinkingMode);
-        const modelName = (env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-        const modelConfig = resolveThinkingConfig(modelName, thinkingMode, env);
+        const modelRes = resolveModelName(env.GEMINI_CHAT_MODEL, DEFAULT_MODELS.CHAT, env.GEMINI_MODEL);
+        const modelConfig = resolveThinkingConfig(modelRes.model, thinkingMode, env);
         const sanitizedHistory = sanitizeConversationHistory(body.history, rawMessage);
+        const chatInput = buildChatInteractionInput(sanitizedHistory, rawMessage);
+        const timeoutMs = Number(env.GEMINI_CHAT_TIMEOUT_MS) || 45000;
 
-        const contents: any[] = [
-          ...sanitizedHistory,
-          {
-            role: 'user',
-            parts: [{ text: rawMessage }],
-          },
-        ];
-
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          modelName
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-        const geminiPayload = {
-          contents,
-          systemInstruction: {
-            parts: [{ text: buildSystemInstruction(thinkingMode) }],
-          },
-          generationConfig: {
-            temperature: modelConfig.temperature,
-            maxOutputTokens: modelConfig.maxOutputTokens,
-            thinkingConfig: modelConfig.thinkingConfig,
-          },
-        };
-
-        const geminiRes = await fetch(geminiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(geminiPayload),
+        const interactionResult = await callGeminiInteraction({
+          apiKey,
+          model: modelRes.model,
+          requestedModel: env.GEMINI_CHAT_MODEL || DEFAULT_MODELS.CHAT,
+          fallbackUsed: modelRes.fallbackUsed,
+          stage: 'chat',
+          input: chatInput,
+          systemInstruction: buildSystemInstruction(thinkingMode),
+          thinkingLevel: modelConfig.thinkingLevel,
+          timeoutMs,
         });
 
-        if (!geminiRes.ok) {
-          const status = geminiRes.status === 429 ? 429 : 502;
+        if (!interactionResult.ok) {
+          const status = interactionResult.status === 429 ? 429 : interactionResult.status === 504 ? 504 : 502;
           return jsonResponse(
             {
               error:
-                status === 429
-                  ? 'Le quota du service IA est temporairement atteint. Veuillez réessayer dans un instant.'
-                  : 'Le service IA distant a rencontré une erreur temporaire lors du traitement de votre demande.',
-              code: status === 429 ? 'UPSTREAM_RATE_LIMITED' : 'UPSTREAM_ERROR',
+                interactionResult.errorMessage ||
+                'Le service IA distant a rencontré une erreur temporaire lors du traitement de votre demande.',
+              code: interactionResult.errorCode || 'UPSTREAM_ERROR',
+              diagnostics: [interactionResult.diagnostics],
             },
             status
           );
         }
 
-        const geminiData: any = await geminiRes.json().catch(() => null);
-        const replyText =
-          extractGeminiReplyText(geminiData) || "Je n'ai pas pu générer de réponse pour cette demande.";
+        const replyText = interactionResult.text || "Je n'ai pas pu générer de réponse pour cette demande.";
 
         return jsonResponse({
           reply: replyText,
           thinkingMode,
+          thinkingLevel: modelConfig.thinkingLevel,
           thinkingBudget: modelConfig.thinkingConfig.thinkingBudget ?? null,
+          diagnostics: [interactionResult.diagnostics],
         });
       } catch {
-        return jsonResponse(
-          {
-            error: 'Erreur interne lors du traitement de la requête IA.',
-            code: 'INTERNAL_ERROR',
-          },
-          500
-        );
+        return jsonResponse({ error: 'Erreur interne lors du traitement de la requête IA.', code: 'INTERNAL_ERROR' }, 500);
       }
     }
 
-    // 2. DEDICATED MULTIMODAL VISION ANALYSIS ENDPOINT (STAGE A + STAGE B + STAGE C VERIFICATION)
+    // 2. VISUAL QUESTION ENDPOINT (Ask a question about an image)
+    if (url.pathname === '/vision/ask' && request.method === 'POST') {
+      try {
+        const contentLength = Number(request.headers.get('content-length') || 0);
+        if (contentLength > WORKER_LIMITS.MAX_VISION_BODY_BYTES) {
+          return jsonResponse({ error: 'La taille totale des images dépasse la limite autorisée (max 20 Mo).', code: 'PAYLOAD_TOO_LARGE' }, 413);
+        }
+        const rawText = await request.text();
+        if (rawText.length > WORKER_LIMITS.MAX_VISION_BODY_BYTES) {
+          return jsonResponse({ error: 'La taille totale des images dépasse la limite autorisée (max 20 Mo).', code: 'PAYLOAD_TOO_LARGE' }, 413);
+        }
+        let body: any;
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          return jsonResponse({ error: 'Corps de requête JSON invalide.', code: 'INVALID_JSON' }, 400);
+        }
+        return await handleVisualQuestionRequest(body, env);
+      } catch {
+        return jsonResponse({ error: "Erreur interne lors de l'analyse de la question visuelle.", code: 'INTERNAL_ERROR' }, 500);
+      }
+    }
+
+    // 3. 3-STAGE MULTIMODAL VISION EXTRACTION ENDPOINT (Stage A + Stage B + Stage C)
     if (url.pathname === '/vision/analyze' && request.method === 'POST') {
       try {
         const contentLength = Number(request.headers.get('content-length') || 0);
         if (contentLength > WORKER_LIMITS.MAX_VISION_BODY_BYTES) {
-          return jsonResponse(
-            { error: 'La taille totale des images dépasse la limite autorisée (max 20 Mo).', code: 'PAYLOAD_TOO_LARGE' },
-            413
-          );
+          return jsonResponse({ error: 'La taille totale des images dépasse la limite autorisée (max 20 Mo).', code: 'PAYLOAD_TOO_LARGE' }, 413);
         }
 
         const rawText = await request.text();
         if (rawText.length > WORKER_LIMITS.MAX_VISION_BODY_BYTES) {
-          return jsonResponse(
-            { error: 'La taille totale des images dépasse la limite autorisée (max 20 Mo).', code: 'PAYLOAD_TOO_LARGE' },
-            413
-          );
+          return jsonResponse({ error: 'La taille totale des images dépasse la limite autorisée (max 20 Mo).', code: 'PAYLOAD_TOO_LARGE' }, 413);
         }
 
         let body: any;
@@ -1581,62 +1484,23 @@ export default {
           return jsonResponse({ error: 'Corps de requête JSON invalide.', code: 'INVALID_JSON' }, 400);
         }
 
+        // Allow mode: 'question' to route through visual Q&A seamlessly
+        if (body?.mode === 'question') {
+          return await handleVisualQuestionRequest(body, env);
+        }
+
         const rawCategory = typeof body?.category === 'string' ? body.category.trim() : '';
         let requestedCategory: VisionCategory | null = null;
         if (rawCategory && rawCategory.toLowerCase() !== 'auto') {
           if (!ALLOWED_CATEGORIES.has(rawCategory)) {
-            return jsonResponse(
-              { error: 'Catégorie de liste médicale non valide ou non supportée.', code: 'INVALID_CATEGORY' },
-              400
-            );
+            return jsonResponse({ error: 'Catégorie de liste médicale non valide ou non supportée.', code: 'INVALID_CATEGORY' }, 400);
           }
           requestedCategory = rawCategory as VisionCategory;
         }
 
-        const images = body?.images;
-        if (!Array.isArray(images) || images.length === 0) {
-          return jsonResponse({ error: 'Aucune image fournie.', code: 'NO_IMAGES' }, 400);
-        }
-
-        if (images.length > WORKER_LIMITS.MAX_IMAGES_COUNT) {
-          return jsonResponse(
-            {
-              error: `Nombre maximal d'images dépassé (maximum ${WORKER_LIMITS.MAX_IMAGES_COUNT} images par analyse).`,
-              code: 'TOO_MANY_IMAGES',
-            },
-            400
-          );
-        }
-
-        let totalBase64Bytes = 0;
-        for (const img of images) {
-          if (!img || typeof img.base64 !== 'string' || !img.base64.trim()) {
-            return jsonResponse({ error: 'Données image base64 manquantes ou invalides.', code: 'INVALID_IMAGE_DATA' }, 400);
-          }
-          const mimeType = String(img.type || 'image/png').trim().toLowerCase();
-          if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
-            return jsonResponse(
-              {
-                error: `Format d'image non supporté (${mimeType}). Formats acceptés : PNG, JPEG, WEBP.`,
-                code: 'INVALID_MIME_TYPE',
-              },
-              400
-            );
-          }
-          if (img.base64.length > WORKER_LIMITS.MAX_SINGLE_IMAGE_BASE64_LENGTH) {
-            return jsonResponse(
-              { error: "L'une des images dépasse la taille maximale autorisée (10 Mo).", code: 'IMAGE_TOO_LARGE' },
-              413
-            );
-          }
-          totalBase64Bytes += img.base64.length;
-        }
-
-        if (totalBase64Bytes > WORKER_LIMITS.MAX_TOTAL_IMAGES_BASE64_LENGTH) {
-          return jsonResponse(
-            { error: 'La taille totale des images dépasse la limite maximale autorisée.', code: 'PAYLOAD_TOO_LARGE' },
-            413
-          );
+        const imgValidation = validateImagesPayload(body?.images);
+        if (!imgValidation.ok) {
+          return jsonResponse({ error: imgValidation.error, code: imgValidation.code }, imgValidation.status);
         }
 
         const apiKey = env.GEMINI_API_KEY?.trim();
@@ -1651,8 +1515,20 @@ export default {
         }
 
         const schemaOverride = Array.isArray(body.schema) ? body.schema : [];
-        const userMessage =
-          typeof body.userMessage === 'string' ? body.userMessage.trim().slice(0, 1000) : '';
+        const userMessage = typeof body.userMessage === 'string' ? body.userMessage.trim().slice(0, 1000) : '';
+
+        const visionModelRes = resolveModelName(env.GEMINI_VISION_MODEL, DEFAULT_MODELS.VISION, env.GEMINI_MODEL);
+        const verifyModelRes = resolveModelName(
+          env.GEMINI_VISION_VERIFY_MODEL,
+          visionModelRes.model || DEFAULT_MODELS.VISION_VERIFY
+        );
+        const timeoutMs = Number(env.GEMINI_VISION_TIMEOUT_MS) || 180000;
+        const stageAThinking = normalizeThinkingLevelForModel(visionModelRes.model, env.GEMINI_VISION_STRUCTURE_THINKING || 'high');
+        const stageBThinking = normalizeThinkingLevelForModel(visionModelRes.model, env.GEMINI_VISION_EXTRACT_THINKING || 'medium');
+        const stageCThinking = normalizeThinkingLevelForModel(verifyModelRes.model, env.GEMINI_VISION_VERIFY_THINKING || 'high');
+
+        const labeledImages = buildLabeledImageBlocks(imgValidation.items);
+        const diagnostics: GeminiStageDiagnostics[] = [];
 
         const allSchemasDescription = Object.entries(CATEGORY_SCHEMAS)
           .map(([catKey, catDef]) => {
@@ -1663,786 +1539,329 @@ export default {
           })
           .join('\n');
 
-        const pageOffset = Math.max(0, Number(body.pageOffset) || 0);
-        const separateStageA = body?.separateStageA === true;
-        const protocolPrompt = buildStrictTableProtocolPrompt();
+        const categoryInstruction = requestedCategory
+          ? `CATÉGORIE ATTENDUE : "${requestedCategory}" (${CATEGORY_SCHEMAS[requestedCategory].labelFr}). Vérifiez si le tableau correspond vraiment à cette catégorie; sinon indiquez la vraie catégorie et mettez "categoryMatchesHint": false.`
+          : `MODE DÉTECTION AUTOMATIQUE : identifiez exactement laquelle des 8 catégories correspond au tableau. En cas d'ambiguïté réelle entre 2+ catégories, mettez "categoryAmbiguous": true et listez "candidateCategories".`;
 
-        const buildCategoryInstruction = (lockedCategory: VisionCategory | null) =>
-          lockedCategory
-            ? `CATÉGORIE ATTENDUE PAR L'UTILISATEUR : "${lockedCategory}" (${CATEGORY_SCHEMAS[lockedCategory].labelFr}).
-- Vérifiez d'abord si le tableau visible correspond bien à "${lockedCategory}".
-- Si le tableau correspond clairement à "${lockedCategory}", mettez "categoryMatchesHint": true, "detectedCategory": "${lockedCategory}".
-- Si l'image montre clairement une AUTRE catégorie médicale parmi les 8 autorisées, indiquez la vraie catégorie dans "detectedCategory", mettez "categoryMatchesHint": false (ou "categoryAmbiguous": true avec "candidateCategories" si c'est ambigu).`
-            : `MODE DÉTECTION AUTOMATIQUE DE CATÉGORIE :
-- L'utilisateur n'a pas imposé de catégorie. Identifiez la catégorie exacte du tableau parmi les 8 catégories autorisées en analysant ses en-têtes visuels et le contenu des colonnes.
-- Si c'est réellement ambigu entre 2+ catégories, mettez "categoryAmbiguous": true, listez "candidateCategories", expliquez dans "noTableReason" et ne devinez pas.`;
-
-        const buildStageAPrompt = (
-          batchImages: any[],
-          batchStartPage: number,
-          lockedCategory: VisionCategory | null
-        ) => {
-          const pageRangeLabel =
-            batchImages.length === 1
-              ? `page ${batchStartPage}`
-              : `pages ${batchStartPage} à ${batchStartPage + batchImages.length - 1}`;
-
-          return `VOUS ÊTES LE STAGE A (ANALYSE STRUCTURELLE DE TABLEAU) POUR MEDIFLOW DZ.
-Pages à analyser dans cet appel : ${batchImages.length} image(s) ordonnées séquentiellement (${pageRangeLabel}).
+        // ==================== STAGE A: STRUCTURAL RECOGNITION ONLY ====================
+        const stageAPrompt = `ÉTAPE A — RECONNAISSANCE DE STRUCTURE UNIQUEMENT (MediFlow DZ, Algérie).
+Nombre de pages complètes : ${imgValidation.fullPageCount} ; zooms/crops : ${imgValidation.cropCount}.
+NE PAS extraire le contenu détaillé des cellules à cette étape. Analysez UNIQUEMENT la structure visuelle.
 
 SCHÉMAS MÉDICAUX AUTORISÉS (8 CATÉGORIES) :
 ${allSchemasDescription}
 
-${buildCategoryInstruction(lockedCategory)}
+${categoryInstruction}
 
-${protocolPrompt}
+Identifiez :
+1. "tableFound" : true uniquement s'il existe un vrai tableau de données médicales structuré (sinon false + "noTableReason").
+2. "detectedHeaders" : intitulés exacts des en-têtes de colonnes dans l'ordre visuel de lecture.
+3. "detectedColumnCount" : nombre réel de colonnes du tableau.
+4. "expectedRowCount" : nombre EXACT de lignes de données distinctes (hors en-têtes répétés, titres, totaux, cachets, signatures et doublons de zones zoomées/chevauchées).
+5. "scriptDirection" : "ltr", "rtl" ou "mixed".
+6. "hasRepeatedHeaders", "hasMergedCells", "hasEmptyCells".
+7. "ignoredNonTableElements" : éléments hors tableau repérés et exclus (ex: titre, logo, total, tampon, signature, pied de page).
+8. "pageRowCounts" : tableau [{ "pageIndex": 1, "rowCount": ... }].
+9. "multipleTablesAmbiguous" : true si plusieurs tableaux de types différents ne doivent pas être fusionnés.
 
-TÂCHE EXCLUSIVE DU STAGE A (PAS D'EXTRACTION DE CELLULES DANS CETTE PASSE) :
-1. Détectez le nombre de tableaux par page ("tablesPerPage"), les limites visuelles de chaque tableau, les textes hors-tableau à exclure ("hasTotalsOrFootersBelow"), le sens de lecture ("ltr" | "rtl" | "mixed") et les en-têtes exacts ("detectedHeaders").
-2. Produisez le mapping exact colonne -> clé schéma dans "columnMappings": [{"header": "...", "mappedFieldKey": "...", "columnIndex": 1}]. Utilisez "__INDEX__" pour les colonnes numérotation ("N°", "رقم"). Signalez toute ambiguïté dans "ambiguousColumns".
-3. Comptez avec précision le nombre de lignes de données visibles dans le corps du tableau par page ("pageRowCounts") et au total ("observedDataRowCount") en excluant en-têtes, titres, totaux, statistiques, cachets et signatures.
-4. Si aucun tableau de données médicales n'existe ("tableFound": false) ou s'il y a plusieurs tableaux incompatibles ("multipleTablesAmbiguous": true), renseignez "noTableReason".
-${userMessage ? `\nInstruction utilisateur additionnelle : ${userMessage}` : ''}
+Répondez UNIQUEMENT en JSON valide.`;
 
-Répondez UNIQUEMENT en JSON valide :
-{
-  "tableFound": boolean,
-  "detectedCategory": "patients" | "consultations" | "appointments" | "prescriptions" | "documents" | "payments" | "medicines" | "acts" | null,
-  "categoryMatchesHint": boolean,
-  "categoryAmbiguous": boolean,
-  "candidateCategories": string[],
-  "multipleTablesAmbiguous": boolean,
-  "detectedHeaders": string[],
-  "detectedColumnCount": number,
-  "observedDataRowCount": number,
-  "pageRowCounts": [{"page": ${batchStartPage}, "dataRows": number}],
-  "tablesPerPage": [{"page": ${batchStartPage}, "tableCount": number}],
-  "columnMappings": [{"header": string, "mappedFieldKey": string, "columnIndex": number}],
-  "tableRegions": [{"page": ${batchStartPage}, "tableCount": number, "headerSummary": string, "dataRowCount": number, "hasTotalsOrFootersBelow": boolean}],
-  "ambiguousColumns": [{"header": string, "candidateFields": string[], "reason": string}],
-  "scriptDirection": "ltr" | "rtl" | "mixed",
-  "noTableReason": string
-}`;
-        };
-
-        const buildStageBPrompt = (
-          batchImages: any[],
-          batchStartPage: number,
-          stageA: StageAStructureResult,
-          targetCategory: VisionCategory,
-          activeSchemaFields: Array<{ key: string; labelFr?: string; required?: boolean }>
-        ) => {
-          const schemaKeysDesc = activeSchemaFields
-            .map((f) => `"${f.key}" (${f.labelFr || f.key}${f.required ? ' [requis]' : ''})`)
-            .join(', ');
-          const pageRangeLabel =
-            batchImages.length === 1
-              ? `page ${batchStartPage}`
-              : `pages ${batchStartPage} à ${batchStartPage + batchImages.length - 1}`;
-
-          return `VOUS ÊTES LE STAGE B (EXTRACTION RIGOUREUSE LIGNE PAR LIGNE ET CELLULE PAR CELLULE) POUR MEDIFLOW DZ.
-Pages à extraire : ${pageRangeLabel}. Catégorie résolue par Stage A : "${targetCategory}".
-
-STRUCTURE DETECTÉE AU STAGE A (À RESPECTER IMPÉRATIVEMENT) :
-- En-têtes détectés : ${JSON.stringify(stageA.detectedHeaders)}
-- Mapping colonnes -> schéma : ${JSON.stringify(stageA.columnMappings)}
-- Sens de lecture : ${stageA.scriptDirection}
-- Lignes de données attendues par page : ${JSON.stringify(stageA.pageRowCounts)} (Total attendu : ${stageA.observedDataRowCount ?? 'voir image'})
-- Clés autorisées : ${schemaKeysDesc}
-
-${protocolPrompt}
-${userMessage ? `\nInstruction utilisateur additionnelle : ${userMessage}` : ''}
-
-Consignes critiques d'extraction Stage B :
-- Extrayez TOUTES les lignes de données réelles visibles (exactement alignées aux bornes de colonnes de Stage A).
-- Gardez les cellules vides à "" sans décaler les colonnes suivantes.
-- Joignez les cellules multi-lignes par un espace sans créer de fausse ligne et sans couper sur ":", ".", "/", "-", ",", "()".
-- Ajoutez "_uncertainFields", "_sourcePage" (à partir de ${batchStartPage}) et "_sourceRowNumber" (1-based par page) sur chaque ligne.
-
-Répondez UNIQUEMENT en JSON valide :
-{
-  "tableFound": true,
-  "detectedCategory": "${targetCategory}",
-  "categoryMatchesHint": ${stageA.categoryMatchesHint},
-  "categoryAmbiguous": false,
-  "candidateCategories": ${JSON.stringify(stageA.candidateCategories)},
-  "multipleTablesAmbiguous": false,
-  "detectedHeaders": ${JSON.stringify(stageA.detectedHeaders)},
-  "detectedColumnCount": ${stageA.detectedColumnCount},
-  "detectedRowCount": number,
-  "observedDataRowCount": number,
-  "pageRowCounts": [{"page": ${batchStartPage}, "dataRows": number}],
-  "tablesPerPage": ${JSON.stringify(stageA.tablesPerPage)},
-  "ambiguousColumns": ${JSON.stringify(stageA.ambiguousColumns)},
-  "scriptDirection": "${stageA.scriptDirection}",
-  "noTableReason": "",
-  "rows": [
-    {
-      "...clés du schéma ${targetCategory}...": "...",
-      "_uncertainFields": ["..."],
-      "_sourcePage": ${batchStartPage},
-      "_sourceRowNumber": 1
-    }
-  ]
-}`;
-        };
-
-        const buildBatchPrompts = (
-          batchImages: any[],
-          batchStartPage: number,
-          lockedCategory: VisionCategory | null
-        ) => {
-          const catInst = buildCategoryInstruction(lockedCategory);
-          const pageRangeLabel =
-            batchImages.length === 1
-              ? `page ${batchStartPage}`
-              : `pages ${batchStartPage} à ${batchStartPage + batchImages.length - 1}`;
-
-          const promptText = `VOUS ÊTES UN MOTEUR D'EXTRACTION DE TABLEAUX MÉDICAUX DE HAUTE PRÉCISION POUR MEDIFLOW DZ (ALGÉRIE).
-Pages fournies dans cet appel : ${batchImages.length} image(s) ordonnées séquentiellement (${pageRangeLabel}).
-
-SCHÉMAS MÉDICAUX AUTORISÉS (8 CATÉGORIES) :
-${allSchemasDescription}
-
-${catInst}
-
-${protocolPrompt}
-${userMessage ? `\nInstruction utilisateur additionnelle : ${userMessage}` : ''}
-
-FORMAT DE RÉPONSE JSON STRICT EXCLUSIF :
-{
-  "tableFound": boolean,
-  "detectedCategory": "patients" | "consultations" | "appointments" | "prescriptions" | "documents" | "payments" | "medicines" | "acts" | null,
-  "categoryMatchesHint": boolean,
-  "categoryAmbiguous": boolean,
-  "candidateCategories": string[],
-  "multipleTablesAmbiguous": boolean,
-  "detectedHeaders": string[],
-  "detectedColumnCount": number,
-  "detectedRowCount": number,
-  "observedDataRowCount": number,
-  "pageRowCounts": [{"page": ${batchStartPage}, "dataRows": number}],
-  "tablesPerPage": [{"page": ${batchStartPage}, "tableCount": number}],
-  "columnMappings": [{"header": string, "mappedFieldKey": string, "columnIndex": number}],
-  "ambiguousColumns": [{"header": string, "candidateFields": string[], "reason": string}],
-  "scriptDirection": "ltr" | "rtl" | "mixed",
-  "noTableReason": string,
-  "rows": [
-    {
-      "...clés du schéma de detectedCategory...": "...",
-      "_uncertainFields": ["..."],
-      "_sourcePage": ${batchStartPage},
-      "_sourceRowNumber": 1
-    }
-  ]
-}`;
-
-          return promptText;
-        };
-
-        const modelName = (env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          modelName
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-        const buildUpstreamErrorDetails = async (res: Response, stageLabel: string) => {
-          const upstreamText = await res.text().catch(() => '');
-          let upstreamMsg = '';
-          try {
-            const parsedErr = JSON.parse(upstreamText);
-            upstreamMsg = parsedErr?.error?.message || '';
-          } catch {
-            upstreamMsg = '';
-          }
-          const status = res.status === 429 ? 429 : 502;
-          const sanitizedHint = upstreamMsg
-            ? upstreamMsg.replace(/AIza[0-9A-Za-z_-]+/g, '[REDACTED]').slice(0, 220)
-            : `Gemini HTTP ${res.status}`;
-          return {
-            status,
-            stage: stageLabel,
-            upstreamStatus: res.status,
-            code: status === 429 ? 'UPSTREAM_RATE_LIMITED' : 'UPSTREAM_ERROR',
-            error:
-              status === 429
-                ? "Le quota du service d'analyse visuelle est temporairement atteint."
-                : `Le service d'analyse visuelle n'a pas pu traiter l'image (${stageLabel}: ${sanitizedHint}).`,
-          };
-        };
-
-        const buildImageParts = (batchImages: any[]) =>
-          batchImages.map((img) => ({
-            inlineData: {
-              mimeType: normalizeGeminiMimeType(img.type),
-              data: stripBase64DataUrlPrefix(String(img.base64 || '')),
-            },
-          }));
-
-        const runSingleBatch = async (
-          batchImages: any[],
-          batchStartPage: number,
-          lockedCategory: VisionCategory | null
-        ) => {
-          const imageParts = buildImageParts(batchImages);
-
-          if (separateStageA) {
-            // PASS 1 (INDEPENDENT STAGE A): Structural Table Recognition Only
-            const stageAPrompt = buildStageAPrompt(batchImages, batchStartPage, lockedCategory);
-            const stageARes = await fetch(geminiUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: stageAPrompt }, ...imageParts] }],
-                generationConfig: {
-                  temperature: 0.05,
-                  maxOutputTokens: 8192,
-                  responseMimeType: 'application/json',
-                },
-              }),
-            });
-
-            if (!stageARes.ok) {
-              return { httpError: await buildUpstreamErrorDetails(stageARes, 'Stage A') };
-            }
-
-            const stageAData: any = await stageARes.json().catch(() => null);
-            const rawStageAText = extractGeminiReplyText(stageAData) || '';
-            const stageAStructure = validateStageAStructureEnvelope(rawStageAText, lockedCategory);
-
-            if (!stageAStructure.valid) {
-              return {
-                stageAStructure,
-                stage1FinishReason: stageAData?.candidates?.[0]?.finishReason || '',
-                envelope: validateVisionExtractionEnvelope(rawStageAText, lockedCategory, schemaOverride),
-                imageParts,
-                structureExecuted: true,
-                extractionExecuted: false,
-              };
-            }
-
-            if (
-              !stageAStructure.tableFound ||
-              stageAStructure.multipleTablesAmbiguous ||
-              stageAStructure.categoryAmbiguous ||
-              !stageAStructure.detectedCategory
-            ) {
-              const nonTableEnvelope: VisionEnvelopeValidationResult = {
-                valid: true,
-                tableFound: stageAStructure.tableFound,
-                detectedCategory: stageAStructure.detectedCategory,
-                categoryMatchesHint: stageAStructure.categoryMatchesHint,
-                categoryAmbiguous: stageAStructure.categoryAmbiguous,
-                candidateCategories: stageAStructure.candidateCategories,
-                multipleTablesAmbiguous: stageAStructure.multipleTablesAmbiguous,
-                detectedHeaders: stageAStructure.detectedHeaders,
-                detectedColumnCount: stageAStructure.detectedColumnCount,
-                detectedRowCount: 0,
-                observedDataRowCount: stageAStructure.observedDataRowCount ?? 0,
-                pageRowCounts: stageAStructure.pageRowCounts,
-                tablesPerPage: stageAStructure.tablesPerPage,
-                ambiguousColumns: stageAStructure.ambiguousColumns,
-                scriptDirection: stageAStructure.scriptDirection,
-                noTableReason: stageAStructure.noTableReason,
-                rows: [],
-              };
-              return {
-                stageAStructure,
-                stage1FinishReason: stageAData?.candidates?.[0]?.finishReason || '',
-                envelope: nonTableEnvelope,
-                imageParts,
-                structureExecuted: true,
-                extractionExecuted: false,
-              };
-            }
-
-            // PASS 2 (INDEPENDENT STAGE B): Schema-Aligned Row & Cell Extraction
-            const resolvedStageACat = stageAStructure.detectedCategory;
-            const activeFields =
-              requestedCategory === resolvedStageACat && schemaOverride.length > 0
-                ? schemaOverride
-                : CATEGORY_SCHEMAS[resolvedStageACat].fields;
-
-            const stageBPrompt = buildStageBPrompt(
-              batchImages,
-              batchStartPage,
-              stageAStructure,
-              resolvedStageACat,
-              activeFields
-            );
-
-            const stageBRes = await fetch(geminiUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: stageBPrompt }, ...imageParts] }],
-                generationConfig: {
-                  temperature: 0.08,
-                  maxOutputTokens: 32768,
-                  responseMimeType: 'application/json',
-                },
-              }),
-            });
-
-            if (!stageBRes.ok) {
-              return { httpError: await buildUpstreamErrorDetails(stageBRes, 'Stage B') };
-            }
-
-            const stageBData: any = await stageBRes.json().catch(() => null);
-            const stageBFinishReason = stageBData?.candidates?.[0]?.finishReason || '';
-            const rawStageBText = extractGeminiReplyText(stageBData) || '';
-            const envelope = validateVisionExtractionEnvelope(rawStageBText, resolvedStageACat, schemaOverride);
-
-            // Preserve Stage A metadata if Stage B omitted any structure fields
-            if (envelope.valid) {
-              if (envelope.detectedHeaders.length === 0) envelope.detectedHeaders = stageAStructure.detectedHeaders;
-              if (envelope.detectedColumnCount === 0) envelope.detectedColumnCount = stageAStructure.detectedColumnCount;
-              if (envelope.observedDataRowCount === null) envelope.observedDataRowCount = stageAStructure.observedDataRowCount;
-              if (envelope.pageRowCounts.length === 0) envelope.pageRowCounts = stageAStructure.pageRowCounts;
-              if (envelope.tablesPerPage.length === 0) envelope.tablesPerPage = stageAStructure.tablesPerPage;
-              if (envelope.ambiguousColumns.length === 0) envelope.ambiguousColumns = stageAStructure.ambiguousColumns;
-            }
-
-            return {
-              stageAStructure,
-              stage1FinishReason: stageBFinishReason,
-              envelope,
-              imageParts,
-              structureExecuted: true,
-              extractionExecuted: envelope.valid && envelope.rows.length > 0,
-            };
-          }
-
-          // Combined Stage A + Stage B pass (legacy compatibility mode when separateStageA is omitted)
-          const promptText = buildBatchPrompts(batchImages, batchStartPage, lockedCategory);
-          const stage1Res = await fetch(geminiUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: promptText }, ...imageParts] }],
-              generationConfig: {
-                temperature: 0.1,
-                maxOutputTokens: 32768,
-                responseMimeType: 'application/json',
-              },
-            }),
-          });
-
-          if (!stage1Res.ok) {
-            return { httpError: await buildUpstreamErrorDetails(stage1Res, 'Stage A+B') };
-          }
-
-          const stage1Data: any = await stage1Res.json().catch(() => null);
-          const stage1FinishReason = stage1Data?.candidates?.[0]?.finishReason || '';
-          const rawStage1Text = extractGeminiReplyText(stage1Data) || '';
-          const envelope = validateVisionExtractionEnvelope(rawStage1Text, lockedCategory, schemaOverride);
-
-          return {
-            stageAStructure: null as StageAStructureResult | null,
-            stage1FinishReason,
-            envelope,
-            imageParts,
-            structureExecuted: envelope.valid,
-            extractionExecuted: envelope.valid && envelope.rows.length > 0,
-          };
-        };
-
-        // Process images in manageable batches when > 2 pages, or retry single-page on MAX_TOKENS truncation (preserving strict page order)
-        const batchSize = images.length > 2 ? 2 : images.length;
-        const pageChunks: Array<{ startPage: number; imgs: any[] }> = [];
-        for (let i = 0; i < images.length; i += batchSize) {
-          pageChunks.push({
-            startPage: pageOffset + i + 1,
-            imgs: images.slice(i, i + batchSize),
-          });
-        }
-
-        let firstValidEnvelope: VisionEnvelopeValidationResult | null = null;
-        let lockedCat: VisionCategory | null = requestedCategory;
-        const allProvisionalRows: Record<string, any>[] = [];
-        const allDetectedHeaders = new Set<string>();
-        const allPageRowCounts: PageRowCount[] = [];
-        const allTablesPerPage: Array<{ page: number; tableCount: number }> = [];
-        const allColumnMappings: StageAColumnMapping[] = [];
-        const allTableRegions: StageATableRegion[] = [];
-        const allAmbiguousColumns: AmbiguousColumnNote[] = [];
-        const unprocessedPages: number[] = [];
-        const batchDiscrepancies: string[] = [];
-        const batchCorrections: string[] = [];
-        let allObservedDataRowCount = 0;
-        let anyObservedCountProvided = false;
-        let allBatchesVerified = true;
-        let anySecondPassExecuted = false;
-        let anyStructureDetected = false;
-        let anyDataExtracted = false;
-        let anyRowCountDiscrepancy = false;
-        const allAffectedPages = new Set<number>();
-
-        for (let chunkIdx = 0; chunkIdx < pageChunks.length; chunkIdx++) {
-          const chunk = pageChunks[chunkIdx];
-          const batchRes = await runSingleBatch(chunk.imgs, chunk.startPage, lockedCat);
-
-          if ('httpError' in batchRes && batchRes.httpError) {
-            if (pageChunks.length === 1) {
-              return jsonResponse(
-                {
-                  error: batchRes.httpError.error,
-                  code: batchRes.httpError.code,
-                  stage: batchRes.httpError.stage,
-                  upstreamStatus: batchRes.httpError.upstreamStatus,
-                },
-                batchRes.httpError.status
-              );
-            }
-            for (let p = 0; p < chunk.imgs.length; p++) {
-              unprocessedPages.push(chunk.startPage + p);
-              allAffectedPages.add(chunk.startPage + p);
-            }
-            allBatchesVerified = false;
-            batchDiscrepancies.push(
-              `Page(s) ${chunk.startPage}–${chunk.startPage + chunk.imgs.length - 1} non traitée(s) suite à une erreur réseau/service.`
-            );
-            continue;
-          }
-
-          const { stageAStructure, stage1FinishReason, envelope, imageParts, structureExecuted, extractionExecuted } = batchRes;
-          if (structureExecuted && envelope.tableFound) anyStructureDetected = true;
-          if (extractionExecuted) anyDataExtracted = true;
-
-          // If a multi-page batch truncated due to MAX_TOKENS, insert single-page subchunks IMMEDIATELY next to preserve order
-          if (stage1FinishReason === 'MAX_TOKENS' && chunk.imgs.length > 1) {
-            const singlePageChunks = chunk.imgs.map((img, subIdx) => ({
-              startPage: chunk.startPage + subIdx,
-              imgs: [img],
-            }));
-            pageChunks.splice(chunkIdx + 1, 0, ...singlePageChunks);
-            continue;
-          }
-
-          if (!envelope.valid) {
-            if (pageChunks.length === 1) {
-              return jsonResponse(
-                {
-                  error: envelope.error || "La réponse d'extraction visuelle est invalide.",
-                  code: 'INVALID_EXTRACTION_OUTPUT',
-                  stage: separateStageA ? 'Stage B' : 'Stage A+B',
-                },
-                502
-              );
-            }
-            for (let p = 0; p < chunk.imgs.length; p++) {
-              unprocessedPages.push(chunk.startPage + p);
-              allAffectedPages.add(chunk.startPage + p);
-            }
-            allBatchesVerified = false;
-            batchDiscrepancies.push(
-              `Réponse JSON invalide pour la page ${chunk.startPage} ; pages ignorées marquées incomplètes.`
-            );
-            continue;
-          }
-
-          if (!firstValidEnvelope) {
-            firstValidEnvelope = envelope;
-          }
-
-          if (stageAStructure) {
-            allColumnMappings.push(...stageAStructure.columnMappings);
-            allTableRegions.push(...stageAStructure.tableRegions);
-          }
-
-          // Return early if single chunk finds no table or unresolved ambiguity
-          if (
-            pageChunks.length === 1 &&
-            (!envelope.tableFound ||
-              envelope.multipleTablesAmbiguous ||
-              (envelope.categoryAmbiguous && envelope.rows.length === 0) ||
-              !envelope.detectedCategory)
-          ) {
-            const earlyManualReview = Boolean(envelope.multipleTablesAmbiguous || envelope.categoryAmbiguous);
-            return jsonResponse({
-              success: true,
-              category: envelope.detectedCategory,
-              tableFound: envelope.tableFound,
-              detectedCategory: envelope.detectedCategory,
-              categoryMatchesHint: envelope.categoryMatchesHint,
-              categoryAmbiguous: envelope.categoryAmbiguous,
-              candidateCategories: envelope.candidateCategories,
-              multipleTablesAmbiguous: envelope.multipleTablesAmbiguous,
-              detectedHeaders: envelope.detectedHeaders,
-              detectedColumnCount: envelope.detectedColumnCount,
-              detectedRowCount: 0,
-              observedDataRowCount: 0,
-              uploadedPages: images.length,
-              pageRowCounts: envelope.pageRowCounts,
-              tablesPerPage: envelope.tablesPerPage,
-              columnMappings: allColumnMappings,
-              tableRegions: allTableRegions,
-              ambiguousColumns: envelope.ambiguousColumns,
-              scriptDirection: envelope.scriptDirection,
-              noTableReason: envelope.noTableReason,
-              totalRows: 0,
-              rows: [],
-              stageStates: {
-                structureDetected: Boolean(envelope.tableFound),
-                dataExtracted: false,
-                independentVerificationCompleted: false,
-                manualReviewRequired: earlyManualReview,
-              },
-              verificationSummary: {
-                verified: false,
-                secondPassExecuted: false,
-                discrepanciesFound: envelope.noTableReason ? [envelope.noTableReason] : [],
-                correctionsApplied: [],
-                observedDataRowCount: 0,
-                pageRowCounts: envelope.pageRowCounts,
-                sourceRowManifest: [],
-                rowCountDiscrepancy: false,
-                affectedPages: [],
-                manualReviewRequired: earlyManualReview,
-                processingIncomplete: false,
-                unprocessedPages: [],
-              },
-            });
-          }
-
-          if (!envelope.tableFound || envelope.rows.length === 0) {
-            continue;
-          }
-
-          if (!lockedCat && envelope.detectedCategory) {
-            lockedCat = envelope.detectedCategory;
-          }
-
-          const batchCategory = envelope.detectedCategory || lockedCat || 'patients';
-          const activeSchemaFields =
-            requestedCategory === batchCategory && schemaOverride.length > 0
-              ? schemaOverride
-              : CATEGORY_SCHEMAS[batchCategory].fields;
-
-          envelope.detectedHeaders.forEach((h) => allDetectedHeaders.add(h));
-          allPageRowCounts.push(...envelope.pageRowCounts);
-          allTablesPerPage.push(...envelope.tablesPerPage);
-          allAmbiguousColumns.push(...envelope.ambiguousColumns);
-
-          if (stage1FinishReason === 'MAX_TOKENS') {
-            allBatchesVerified = false;
-            for (let p = 0; p < chunk.imgs.length; p++) {
-              allAffectedPages.add(chunk.startPage + p);
-            }
-            batchDiscrepancies.push(
-              `Sortie tronquée détectée (MAX_TOKENS) sur la page ${chunk.startPage} ; révision manuelle requise.`
-            );
-          }
-
-          // Normalize missing _sourcePage / _sourceRowNumber for single-page batch if needed
-          envelope.rows.forEach((r, idx) => {
-            if (r._sourcePage === undefined) r._sourcePage = chunk.startPage;
-            if (r._sourceRowNumber === undefined) r._sourceRowNumber = idx + 1;
-          });
-
-          // STAGE C: Independent Visual Verification against batch images
-          let batchRows = envelope.rows;
-          let batchObserved = envelope.observedDataRowCount;
-
-          if (batchRows.length > 0) {
-            const schemaKeysDesc = activeSchemaFields
-              .map((f: any) => `"${f.key}" (${f.labelFr || f.key})`)
-              .join(', ');
-
-            const verificationPrompt = `VOUS ÊTES UN AUDITEUR INDÉPENDANT DE CONTRÔLE QUALITÉ (STAGE C) POUR MEDIFLOW DZ.
-Inspectez indépendamment les ${chunk.imgs.length} image(s) originale(s) (page(s) ${chunk.startPage} à ${
-              chunk.startPage + chunk.imgs.length - 1
-            }) et comparez-les à l'extraction JSON provisoire ci-dessous pour le schéma "${batchCategory}".
-
-CLÉS AUTORISÉES : ${schemaKeysDesc}
-EN-TÊTES DÉTECTÉS : ${JSON.stringify(envelope.detectedHeaders)}
-LIGNES EXTRAITES PROVISOIRES (${batchRows.length} ligne(s)) :
-${JSON.stringify(batchRows)}
-
-VÉRIFIEZ IMPÉRATIVEMENT LES 12 CRITÈRES SUIVANTS :
-1. COMPTAGE INDÉPENDANT : Comptez vous-même le nombre réel de lignes de données visibles sur chaque page (en excluant en-têtes, titres, totaux, cachets et signatures) et indiquez-le dans "observedDataRowCount" et "pageRowCounts".
-2. MANIFESTE DE PROVENANCE : Listez chaque ligne réelle observée dans "sourceRowManifest": [{"page": <numéro>, "row": <index sur page>}], et assurez-vous que chaque élément de "correctedRows" conserve "_sourcePage" et "_sourceRowNumber".
-3. AUCUNE OMISSION NI TRONCATURE : Aucune ligne réelle du tableau n'a été oubliée ni tronquée (début, milieu, bas de page), y compris les lignes similaires légitimes ou partiellement illisibles.
-4. AUCUN DÉCALAGE DE COLONNE : Aucune valeur n'est décalée vers la gauche ou la droite à cause d'une cellule vide (notamment en RTL arabe ou LTR français).
-5. CELLULES VIDES : Chaque cellule vide dans l'image reste "" sans emprunter la colonne voisine.
-6. CELLULES MULTI-LIGNES & FUSIONNÉES : Les morceaux d'une cellule sur plusieurs lignes restent regroupés dans la même ligne sans créer de fausse ligne vide.
-7. ZÉRO BRUIT HORS TABLEAU : Aucun titre, en-tête répété, total, cachet ou signature n'a fui dans "correctedRows".
-8. ZÉRO HALLUCINATION : Aucune valeur manquante n'a été inventée (dates, sexes, montants, montants payés, références, médicaments).
-9. FIDÉLITÉ MULTILINGUE & CHIFFRES : Les textes arabes et français ne sont ni traduits ni altérés ; les chiffres ٠-٩ sont convertis en 0-9 dans les dates/téléphones/montants.
-10. PONCTUATION INTACTE : La ponctuation interne (":", ".", "/", "-", ",", "()") n'a pas découpé de cellules.
-11. CHAMPS DOUTEUX : Toute cellule floue, illisible, coupée ou douteuse est signalée dans "_uncertainFields" (avec valeur "" si illisible).
-12. CONDITION STRICTE DE "verified" : Mettez "verified": true UNIQUEMENT si toutes les lignes correspondent exactement aux images, sans écart de comptage ni anomalie non résolue. Sinon mettez "verified": false et détaillez dans "discrepanciesFound".
-
-Répondez UNIQUEMENT en JSON valide :
-{
-  "verified": boolean,
-  "observedDataRowCount": number,
-  "pageRowCounts": [{"page": ${chunk.startPage}, "dataRows": number}],
-  "sourceRowManifest": [{"page": ${chunk.startPage}, "row": 1}],
-  "discrepanciesFound": string[],
-  "correctionsApplied": string[],
-  "correctedRows": [ ... ]
-}`;
-
-            try {
-              const stage2Res = await fetch(geminiUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  contents: [{ parts: [{ text: verificationPrompt }, ...imageParts] }],
-                  generationConfig: {
-                    temperature: 0.05,
-                    maxOutputTokens: 32768,
-                    responseMimeType: 'application/json',
+        const stageARes = await callGeminiInteraction({
+          apiKey,
+          model: visionModelRes.model,
+          requestedModel: env.GEMINI_VISION_MODEL || DEFAULT_MODELS.VISION,
+          fallbackUsed: visionModelRes.fallbackUsed,
+          stage: 'vision_structure',
+          input: [{ type: 'text', text: stageAPrompt }, ...labeledImages],
+          thinkingLevel: stageAThinking,
+          responseFormat: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                tableFound: { type: 'boolean' },
+                detectedCategory: { type: ['string', 'null'] },
+                categoryMatchesHint: { type: 'boolean' },
+                categoryAmbiguous: { type: 'boolean' },
+                candidateCategories: { type: 'array', items: { type: 'string' } },
+                multipleTablesAmbiguous: { type: 'boolean' },
+                detectedHeaders: { type: 'array', items: { type: 'string' } },
+                detectedColumnCount: { type: 'number' },
+                expectedRowCount: { type: 'number' },
+                scriptDirection: { type: 'string', enum: ['ltr', 'rtl', 'mixed'] },
+                hasRepeatedHeaders: { type: 'boolean' },
+                hasMergedCells: { type: 'boolean' },
+                hasEmptyCells: { type: 'boolean' },
+                ignoredNonTableElements: { type: 'array', items: { type: 'string' } },
+                pageRowCounts: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { pageIndex: { type: 'number' }, rowCount: { type: 'number' } },
+                    required: ['pageIndex', 'rowCount'],
                   },
-                }),
-              });
+                },
+                noTableReason: { type: 'string' },
+              },
+              required: ['tableFound', 'detectedHeaders', 'detectedColumnCount', 'expectedRowCount', 'scriptDirection'],
+            },
+          },
+          timeoutMs,
+          imageCount: imgValidation.fullPageCount,
+          cropCount: imgValidation.cropCount,
+        });
+        diagnostics.push(stageARes.diagnostics);
 
-              if (stage2Res.ok) {
-                const stage2Data: any = await stage2Res.json().catch(() => null);
-                const rawStage2Text = extractGeminiReplyText(stage2Data) || '';
-                const verifiedCheck = validateVerificationResponseJson(rawStage2Text, activeSchemaFields);
-                anySecondPassExecuted = true;
-
-                const reconciled = reconcileStageCVerification(
-                  batchRows,
-                  verifiedCheck,
-                  envelope.observedDataRowCount,
-                  envelope.pageRowCounts
-                );
-
-                batchRows = reconciled.rows;
-                if (reconciled.observedDataRowCount !== null) {
-                  batchObserved = reconciled.observedDataRowCount;
-                }
-                if (!reconciled.verified) {
-                  allBatchesVerified = false;
-                }
-                if (reconciled.rowCountDiscrepancy) {
-                  anyRowCountDiscrepancy = true;
-                }
-                reconciled.affectedPages.forEach((p) => allAffectedPages.add(p));
-                batchDiscrepancies.push(...reconciled.discrepanciesFound);
-                batchCorrections.push(...reconciled.correctionsApplied);
-              } else {
-                allBatchesVerified = false;
-                batchDiscrepancies.push(
-                  `La passe de vérification secondaire a échoué (HTTP ${stage2Res.status}) pour la page ${chunk.startPage}.`
-                );
-              }
-            } catch {
-              allBatchesVerified = false;
-              batchDiscrepancies.push(
-                'La passe de vérification secondaire a expiré ; veuillez vérifier manuellement les lignes extraites.'
-              );
-            }
-          }
-
-          if (batchObserved !== null) {
-            anyObservedCountProvided = true;
-            allObservedDataRowCount += batchObserved;
-          } else {
-            allObservedDataRowCount += batchRows.length;
-          }
-          allProvisionalRows.push(...batchRows);
-        }
-
-        if (!firstValidEnvelope) {
+        if (!stageARes.ok) {
+          const status = stageARes.status === 429 ? 429 : stageARes.status === 413 ? 413 : stageARes.status === 504 ? 504 : 502;
           return jsonResponse(
             {
-              error: "Aucune page n'a pu être analysée avec succès.",
-              code: 'EXTRACTION_FAILED',
-              stage: separateStageA ? 'Stage B' : 'Stage A+B',
+              error: stageARes.errorMessage || "Échec de l'étape de reconnaissance de structure (Stage A).",
+              code: stageARes.errorCode || 'STAGE_A_FAILED',
+              diagnostics,
+            },
+            status
+          );
+        }
+
+        const structure = validateStageAStructureJson(stageARes.text, requestedCategory);
+        if (!structure.valid) {
+          return jsonResponse(
+            {
+              error: structure.error || 'Structure Stage A invalide.',
+              code: 'INVALID_STRUCTURE_OUTPUT',
+              diagnostics,
             },
             502
           );
         }
 
-        const resolvedCategory = lockedCat || firstValidEnvelope.detectedCategory || 'patients';
-        const finalObservedCount = anyObservedCountProvided
-          ? allObservedDataRowCount
-          : allProvisionalRows.length;
+        if (
+          !structure.tableFound ||
+          structure.multipleTablesAmbiguous ||
+          (structure.categoryAmbiguous && !structure.detectedCategory) ||
+          !structure.detectedCategory
+        ) {
+          return jsonResponse({
+            success: true,
+            category: structure.detectedCategory,
+            tableFound: structure.tableFound,
+            detectedCategory: structure.detectedCategory,
+            categoryMatchesHint: structure.categoryMatchesHint,
+            categoryAmbiguous: structure.categoryAmbiguous,
+            candidateCategories: structure.candidateCategories,
+            multipleTablesAmbiguous: structure.multipleTablesAmbiguous,
+            detectedHeaders: structure.detectedHeaders,
+            detectedColumnCount: structure.detectedColumnCount,
+            detectedRowCount: 0,
+            expectedRowCount: 0,
+            scriptDirection: structure.scriptDirection,
+            noTableReason: structure.noTableReason,
+            totalRows: 0,
+            rows: [],
+            verificationSummary: {
+              verified: false,
+              secondPassExecuted: false,
+              discrepanciesFound: [],
+              correctionsApplied: [],
+            },
+            diagnostics,
+          });
+        }
 
-        if (finalObservedCount !== allProvisionalRows.length) {
-          anyRowCountDiscrepancy = true;
-          allBatchesVerified = false;
-          batchDiscrepancies.push(
-            `Écart global du nombre de lignes : ${finalObservedCount} ligne(s) observée(s) contre ${allProvisionalRows.length} extraite(s).`
+        const resolvedCategory = structure.detectedCategory;
+        const activeSchemaFields =
+          requestedCategory === resolvedCategory && schemaOverride.length > 0
+            ? schemaOverride
+            : CATEGORY_SCHEMAS[resolvedCategory].fields;
+        const schemaKeysList = activeSchemaFields
+          .map((f: any) => `"${f.key}" (${f.labelFr || f.key} / ${f.labelAr || f.key}${f.required ? ' [requis]' : ''})`)
+          .join(', ');
+
+        // ==================== STAGE B: CELL EXTRACTION USING STAGE A STRUCTURE ====================
+        const stageBPrompt = `ÉTAPE B — EXTRACTION CELLULE PAR CELLULE HAUTE PRÉCISION (MediFlow DZ).
+Appuyez-vous STRICTEMENT sur la structure reconnue à l'Étape A :
+- Catégorie : "${resolvedCategory}"
+- Colonnes autorisées : ${schemaKeysList}
+- En-têtes détectés : ${JSON.stringify(structure.detectedHeaders)}
+- Nombre de colonnes : ${structure.detectedColumnCount}
+- Nombre de lignes attendu : ${structure.expectedRowCount}
+- Direction d'écriture : ${structure.scriptDirection}
+- En-têtes répétés : ${structure.hasRepeatedHeaders}
+- Cellules fusionnées : ${structure.hasMergedCells}
+- Cellules vides présentes : ${structure.hasEmptyCells}
+- Éléments hors tableau à ignorer : ${JSON.stringify(structure.ignoredNonTableElements)}
+
+RÈGLES ABSOLUES :
+1. Alignement strict des colonnes : une cellule vide ou "-" reste "" SANS décaler les colonnes voisines.
+2. Utilisez les images zoomées/crops pour lire précisément les petits caractères, mais NE DUPLIQUEZ JAMAIS une ligne visible à la fois sur la page complète et sur un zoom (ou sur deux crops qui se chevauchent).
+3. Préservez fidèlement l'orthographe arabe et française sans traduire. Convertissez uniquement les chiffres arabes orientaux (٠-٩) en chiffres occidentaux (0-9) pour dates, heures, téléphones et montants.
+4. Normalisez les dates complètes lisibles en YYYY-MM-DD (laissez la valeur brute ou "" + "_uncertainFields" si ambiguë ou illisible).
+5. Ne coupez jamais une cellule sur ":", ".", "/", "-", "," ou "()".
+6. N'inventez JAMAIS de valeur manquante. Toute cellule douteuse, floue, coupée ou masquée va dans "_uncertainFields".
+7. Renseignez sur CHAQUE ligne : "_sourcePage" (entier >= 1), "_sourceRowNumber" (entier >= 1 sur cette page), "_sourceRegion" (ex: "page-1-full" ou id du crop), "_fieldConfidence" ({ cleChamp: "high" | "medium" | "low" }).
+${userMessage ? `\nInstruction additionnelle : ${userMessage}` : ''}
+
+Répondez UNIQUEMENT en JSON valide :
+{
+  "tableFound": true,
+  "detectedCategory": "${resolvedCategory}",
+  "detectedHeaders": ${JSON.stringify(structure.detectedHeaders)},
+  "detectedColumnCount": ${structure.detectedColumnCount},
+  "detectedRowCount": number,
+  "scriptDirection": "${structure.scriptDirection}",
+  "rows": [ { ...champs..., "_uncertainFields": [], "_sourcePage": 1, "_sourceRowNumber": 1, "_sourceRegion": "page-1-full", "_fieldConfidence": {} } ]
+}`;
+
+        const stageBRes = await callGeminiInteraction({
+          apiKey,
+          model: visionModelRes.model,
+          requestedModel: env.GEMINI_VISION_MODEL || DEFAULT_MODELS.VISION,
+          fallbackUsed: visionModelRes.fallbackUsed,
+          stage: 'vision_extract',
+          input: [{ type: 'text', text: stageBPrompt }, ...labeledImages],
+          thinkingLevel: stageBThinking,
+          responseFormat: {
+            type: 'text',
+            mime_type: 'application/json',
+          },
+          timeoutMs,
+          imageCount: imgValidation.fullPageCount,
+          cropCount: imgValidation.cropCount,
+        });
+        diagnostics.push(stageBRes.diagnostics);
+
+        if (!stageBRes.ok) {
+          const status = stageBRes.status === 429 ? 429 : stageBRes.status === 413 ? 413 : stageBRes.status === 504 ? 504 : 502;
+          return jsonResponse(
+            {
+              error: stageBRes.errorMessage || "Échec de l'extraction des lignes (Stage B).",
+              code: stageBRes.errorCode || 'STAGE_B_FAILED',
+              diagnostics,
+            },
+            status
           );
         }
 
-        const processingIncomplete = unprocessedPages.length > 0;
-        if (processingIncomplete || allAmbiguousColumns.length > 0) {
-          allBatchesVerified = false;
+        const envelope = validateVisionExtractionEnvelope(stageBRes.text, resolvedCategory, activeSchemaFields);
+        if (!envelope.valid) {
+          return jsonResponse(
+            {
+              error: envelope.error || "La réponse d'extraction (Stage B) est invalide.",
+              code: 'INVALID_EXTRACTION_OUTPUT',
+              diagnostics,
+            },
+            502
+          );
         }
 
-        const finalManualReviewRequired =
-          !anySecondPassExecuted ||
-          !allBatchesVerified ||
-          anyRowCountDiscrepancy ||
-          processingIncomplete ||
-          allAmbiguousColumns.length > 0;
-
+        let finalRows = envelope.rows;
         const verificationSummary = {
-          verified: anySecondPassExecuted && allBatchesVerified && !anyRowCountDiscrepancy && !processingIncomplete,
-          secondPassExecuted: anySecondPassExecuted,
-          discrepanciesFound: Array.from(new Set(batchDiscrepancies)),
-          correctionsApplied: Array.from(new Set(batchCorrections)),
-          observedDataRowCount: finalObservedCount,
-          pageRowCounts: allPageRowCounts,
-          sourceRowManifest: allProvisionalRows
-            .filter((r) => typeof r._sourcePage === 'number' && typeof r._sourceRowNumber === 'number')
-            .map((r) => ({ page: r._sourcePage, row: r._sourceRowNumber })),
-          rowCountDiscrepancy: anyRowCountDiscrepancy,
-          affectedPages: Array.from(allAffectedPages).sort((a, b) => a - b),
-          manualReviewRequired: finalManualReviewRequired,
-          processingIncomplete,
-          unprocessedPages,
+          verified: false,
+          secondPassExecuted: false,
+          discrepanciesFound: [] as string[],
+          correctionsApplied: [] as string[],
+          expectedRowCount: structure.expectedRowCount,
         };
 
-        const stageStates = {
-          structureDetected: anyStructureDetected || firstValidEnvelope.tableFound,
-          dataExtracted: anyDataExtracted || allProvisionalRows.length > 0,
-          independentVerificationCompleted: anySecondPassExecuted,
-          manualReviewRequired: finalManualReviewRequired,
-        };
+        // ==================== STAGE C: INDEPENDENT VERIFICATION ====================
+        if (finalRows.length > 0) {
+          const stageCPrompt = `ÉTAPE C — VÉRIFICATION INDÉPENDANTE (AUDITEUR QUALITÉ MEDIFLOW DZ).
+Comparez les ${finalRows.length} ligne(s) extraites à l'Étape B directement aux images originales et aux zooms/crops.
+
+CATÉGORIE : "${resolvedCategory}"
+CLÉS AUTORISÉES : ${schemaKeysList}
+STRUCTURE STAGE A : ${structure.expectedRowCount} ligne(s) attendues, ${structure.detectedColumnCount} colonnes, en-têtes=${JSON.stringify(structure.detectedHeaders)}
+LIGNES STAGE B :
+${JSON.stringify(finalRows)}
+
+CONTRÔLES OBLIGATOIRES (12 POINTS) :
+1. Nombre de lignes exact : aucune omission silencieuse ni troncature (début, milieu, fin de chaque page).
+2. Aucune ligne dupliquée provenant de crops/zooms qui se chevauchent ou d'un en-tête répété.
+3. Aucun décalage de colonne autour des cellules vides (LTR ou RTL).
+4. Dates valides et exactes (YYYY-MM-DD si sans ambiguïté, sinon valeur brute + _uncertainFields).
+5. Numéros de téléphone préservés avec zéros initiaux.
+6. Montants/tarifs/chiffres exacts en chiffres occidentaux 0-9.
+7. Orthographe arabe et française intacte sans traduction.
+8. Cellules multi-lignes fusionnées proprement dans leur ligne d'origine.
+9. Aucun total/cachet/signature/titre hors tableau infiltré.
+10. Aucune valeur manquante inventée.
+11. Toute cellule douteuse ou floue marquée dans "_uncertainFields".
+12. Provenance conservée ("_sourcePage", "_sourceRowNumber", "_sourceRegion").
+
+Si vous supprimez une ligne (doublon de crop, total ou en-tête), expliquez-le EXPLICITEMENT dans "correctionsApplied".
+Ne marquez "verified": true QUE si tous les contrôles passent sans écart non résolu.
+
+Répondez UNIQUEMENT en JSON valide :
+{
+  "verified": boolean,
+  "discrepanciesFound": string[],
+  "correctionsApplied": string[],
+  "correctedRows": [ ... ]
+}`;
+
+          const stageCRes = await callGeminiInteraction({
+            apiKey,
+            model: verifyModelRes.model,
+            requestedModel: env.GEMINI_VISION_VERIFY_MODEL || DEFAULT_MODELS.VISION_VERIFY,
+            fallbackUsed: verifyModelRes.fallbackUsed,
+            stage: 'vision_verify',
+            input: [{ type: 'text', text: stageCPrompt }, ...labeledImages],
+            thinkingLevel: stageCThinking,
+            responseFormat: {
+              type: 'text',
+              mime_type: 'application/json',
+            },
+            timeoutMs,
+            imageCount: imgValidation.fullPageCount,
+            cropCount: imgValidation.cropCount,
+          });
+          diagnostics.push(stageCRes.diagnostics);
+
+          if (stageCRes.ok) {
+            const parsedStageC = validateVerificationResponseJson(stageCRes.text, activeSchemaFields);
+            const reconciled = reconcileStageBAndStageC({
+              stageBRows: finalRows,
+              stageC: parsedStageC,
+              expectedRowCount: structure.expectedRowCount,
+            });
+            finalRows = reconciled.rows;
+            verificationSummary.verified = reconciled.verified;
+            verificationSummary.secondPassExecuted = parsedStageC.valid;
+            verificationSummary.discrepanciesFound = reconciled.discrepanciesFound;
+            verificationSummary.correctionsApplied = reconciled.correctionsApplied;
+          } else {
+            verificationSummary.verified = false;
+            verificationSummary.secondPassExecuted = false;
+            verificationSummary.discrepanciesFound.push(
+              `La vérification indépendante (Stage C) n'a pas pu aboutir (${stageCRes.errorCode || 'ERROR'}). Veuillez vérifier manuellement les lignes.`
+            );
+          }
+        }
 
         return jsonResponse({
           success: true,
           category: resolvedCategory,
-          tableFound: firstValidEnvelope.tableFound && allProvisionalRows.length > 0,
+          tableFound: finalRows.length > 0,
           detectedCategory: resolvedCategory,
-          categoryMatchesHint: firstValidEnvelope.categoryMatchesHint,
-          categoryAmbiguous: firstValidEnvelope.categoryAmbiguous,
-          candidateCategories: firstValidEnvelope.candidateCategories,
-          multipleTablesAmbiguous: firstValidEnvelope.multipleTablesAmbiguous,
-          detectedHeaders:
-            allDetectedHeaders.size > 0
-              ? Array.from(allDetectedHeaders)
-              : firstValidEnvelope.detectedHeaders,
-          detectedColumnCount: firstValidEnvelope.detectedColumnCount,
-          detectedRowCount: allProvisionalRows.length,
-          observedDataRowCount: finalObservedCount,
-          uploadedPages: images.length,
-          pageRowCounts: allPageRowCounts,
-          tablesPerPage: allTablesPerPage,
-          columnMappings: allColumnMappings,
-          tableRegions: allTableRegions,
-          ambiguousColumns: allAmbiguousColumns,
-          scriptDirection: firstValidEnvelope.scriptDirection,
-          noTableReason: firstValidEnvelope.noTableReason,
-          totalRows: allProvisionalRows.length,
-          rows: allProvisionalRows,
-          stageStates,
+          categoryMatchesHint: structure.categoryMatchesHint,
+          categoryAmbiguous: structure.categoryAmbiguous,
+          candidateCategories: structure.candidateCategories,
+          multipleTablesAmbiguous: structure.multipleTablesAmbiguous,
+          detectedHeaders: structure.detectedHeaders,
+          detectedColumnCount: structure.detectedColumnCount,
+          detectedRowCount: finalRows.length,
+          expectedRowCount: structure.expectedRowCount,
+          scriptDirection: structure.scriptDirection,
+          noTableReason: envelope.noTableReason,
+          totalRows: finalRows.length,
+          rows: finalRows,
           verificationSummary,
+          diagnostics,
         });
       } catch {
-        return jsonResponse(
-          {
-            error: "Erreur interne lors de l'analyse visuelle.",
-            code: 'INTERNAL_ERROR',
-          },
-          500
-        );
+        return jsonResponse({ error: "Erreur interne lors de l'analyse visuelle.", code: 'INTERNAL_ERROR' }, 500);
       }
     }
 

@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   lockSession: (token) => ipcRenderer.invoke('auth:lock', token),
   unlockSession: (token, password) => ipcRenderer.invoke('auth:unlock', { token, password }),
   createUserAccount: (token, user, password) => ipcRenderer.invoke('auth:create-user', { token, user, password }),
+  updateUserAccess: (token, payload) => ipcRenderer.invoke('auth:update-user-access', { token, ...payload }),
   changeUserPassword: (token, payload) => ipcRenderer.invoke('auth:change-password', { token, ...payload }),
   deleteUserAccount: (token, userId) => ipcRenderer.invoke('auth:delete-user', { token, userId }),
   toggleUserActiveStatus: (token, userId, isActive) => ipcRenderer.invoke('auth:toggle-user-active', { token, userId, isActive }),

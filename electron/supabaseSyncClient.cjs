@@ -1531,6 +1531,24 @@ class SupabaseSyncClient {
     return res;
   }
 
+  async updateUserAccess(token, payload) {
+    const effectiveToken = token || this.currentSession?.token;
+    const res = await this.makeRequest(
+      '/users/update-access',
+      'POST',
+      {
+        userId: payload?.userId,
+        role: payload?.role,
+        customPermissions: payload?.customPermissions ?? null,
+      },
+      effectiveToken
+    );
+    if (res?.success) {
+      await this.syncDown(effectiveToken).catch(() => {});
+    }
+    return res;
+  }
+
   async toggleUserActive(token, userId, isActive) {
     const effectiveToken = token || this.currentSession?.token;
     const res = await this.makeRequest(

@@ -6,8 +6,7 @@
 
 const crypto = require('crypto');
 const database = require('./database.cjs');
-
-const SESSION_INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
+const rbac = require('./rbac.cjs');
 
 function hashPassword(password, saltHex) {
   const salt = Buffer.from(saltHex, 'hex');
@@ -247,6 +246,8 @@ function setupInitialCabinetAndAdmin(payload) {
         username: usernameClean,
         displayName: displayNameClean,
         role: 'ADMIN',
+        customPermissions: null,
+        permissions: rbac.resolvePermissions('ADMIN', null),
         isActive: true,
         createdAt: now,
       };
@@ -348,7 +349,16 @@ function loginUser(username, password) {
     }
 
     const userData = JSON.parse(userRow.data);
+    const authoritativeRole = rbac.normalizeUserRole(userRow.role || userData.role, 'SECRETARY');
+    const customPermissions = rbac.normalizeCustomPermissions(
+      authoritativeRole,
+      userData.customPermissions ?? null
+    );
+    const permissions = rbac.resolvePermissions(authoritativeRole, customPermissions);
     const now = new Date().toISOString();
+    userData.role = authoritativeRole;
+    userData.customPermissions = customPermissions;
+    userData.permissions = permissions;
     userData.lastLoginAt = now;
 
     // Update lastLoginAt in users table
@@ -369,7 +379,7 @@ function loginUser(username, password) {
     db.prepare(`
       INSERT INTO auth_sessions (token, user_id, username, role, display_name, created_at, last_activity_at, is_locked)
       VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-    `).run(token, userRow.id, userData.username, userData.role, userData.displayName, now, now);
+    `).run(token, userRow.id, userData.username, authoritativeRole, userData.displayName, now, now);
 
     if (mustChange) {
       return {
@@ -382,7 +392,9 @@ function loginUser(username, password) {
           userId: userRow.id,
           username: userData.username,
           displayName: userData.displayName,
-          role: userData.role,
+          role: authoritativeRole,
+          customPermissions,
+          permissions,
           isLocked: false,
           lastActivityAt: now,
         },
@@ -399,7 +411,9 @@ function loginUser(username, password) {
         userId: userRow.id,
         username: userData.username,
         displayName: userData.displayName,
-        role: userData.role,
+        role: authoritativeRole,
+        customPermissions,
+        permissions,
         isLocked: false,
         lastActivityAt: now,
       },
@@ -423,14 +437,29 @@ function validateSession(token) {
       return { valid: false };
     }
 
-    const lastAct = new Date(sess.last_activity_at).getTime();
-    if (Date.now() - lastAct > SESSION_INACTIVITY_TIMEOUT_MS) {
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(sess.user_id);
+    if (!userRow || userRow.is_active === 0) {
       db.prepare('DELETE FROM auth_sessions WHERE token = ?').run(token);
-      return { valid: false, expired: true };
+      return { valid: false };
     }
 
+    let userData = {};
+    try {
+      userData = userRow.data ? JSON.parse(userRow.data) : {};
+    } catch {}
+    const authoritativeRole = rbac.normalizeUserRole(userRow.role || sess.role, 'SECRETARY');
+    const customPermissions = rbac.normalizeCustomPermissions(
+      authoritativeRole,
+      userData.customPermissions ?? null
+    );
+    const permissions = rbac.resolvePermissions(authoritativeRole, customPermissions);
+
     const now = new Date().toISOString();
-    db.prepare('UPDATE auth_sessions SET last_activity_at = ? WHERE token = ?').run(now, token);
+    db.prepare('UPDATE auth_sessions SET last_activity_at = ?, role = ? WHERE token = ?').run(
+      now,
+      authoritativeRole,
+      token
+    );
 
     return {
       valid: true,
@@ -438,8 +467,10 @@ function validateSession(token) {
         token: sess.token,
         userId: sess.user_id,
         username: sess.username,
-        role: sess.role,
-        displayName: sess.display_name,
+        role: authoritativeRole,
+        customPermissions,
+        permissions,
+        displayName: userRow.display_name || sess.display_name,
         isLocked: Boolean(sess.is_locked),
         lastActivityAt: now,
       },
@@ -510,18 +541,21 @@ function createUserAccount(requestingToken, userPayload, password) {
   }
 
   const val = validateSession(requestingToken);
-  if (!val.valid || val.session.role !== 'ADMIN') {
+  if (!val.valid || !rbac.hasPermission(val.session, 'users.create')) {
     return { success: false, error: 'Accès non autorisé. Seul un administrateur peut créer des comptes.' };
   }
 
   const rawUser = userPayload || {};
   const username = rawUser.username;
   const displayName = rawUser.displayName || rawUser.fullName || rawUser.username;
-  const role = rawUser.role;
+  const role = String(rawUser.role || '').trim().toUpperCase();
   const effectivePassword = password || rawUser.password;
 
   if (!username?.trim() || !displayName?.trim() || !role) {
     return { success: false, error: 'Nom d\'utilisateur, nom complet et rôle sont requis.' };
+  }
+  if (!rbac.USER_ROLES.includes(role)) {
+    return { success: false, error: 'Rôle utilisateur invalide.' };
   }
   if (!effectivePassword || effectivePassword.length < 10) {
     return { success: false, error: 'Le mot de passe doit contenir au moins 10 caractères.' };
@@ -537,12 +571,19 @@ function createUserAccount(requestingToken, userPayload, password) {
 
     const userId = `usr-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const now = new Date().toISOString();
+    const canSetCustomPerms = rbac.hasPermission(val.session, 'users.manage_permissions');
+    const customPermissions = canSetCustomPerms
+      ? rbac.normalizeCustomPermissions(role, rawUser.customPermissions ?? null)
+      : null;
+    const permissions = rbac.resolvePermissions(role, customPermissions);
 
     const newUser = {
       id: userId,
       username: usernameClean,
       displayName: displayName.trim(),
       role,
+      customPermissions,
+      permissions,
       isActive: true,
       createdAt: now,
     };
@@ -567,6 +608,169 @@ function createUserAccount(requestingToken, userPayload, password) {
   } catch (err) {
     console.error('[Auth] Error creating user:', err);
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Update an employee's role and granular RBAC custom permissions (Local SQLite mode)
+ */
+function updateUserAccess(requestingToken, payload) {
+  const db = database.getDbInstance();
+  if (!db) {
+    return { success: false, error: 'Base de données SQLite non disponible.' };
+  }
+
+  const val = validateSession(requestingToken);
+  if (!val.valid) {
+    return { success: false, error: 'Session invalide ou expirée.' };
+  }
+
+  // Re-load requesting actor from SQLite users table (authoritative source of truth)
+  const actorRow = db.prepare('SELECT * FROM users WHERE id = ?').get(val.session.userId);
+  if (!actorRow || actorRow.is_active === 0) {
+    return { success: false, error: 'Session invalide ou compte désactivé.' };
+  }
+  let actorData = {};
+  try {
+    actorData = actorRow.data ? JSON.parse(actorRow.data) : {};
+  } catch {}
+  const actorRole = rbac.normalizeUserRole(actorRow.role, 'SECRETARY');
+  const actorCustom = rbac.normalizeCustomPermissions(actorRole, actorData.customPermissions ?? null);
+  const actorPermissions = rbac.resolvePermissions(actorRole, actorCustom);
+
+  if (!rbac.hasPermission({ role: actorRole, permissions: actorPermissions }, 'users.manage_permissions')) {
+    return {
+      success: false,
+      forbidden: true,
+      error: 'Accès non autorisé. Permission requise : gestion des droits utilisateurs.',
+    };
+  }
+
+  const targetUserId = String(payload?.userId || '').trim();
+  if (!targetUserId) {
+    return { success: false, error: 'Identifiant utilisateur manquant.' };
+  }
+
+  try {
+    const targetRow = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId);
+    if (!targetRow) {
+      return { success: false, error: 'Utilisateur introuvable.' };
+    }
+
+    const rawRoleInput = payload?.role;
+    let targetRole;
+    if (rawRoleInput !== undefined && rawRoleInput !== null && String(rawRoleInput).trim() !== '') {
+      const upperRole = String(rawRoleInput).trim().toUpperCase();
+      if (!rbac.USER_ROLES.includes(upperRole)) {
+        return { success: false, error: 'Rôle utilisateur invalide.' };
+      }
+      targetRole = upperRole;
+    } else {
+      targetRole = rbac.normalizeUserRole(targetRow.role, 'SECRETARY');
+    }
+
+    const rawCustomInput =
+      payload?.customPermissions !== undefined
+        ? payload.customPermissions
+        : payload?.permissions !== undefined
+          ? payload.permissions
+          : null;
+    const normalizedCustom = rbac.normalizeCustomPermissions(targetRole, rawCustomInput);
+    const resolvedPermissions = rbac.resolvePermissions(targetRole, normalizedCustom);
+
+    // Protect clinic owner account (owner_admin_id stores username or user id)
+    let clinicRow = null;
+    try {
+      clinicRow = db.prepare('SELECT owner_admin_id FROM clinics LIMIT 1').get();
+    } catch {}
+    const ownerRef = String(clinicRow?.owner_admin_id || '').trim();
+    const isClinicOwner =
+      Boolean(ownerRef) &&
+      (targetRow.id === ownerRef ||
+        String(targetRow.username || '').trim().toLowerCase() === ownerRef.toLowerCase());
+
+    if (isClinicOwner) {
+      if (targetRole !== 'ADMIN') {
+        return {
+          success: false,
+          error: "Impossible de rétrograder l'administrateur propriétaire du cabinet.",
+        };
+      }
+      if (!resolvedPermissions['users.manage_permissions']) {
+        return {
+          success: false,
+          error: "Impossible de retirer la gestion des droits à l'administrateur propriétaire du cabinet.",
+        };
+      }
+    }
+
+    // Protect last active ADMIN from demotion or losing permission management
+    if (targetRow.role === 'ADMIN' && targetRow.is_active === 1) {
+      const activeAdminsRow = db
+        .prepare("SELECT COUNT(*) as count FROM users WHERE role = 'ADMIN' AND is_active = 1")
+        .get();
+      const activeAdminCount = activeAdminsRow ? activeAdminsRow.count : 0;
+
+      if (targetRole !== 'ADMIN' && activeAdminCount <= 1) {
+        return {
+          success: false,
+          error: 'Impossible de rétrograder le dernier administrateur actif du cabinet.',
+        };
+      }
+      if (!resolvedPermissions['users.manage_permissions'] && activeAdminCount <= 1) {
+        return {
+          success: false,
+          error: 'Impossible de retirer la gestion des droits au dernier administrateur actif du cabinet.',
+        };
+      }
+    }
+
+    let existingData = {};
+    try {
+      existingData = targetRow.data ? JSON.parse(targetRow.data) : {};
+    } catch {}
+
+    const now = new Date().toISOString();
+    const updatedUser = {
+      ...existingData,
+      id: targetRow.id,
+      username: targetRow.username,
+      displayName: existingData.displayName || targetRow.display_name || targetRow.username,
+      role: targetRole,
+      customPermissions: normalizedCustom,
+      permissions: resolvedPermissions,
+      isActive: targetRow.is_active === 1,
+      createdAt: existingData.createdAt || targetRow.created_at,
+      updatedAt: now,
+    };
+
+    const updateTx = db.transaction(() => {
+      db.prepare('UPDATE users SET role = ?, data = ? WHERE id = ?').run(
+        targetRole,
+        JSON.stringify(updatedUser),
+        targetRow.id
+      );
+
+      db.prepare('UPDATE auth_sessions SET role = ? WHERE user_id = ?').run(
+        targetRole,
+        targetRow.id
+      );
+
+      const overrideCount = normalizedCustom ? Object.keys(normalizedCustom).length : 0;
+      logSecurityAuditEvent(
+        'USER_ACCESS_UPDATED',
+        actorRow.id,
+        targetRow.id,
+        `Accès mis à jour pour @${targetRow.username} : rôle=${targetRole}, surcharges=${overrideCount}`
+      );
+    });
+
+    updateTx();
+
+    return { success: true, user: updatedUser };
+  } catch (err) {
+    console.error('[Auth] Error updating user access:', err);
+    return { success: false, error: err?.message || String(err) };
   }
 }
 
@@ -1514,6 +1718,7 @@ module.exports = {
   lockSession,
   unlockSession,
   createUserAccount,
+  updateUserAccess,
   changeUserPassword,
   deleteUserAccount,
   toggleUserActiveStatus,

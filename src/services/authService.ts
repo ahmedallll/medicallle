@@ -553,7 +553,15 @@ export class AuthService {
     payload: { role: UserRole; customPermissions?: Record<string, boolean> | null }
   ): Promise<AuthOperationResult> {
     if (this.isElectron) {
-      return (window as any).electronAPI.updateUserAccess(token, {
+      const api = (window as any).electronAPI;
+      if (typeof api?.updateUserAccess !== 'function') {
+        return {
+          success: false,
+          error:
+            "La mise à jour des droits d'accès n'est pas disponible dans le pont Electron actuel. Veuillez redémarrer ou mettre à jour l'application.",
+        };
+      }
+      return api.updateUserAccess(token, {
         userId,
         role: payload.role,
         customPermissions: payload.customPermissions ?? null,

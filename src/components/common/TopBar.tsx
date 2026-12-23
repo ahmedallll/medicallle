@@ -216,14 +216,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                 if (searchQuery.trim().length >= 2) setShowDropdown(true);
               }}
               placeholder={t('topbar.searchPlaceholder')}
-              className="w-full ps-9 pe-10 py-1.5 bg-slate-100/90 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-[#1265F4] focus:ring-2 focus:ring-[#1265F4]/20 transition-all"
+              className="w-full ps-9 pe-3 py-1.5 bg-slate-100/90 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-[#1265F4] focus:ring-2 focus:ring-[#1265F4]/20 transition-all"
             />
-            <kbd
-              title={language === 'ar' ? 'اختصار: F2 للبحث عن مريض' : 'Raccourci: F2 pour rechercher un patient'}
-              className="absolute end-2.5 text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-300/80 dark:border-slate-700 pointer-events-none select-none"
-            >
-              F2
-            </kbd>
           </div>
           )}
 
@@ -288,12 +282,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* Waiting Room TV Mode button */}
           {canViewWaitingRoom && (
             <button
+              type="button"
               onClick={onOpenTvMode}
               title={t('topbar.tvMode')}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer"
+              aria-label={t('topbar.tvMode')}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer shrink-0"
             >
-              <Tv className="w-3.5 h-3.5 text-[#1265F4] dark:text-[#08B89B]" />
-              <span className="hidden xl:inline">{t('topbar.tvMode')}</span>
+              <Tv className="w-4 h-4 text-[#1265F4] dark:text-[#08B89B]" />
             </button>
           )}
 

@@ -1150,7 +1150,11 @@ function MainContent() {
         {/* Viewport Content Area */}
         <main
           dir={dir}
-          className="flex-1 overflow-y-auto p-4 lg:p-6 bg-slate-50/60 dark:bg-slate-950 transition-colors"
+          className={
+            activeModule === 'messages' && canAccessModule('messages')
+              ? 'flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden px-4 py-3 lg:px-5 lg:py-3.5 bg-[#F4F7FC] dark:bg-slate-950 transition-colors'
+              : 'flex-1 overflow-y-auto p-4 lg:p-6 bg-slate-50/60 dark:bg-slate-950 transition-colors'
+          }
         >
           {accessNotice && (
             <div className="max-w-7xl mx-auto mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-xs font-semibold flex items-center justify-between gap-3">
@@ -1227,7 +1231,13 @@ function MainContent() {
           )}
 
           <WorkspaceErrorBoundary>
-            <div className="min-h-full min-w-0 max-w-7xl mx-auto">
+            <div
+              className={
+                activeModule === 'messages' && canAccessModule('messages')
+                  ? 'flex-1 min-h-0 min-w-0 w-full flex flex-col overflow-hidden'
+                  : 'min-h-full min-w-0 max-w-7xl mx-auto'
+              }
+            >
               {activeModule === 'dashboard' && (
                 <DashboardView
                   key={`dashboard-${remoteSyncKey}-${dataRefreshKey}`}

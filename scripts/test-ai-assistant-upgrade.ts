@@ -23,8 +23,17 @@ import worker, {
   validateExtractedRowsJson,
   validateVisionExtractionEnvelope,
   validateVerificationResponseJson,
+  validateStageAStructureJson,
+  reconcileStageBAndStageC,
+  buildVisualQuestionSystemInstruction,
   resetRateLimiterForTests,
 } from '../worker/worker';
+import {
+  buildInteractionsRequestBody,
+  extractInteractionsText,
+  normalizeThinkingLevelForModel,
+  callGeminiInteraction,
+} from '../worker/geminiAdapter';
 import {
   AssistantDataService,
   toAlgiersDateString,
@@ -937,86 +946,81 @@ Page 2 / 2
     assert.equal(badRes.valid, false);
   });
 
-  await runTest('9.5 Worker /vision/analyze executes Stage A+B+C with optional auto category detection and preserves uncertainties', async () => {
+  await runTest('9.5 Worker /vision/analyze executes separated Stage A, Stage B, and Stage C via Gemini Interactions API and preserves uncertainties', async () => {
     resetRateLimiterForTests();
     assert.ok(ASSISTANT_CONFIG.VISION_TIMEOUT_MS >= 90000, 'VISION_TIMEOUT_MS must allow multi-stage verification');
 
-    const originalFetch = globalThis.fetch;
-    let fetchCalls = 0;
-    globalThis.fetch = (async () => {
-      fetchCalls++;
-      if (fetchCalls === 1) {
-        // Stage A + Stage B response
-        return new Response(
-          JSON.stringify({
-            candidates: [
-              {
-                content: {
-                  parts: [
-                    {
-                      text: JSON.stringify({
-                        tableFound: true,
-                        detectedCategory: 'consultations',
-                        categoryMatchesHint: true,
-                        categoryAmbiguous: false,
-                        candidateCategories: ['consultations'],
-                        multipleTablesAmbiguous: false,
-                        detectedHeaders: ['Réf. Patient', 'Nom Patient', 'Date', 'Motif', 'Diagnostic'],
-                        detectedColumnCount: 5,
-                        detectedRowCount: 1,
-                        scriptDirection: 'ltr',
-                        noTableReason: '',
-                        rows: [
-                          {
-                            patientReference: 'PAT-001',
-                            patientName: 'BENALI Amine',
-                            date: '2026-11-11',
-                            reason: 'Douleurs thoraciques : depuis 3 jours',
-                            diagnosis: 'Syndrome bronchique',
-                            _uncertainFields: [],
-                          },
-                        ],
-                      }),
-                    },
-                  ],
-                },
-              },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      // Stage C independent verification pass response
-      return new Response(
+    const makeInteractionResponse = (payload: any, usage?: any) =>
+      new Response(
         JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      verified: true,
-                      discrepanciesFound: ['Date partiellement floue confirmée comme incertaine'],
-                      correctionsApplied: ['Ajout de date dans _uncertainFields'],
-                      correctedRows: [
-                        {
-                          patientReference: 'PAT-001',
-                          patientName: 'BENALI Amine',
-                          date: '2026-11-11',
-                          reason: 'Douleurs thoraciques : depuis 3 jours',
-                          diagnosis: 'Syndrome bronchique',
-                          _uncertainFields: ['date'],
-                        },
-                      ],
-                    }),
-                  },
-                ],
-              },
-            },
+          status: 'completed',
+          steps: [
+            { type: 'thought', content: [{ type: 'text', text: 'internal hidden thought' }] },
+            { type: 'model_output', content: [{ type: 'text', text: JSON.stringify(payload) }] },
           ],
+          usage: usage || { total_input_tokens: 100, total_output_tokens: 50, total_tokens: 150 },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
+
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    const sentBodies: any[] = [];
+    globalThis.fetch = (async (_url: any, init: any) => {
+      fetchCalls++;
+      sentBodies.push(JSON.parse(String(init?.body || '{}')));
+      if (fetchCalls === 1) {
+        // Stage A — structure recognition only
+        return makeInteractionResponse({
+          tableFound: true,
+          detectedCategory: 'consultations',
+          categoryMatchesHint: true,
+          categoryAmbiguous: false,
+          candidateCategories: ['consultations'],
+          multipleTablesAmbiguous: false,
+          detectedHeaders: ['Réf. Patient', 'Nom Patient', 'Date', 'Motif', 'Diagnostic'],
+          detectedColumnCount: 5,
+          expectedRowCount: 1,
+          scriptDirection: 'ltr',
+          tableRegions: [{ page: 1, rowCount: 1, description: 'Main consultations table' }],
+          noTableReason: '',
+        });
+      }
+      if (fetchCalls === 2) {
+        // Stage B — cell extraction with provenance
+        return makeInteractionResponse({
+          rows: [
+            {
+              patientReference: 'PAT-001',
+              patientName: 'BENALI Amine',
+              date: '2026-11-11',
+              reason: 'Douleurs thoraciques : depuis 3 jours',
+              diagnosis: 'Syndrome bronchique',
+              _sourcePage: 1,
+              _sourceRowNumber: 1,
+              _uncertainFields: [],
+            },
+          ],
+        });
+      }
+      // Stage C — independent 12-point verification pass
+      return makeInteractionResponse({
+        verified: true,
+        discrepanciesFound: ['Date partiellement floue confirmée comme incertaine'],
+        correctionsApplied: ['Ajout de date dans _uncertainFields'],
+        correctedRows: [
+          {
+            patientReference: 'PAT-001',
+            patientName: 'BENALI Amine',
+            date: '2026-11-11',
+            reason: 'Douleurs thoraciques : depuis 3 jours',
+            diagnosis: 'Syndrome bronchique',
+            _sourcePage: 1,
+            _sourceRowNumber: 1,
+            _uncertainFields: ['date'],
+          },
+        ],
+      });
     }) as any;
 
     try {
@@ -1031,18 +1035,28 @@ Page 2 / 2
       const res = await worker.fetch(req, { GEMINI_API_KEY: 'test-key' });
       assert.equal(res.status, 200);
       const json: any = await res.json();
-      assert.equal(fetchCalls, 2, 'Worker must execute Stage A+B and Stage C verification pass');
+      assert.equal(fetchCalls, 3, 'Worker must execute separated Stage A, Stage B, and Stage C calls');
+      assert.equal(sentBodies[0].store, false, 'Every Interactions request must set store: false');
+      assert.equal(sentBodies[1].store, false);
+      assert.equal(sentBodies[2].store, false);
+      assert.equal(sentBodies[0].generation_config.temperature, undefined, 'Never send legacy temperature on Gemini 4');
+      assert.equal(sentBodies[0].generation_config.thinking_budget, undefined, 'Never send legacy thinking_budget on Gemini 4');
       assert.equal(json.tableFound, true);
       assert.equal(json.detectedCategory, 'consultations');
       assert.equal(json.verificationSummary.secondPassExecuted, true);
+      assert.equal(json.verificationSummary.expectedRowCount, 1);
       assert.equal(json.rows[0].reason, 'Douleurs thoraciques : depuis 3 jours');
       assert.ok(json.rows[0]._uncertainFields.includes('date'));
+      // Verify safe diagnostics never leak PII or API keys
+      const diagStr = JSON.stringify(json.diagnostics || []);
+      assert.ok(!diagStr.includes('BENALI'));
+      assert.ok(!diagStr.includes('test-key'));
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  await runTest('9.6 Worker /vision/analyze returns tableFound=false cleanly without fabricating rows when no table exists', async () => {
+  await runTest('9.6 Worker /vision/analyze returns tableFound=false cleanly without invoking Stage B/C when no table exists', async () => {
     resetRateLimiterForTests();
     const originalFetch = globalThis.fetch;
     let fetchCalls = 0;
@@ -1050,28 +1064,29 @@ Page 2 / 2
       fetchCalls++;
       return new Response(
         JSON.stringify({
-          candidates: [
+          status: 'completed',
+          steps: [
             {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      tableFound: false,
-                      detectedCategory: null,
-                      categoryMatchesHint: false,
-                      categoryAmbiguous: false,
-                      candidateCategories: [],
-                      multipleTablesAmbiguous: false,
-                      detectedHeaders: [],
-                      detectedColumnCount: 0,
-                      detectedRowCount: 0,
-                      scriptDirection: 'ltr',
-                      noTableReason: 'Document narratif sans tableau de données.',
-                      rows: [],
-                    }),
-                  },
-                ],
-              },
+              type: 'model_output',
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    tableFound: false,
+                    detectedCategory: null,
+                    categoryMatchesHint: false,
+                    categoryAmbiguous: false,
+                    candidateCategories: [],
+                    multipleTablesAmbiguous: false,
+                    detectedHeaders: [],
+                    detectedColumnCount: 0,
+                    expectedRowCount: 0,
+                    scriptDirection: 'ltr',
+                    tableRegions: [],
+                    noTableReason: 'Document narratif sans tableau de données.',
+                  }),
+                },
+              ],
             },
           ],
         }),
@@ -1090,7 +1105,7 @@ Page 2 / 2
       const res = await worker.fetch(req, { GEMINI_API_KEY: 'test-key' });
       assert.equal(res.status, 200);
       const json: any = await res.json();
-      assert.equal(fetchCalls, 1, 'Should not invoke Stage C verification when no table exists');
+      assert.equal(fetchCalls, 1, 'Should not invoke Stage B or C when no table exists');
       assert.equal(json.tableFound, false);
       assert.equal(json.rows.length, 0);
       assert.ok(json.noTableReason.includes('sans tableau'));
@@ -1099,7 +1114,7 @@ Page 2 / 2
     }
   });
 
-  await runTest('9.7 validateVisionExtractionEnvelope and validateVerificationResponseJson enforce schema hygiene', () => {
+  await runTest('9.7 validateVisionExtractionEnvelope and validateVerificationResponseJson enforce schema hygiene & default verified=false', () => {
     const envRes = validateVisionExtractionEnvelope(
       JSON.stringify({
         tableFound: true,
@@ -1123,6 +1138,219 @@ Page 2 / 2
     );
     assert.equal(verRes.valid, true);
     assert.deepEqual(verRes.rows[0]._uncertainFields, ['price']);
+
+    // Omitting `verified` must default strictly to false (never optimistically true)
+    const missingVerified = validateVerificationResponseJson(
+      JSON.stringify({
+        discrepanciesFound: [],
+        correctionsApplied: [],
+        correctedRows: [{ name: 'ECG', price: 2500 }],
+      }),
+      CATEGORY_DEFINITIONS.acts.fields
+    );
+    assert.equal(missingVerified.verified, false);
+  });
+
+  // ============================================================================
+  // PART 10: GEMINI INTERACTIONS API ADAPTER, RECONCILIATION & /vision/ask
+  // ============================================================================
+  console.log('\n--- PART 10: Interactions API Adapter, Stage Reconciliation & Visual Q&A ---');
+
+  await runTest('10.1 Interactions API body builder enforces store:false, clamps minimal->low on gemini-4-carbon, and omits legacy params', () => {
+    assert.equal(normalizeThinkingLevelForModel('gemini-4-carbon', 'minimal'), 'low');
+    assert.equal(normalizeThinkingLevelForModel('gemini-4-carbon', 'high'), 'high');
+    assert.equal(normalizeThinkingLevelForModel('gemini-3.5-flash-lite', 'minimal'), 'minimal');
+
+    const body = buildInteractionsRequestBody({
+      model: 'gemini-4-carbon',
+      input: 'Test prompt',
+      systemInstruction: 'System',
+      thinkingLevel: 'minimal',
+    });
+    assert.equal(body.store, false);
+    assert.equal(body.generation_config.thinking_level, 'low');
+    assert.equal(body.generation_config.temperature, undefined);
+    assert.equal(body.generation_config.top_p, undefined);
+    assert.equal(body.generation_config.top_k, undefined);
+    assert.equal(body.generation_config.thinking_budget, undefined);
+
+    const combined = extractInteractionsText({
+      steps: [
+        { type: 'thought', content: [{ type: 'text', text: 'SECRET THOUGHT' }] },
+        { type: 'model_output', content: [{ type: 'text', text: 'Part 1.' }] },
+        { type: 'model_output', content: [{ type: 'text', text: 'Part 2.' }] },
+      ],
+    });
+    assert.equal(combined, 'Part 1.\nPart 2.');
+    assert.ok(!combined.includes('SECRET THOUGHT'));
+  });
+
+  await runTest('10.2 callGeminiInteraction retries transient 429/503, does not retry 400, and flags truncated responses', async () => {
+    let calls429 = 0;
+    const retryRes = await callGeminiInteraction({
+      apiKey: 'secret-key-should-not-leak',
+      model: 'gemini-helium',
+      stage: 'chat',
+      input: 'PATIENT_PRIVATE_TOKEN',
+      maxRetries: 1,
+      fetchImpl: (async () => {
+        calls429++;
+        if (calls429 === 1) return new Response('rate limit', { status: 429, headers: { 'retry-after': '0.01' } });
+        return new Response(
+          JSON.stringify({
+            status: 'completed',
+            steps: [{ type: 'model_output', content: [{ type: 'text', text: 'OK' }] }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as any,
+    });
+    assert.equal(retryRes.ok, true);
+    assert.equal(calls429, 2);
+    assert.equal(retryRes.diagnostics.retryCount, 1);
+    const diagJson = JSON.stringify(retryRes.diagnostics);
+    assert.ok(!diagJson.includes('secret-key-should-not-leak'));
+    assert.ok(!diagJson.includes('PATIENT_PRIVATE_TOKEN'));
+
+    let calls400 = 0;
+    const badReqRes = await callGeminiInteraction({
+      apiKey: 'k',
+      model: 'gemini-helium',
+      stage: 'chat',
+      input: 'x',
+      maxRetries: 2,
+      fetchImpl: (async () => {
+        calls400++;
+        return new Response('bad request', { status: 400 });
+      }) as any,
+    });
+    assert.equal(badReqRes.ok, false);
+    assert.equal(calls400, 1, 'HTTP 400 must NOT retry');
+
+    const truncRes = await callGeminiInteraction({
+      apiKey: 'k',
+      model: 'gemini-4-carbon',
+      stage: 'vision_extract',
+      input: 'x',
+      maxRetries: 0,
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            status: 'incomplete',
+            finish_reason: 'max_tokens',
+            steps: [{ type: 'model_output', content: [{ type: 'text', text: '[{"name":"partial' }] }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as any,
+    });
+    assert.equal(truncRes.ok, false);
+    assert.equal(truncRes.truncated, true);
+    assert.equal(truncRes.errorCode, 'OUTPUT_TRUNCATED');
+  });
+
+  await runTest('10.3 Stage A validation & reconcileStageBAndStageC reject silent row drops, dup provenance, and row-count mismatches', () => {
+    const stageA = validateStageAStructureJson(
+      JSON.stringify({
+        tableFound: true,
+        detectedCategory: 'patients',
+        detectedHeaders: ['Nom', 'Prénom'],
+        detectedColumnCount: 2,
+        expectedRowCount: 3,
+        scriptDirection: 'ltr',
+      }),
+      'patients'
+    );
+    assert.equal(stageA.valid, true);
+    assert.equal(stageA.expectedRowCount, 3);
+
+    const stageBRows = [
+      { lastName: 'BENALI', firstName: 'Amine', _sourcePage: 1, _sourceRowNumber: 1 },
+      { lastName: 'BOUDIAF', firstName: 'Sara', _sourcePage: 1, _sourceRowNumber: 2 },
+    ];
+
+    // Silent drop (2 -> 1 without justification) must be REJECTED
+    const silentDrop = reconcileStageBAndStageC({
+      stageBRows,
+      stageC: {
+        valid: true,
+        verified: true,
+        discrepanciesFound: [],
+        correctionsApplied: [],
+        rows: [stageBRows[0]],
+      },
+      expectedRowCount: 2,
+    });
+    assert.equal(silentDrop.reconciliationSafe, false);
+    assert.equal(silentDrop.verified, false);
+    assert.equal(silentDrop.rows.length, 2);
+
+    // Duplicate provenance+content introduced by Stage C must be REJECTED
+    const dupProv = reconcileStageBAndStageC({
+      stageBRows,
+      stageC: {
+        valid: true,
+        verified: true,
+        discrepanciesFound: [],
+        correctionsApplied: [],
+        rows: [stageBRows[0], stageBRows[0]],
+      },
+      expectedRowCount: 2,
+    });
+    assert.equal(dupProv.reconciliationSafe, false);
+    assert.equal(dupProv.verified, false);
+
+    // Expected row count mismatch forces verified=false
+    const countMismatch = reconcileStageBAndStageC({
+      stageBRows,
+      stageC: {
+        valid: true,
+        verified: true,
+        discrepanciesFound: [],
+        correctionsApplied: [],
+        rows: stageBRows,
+      },
+      expectedRowCount: 5,
+    });
+    assert.equal(countMismatch.verified, false);
+  });
+
+  await runTest('10.4 Worker /vision/ask handles non-diagnostic FR/AR/Darija/EN visual Q&A', async () => {
+    resetRateLimiterForTests();
+    const sys = buildVisualQuestionSystemInstruction();
+    assert.ok(sys.includes('non diagnostic') || sys.includes('diagnostic') || sys.includes('ne posez JAMAIS'));
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          status: 'completed',
+          steps: [
+            {
+              type: 'model_output',
+              content: [{ type: 'text', text: 'Ce document présente un tableau de 5 lignes daté du 11/11/2026.' }],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as any;
+
+    try {
+      const req = new Request('https://worker.test/vision/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          question: 'Que contient ce document ?',
+          images: [{ base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', type: 'image/png' }],
+        }),
+      });
+      const res = await worker.fetch(req, { GEMINI_API_KEY: 'test-key' });
+      assert.equal(res.status, 200);
+      const json: any = await res.json();
+      assert.ok(json.answer.includes('5 lignes'));
+      assert.equal(json.mode, 'question');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   // Restore original database state

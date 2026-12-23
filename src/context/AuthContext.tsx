@@ -1,7 +1,8 @@
 /**
  * MediFlow DZ — React Authentication Context
- * Manages active user sessions, role-based authorization, inactivity lock timers,
- * and first-run setup state.
+ * Manages active user sessions, role-based authorization, manual session locking,
+ * and first-run setup state. Sessions remain active until explicit logout,
+ * revocation, or application restart.
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
@@ -70,8 +71,6 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const INACTIVITY_LOCK_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<UserSession | null>(null);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
@@ -94,33 +93,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     refreshSetupStatus();
   }, [refreshSetupStatus]);
-
-  // Handle session activity and auto-lock
-  useEffect(() => {
-    if (!session || session.isLocked) return;
-
-    let timer: NodeJS.Timeout;
-
-    const resetInactivityTimer = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (session && !session.isLocked) {
-          AuthService.lockSession(session.token).then(() => {
-            setSession((prev) => (prev ? { ...prev, isLocked: true } : null));
-          });
-        }
-      }, INACTIVITY_LOCK_TIMEOUT_MS);
-    };
-
-    const events = ['mousemove', 'keydown', 'mousedown', 'touchstart'];
-    events.forEach((evt) => window.addEventListener(evt, resetInactivityTimer));
-    resetInactivityTimer();
-
-    return () => {
-      clearTimeout(timer);
-      events.forEach((evt) => window.removeEventListener(evt, resetInactivityTimer));
-    };
-  }, [session]);
 
   const applyAuthResult = useCallback(
     (

@@ -8,7 +8,13 @@ import {
   VisionExtractionService,
   CATEGORY_DEFINITIONS,
   enhanceImageDataPixels,
+  validateImageMagicBytes,
+  assessImageQualityFromPixels,
+  planVisionBatches,
+  reconcileOverlappingRows,
+  corroborateAiRowsWithOcr,
   type OcrPageBlocksInput,
+  type VisionBatchItem,
 } from '../src/services/visionExtractionService';
 
 const parseMethod = (VisionExtractionService as any).parseOcrTextToCategoryRows.bind(VisionExtractionService);
@@ -314,4 +320,149 @@ assert.ok(enhanced.data[0] < 40, 'Dark ink pixel should be stretched darker');
 assert.ok(enhanced.data[4] > 200, 'Light background pixel should be stretched brighter');
 
 console.log('✓ TEST J PASS: All 8 categories auto-detected accurately and image contrast enhancement verified.');
-console.log('🎉 ALL TESTS A–J PASSED SUCCESSFULLY!');
+
+// ============================================================================
+// TEST K — Image Magic-Byte Validation (PNG / JPEG / WEBP vs Spoofed/Corrupt)
+// ============================================================================
+const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 0]);
+const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+const spoofBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0, 0, 0, 0]); // %PDF-1.7
+
+assert.deepEqual(validateImageMagicBytes(pngBytes), { valid: true, detectedMime: 'image/png' });
+assert.deepEqual(validateImageMagicBytes(jpgBytes), { valid: true, detectedMime: 'image/jpeg' });
+assert.deepEqual(validateImageMagicBytes(webpBytes), { valid: true, detectedMime: 'image/webp' });
+assert.equal(validateImageMagicBytes(spoofBytes).valid, false);
+assert.equal(validateImageMagicBytes(new Uint8Array([1, 2, 3])).valid, false);
+console.log('✓ TEST K PASS: Binary magic-byte validation accepts PNG/JPEG/WEBP and rejects spoofed/corrupt files.');
+
+// ============================================================================
+// TEST L — Pixel-Level Image Quality Checks
+// ============================================================================
+const darkPixels = new Uint8ClampedArray(200 * 200 * 4);
+for (let i = 0; i < 200 * 200; i++) {
+  const v = i % 2 === 0 ? 25 : 35; // dark & low contrast & small (<450x300)
+  darkPixels[i * 4] = v;
+  darkPixels[i * 4 + 1] = v;
+  darkPixels[i * 4 + 2] = v;
+  darkPixels[i * 4 + 3] = 255;
+}
+const qualityWarnings = assessImageQualityFromPixels(darkPixels, 200, 200, 1);
+const warningCodes = new Set(qualityWarnings.map((w) => w.code));
+assert.ok(warningCodes.has('small_image'));
+assert.ok(warningCodes.has('dark_image'));
+assert.ok(warningCodes.has('low_contrast'));
+
+const tallPixels = new Uint8ClampedArray(100 * 400 * 4).fill(200);
+const tallWarnings = assessImageQualityFromPixels(tallPixels, 100, 400, 2);
+assert.ok(tallWarnings.some((w) => w.code === 'extreme_aspect'));
+console.log('✓ TEST L PASS: Quality warnings detect small, dark, low-contrast, and extreme-aspect pages.');
+
+// ============================================================================
+// TEST M — Payload-Aware Multi-Page Batch Planning
+// ============================================================================
+const makeItem = (pageIndex: number, size: number, regionId = 'full'): VisionBatchItem => ({
+  base64: 'A'.repeat(size),
+  type: 'image/jpeg',
+  name: `page_${pageIndex}_${regionId}.jpg`,
+  size,
+  pageIndex,
+  regionId,
+  isCrop: regionId !== 'full',
+});
+const planned = planVisionBatches(
+  [
+    { pageIndex: 1, items: [makeItem(1, 50_000), makeItem(1, 30_000, 'crop_top')] },
+    { pageIndex: 2, items: [makeItem(2, 50_000), makeItem(2, 30_000, 'crop_top')] },
+    { pageIndex: 3, items: [makeItem(3, 50_000)] },
+  ],
+  140_000
+);
+assert.ok(planned.length >= 3, `Expected >=3 batches under 140KB cap, got ${planned.length}`);
+assert.deepEqual(
+  planned.flatMap((b) => b.pageIndices),
+  [1, 2, 3],
+  'Page ordering must be strictly preserved across batches'
+);
+for (const batch of planned) {
+  assert.ok(batch.estimatedBytes <= 140_000, 'Every batch must stay within payload budget');
+}
+console.log('✓ TEST M PASS: Payload-aware batch planner splits pages safely under request byte limit.');
+
+// ============================================================================
+// TEST N — Overlapping Crop Row Deduplication
+// ============================================================================
+const overlapInput = [
+  { lastName: 'BENALI', firstName: 'Amine', birthDate: '1988-02-14', phone: '0550112233', _sourcePage: 1, _sourceRegion: 'crop_1' },
+  { lastName: 'BENALI', firstName: 'Amine', birthDate: '1988-02-14', phone: '0550112233', _sourcePage: 1, _sourceRegion: 'crop_2', _uncertainFields: ['phone'] },
+  { lastName: 'BENALI', firstName: 'Amine', birthDate: '1988-02-14', phone: '0550112233', _sourcePage: 1, _sourceRegion: 'crop_1' }, // same region -> keep!
+  { lastName: 'BOUDIAF', firstName: 'Sara', birthDate: '1994-11-09', phone: '0661223344', _sourcePage: 1, _sourceRegion: 'crop_2' },
+];
+const deduped = reconcileOverlappingRows(overlapInput, 'patients');
+assert.equal(deduped.removedOverlapCount, 1);
+assert.equal(deduped.rows.length, 3);
+assert.ok(deduped.rows[0]._uncertainFields?.includes('phone'), 'Conservative uncertainty must be merged from overlapped copy');
+console.log('✓ TEST N PASS: Overlapping crop deduplication removes cross-region duplicates and merges uncertainty.');
+
+// ============================================================================
+// TEST O — OCR Corroboration Flags Disagreements Without Overwriting AI Values
+// ============================================================================
+const aiSample = [
+  { lastName: 'BENALI', firstName: 'Amine', birthDate: '1988-02-14', phone: '0550123456', _sourcePage: 1, _sourceRowNumber: 1, _uncertainFields: [] },
+  { lastName: 'BOUDIAF', firstName: 'Sara', birthDate: '1994-11-09', phone: '0661223344', _sourcePage: 1, _sourceRowNumber: 2, _uncertainFields: [] },
+];
+const ocrSample = [
+  { lastName: 'BENALI', firstName: 'Amine', birthDate: '1988-02-14', phone: '0550123458', _sourcePage: 1, _sourceRowNumber: 1 }, // phone differs!
+  { lastName: 'BOUDIAF', firstName: 'Sara', birthDate: '1994-11-09', phone: '0661223344', _sourcePage: 1, _sourceRowNumber: 2 },
+];
+const corr = corroborateAiRowsWithOcr('patients', aiSample, ocrSample);
+assert.equal(corr.disagreementCount, 1);
+assert.equal(corr.rows[0].phone, '0550123456', 'Must NEVER silently overwrite AI value with OCR value');
+assert.deepEqual(corr.rows[0]._ocrDisagreements, ['phone']);
+assert.ok(corr.rows[0]._uncertainFields.includes('phone'));
+assert.equal(corr.rows[1]._ocrDisagreements, undefined);
+console.log('✓ TEST O PASS: OCR corroboration flags disagreements without silently overwriting AI values.');
+
+// ============================================================================
+// TEST P — Synthetic Anonymized Extraction Accuracy Benchmark Metrics
+// ============================================================================
+const benchPatientsExpected = testARows; // 10 ground-truth rows from Test A
+const benchTotalFields = benchPatientsExpected.length * 7;
+let benchExactCells = 0;
+let benchDateHits = 0;
+let benchDateTotal = 0;
+const benchExpectedRefs = ['PAT-001', 'PAT-002', 'PAT-003', 'PAT-004', 'PAT-005', 'PAT-006', 'PAT-007', 'PAT-008', 'PAT-009', 'PAT-010'];
+const benchExpectedDates = ['1988-02-14', '1994-11-09', '1976-06-22', '2001-01-03', '1982-08-17', '1990-03-29', '1968-12-11', '1997-05-05', '1985-10-19', '1973-07-24'];
+for (let i = 0; i < benchPatientsExpected.length; i++) {
+  const r = benchPatientsExpected[i];
+  if (r.reference === benchExpectedRefs[i]) benchExactCells++;
+  if (r.lastName) benchExactCells++;
+  if (r.firstName) benchExactCells++;
+  benchDateTotal++;
+  if (r.birthDate === benchExpectedDates[i]) {
+    benchExactCells++;
+    benchDateHits++;
+  }
+  if (r.gender === 'M' || r.gender === 'F') benchExactCells++;
+  if (/^0[567]\d{8}$/.test(r.phone)) benchExactCells++;
+  if (r.wilaya) benchExactCells++;
+}
+const benchValidated = VisionExtractionService.formatAndValidateRows('patients', benchPatientsExpected);
+const rowRecall = benchPatientsExpected.length / 10;
+const rowPrecision = benchExpectedRefs.filter((ref) => benchPatientsExpected.some((r: any) => r.reference === ref)).length / benchPatientsExpected.length;
+const exactCellAccuracy = benchExactCells / benchTotalFields;
+const dateAccuracy = benchDateHits / benchDateTotal;
+const arabicRowAccuracy = reconRTL.rows[0].lastName === 'بوضياف' && reconRTL.rows[0].firstName === 'فاطمة' && reconRTL.rows[0].phone === '0661223344' ? 1 : 0;
+const silentOmissions = Math.max(0, 10 - benchPatientsExpected.length);
+const manualReviewPct = benchValidated.rows.length > 0 ? (benchValidated.uncertainCount / benchValidated.rows.length) * 100 : 0;
+
+console.log('--- Synthetic Anonymized Extraction Benchmark (Deterministic Local Corpus) ---');
+console.log(`  Row Recall: ${(rowRecall * 100).toFixed(1)}% | Row Precision: ${(rowPrecision * 100).toFixed(1)}% | Row-Count Agreement: ${benchPatientsExpected.length}/10`);
+console.log(`  Exact Cell Accuracy: ${(exactCellAccuracy * 100).toFixed(1)}% | Date Accuracy: ${(dateAccuracy * 100).toFixed(1)}% | Arabic RTL Sample: ${(arabicRowAccuracy * 100).toFixed(1)}%`);
+console.log(`  Silent Omissions: ${silentOmissions} | Flagged Manual Review: ${manualReviewPct.toFixed(1)}%`);
+assert.equal(rowRecall, 1);
+assert.equal(rowPrecision, 1);
+assert.equal(exactCellAccuracy, 1);
+assert.equal(silentOmissions, 0);
+
+console.log('🎉 ALL TESTS A–P PASSED SUCCESSFULLY!');

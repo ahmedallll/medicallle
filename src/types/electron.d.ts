@@ -429,7 +429,7 @@ export interface ElectronAPI {
   lockSession?: (token: string) => Promise<{ success: boolean; error?: string }>;
   unlockSession?: (token: string, password: string) => Promise<{ success: boolean; authMode?: 'online' | 'offline' | 'local'; isOfflineSession?: boolean; offlineSessionId?: string; offlineExpiresAt?: string | null; offlineExpired?: boolean; rateLimited?: boolean; offlineErrorCode?: string; token?: string; session?: any; user?: any; isRevoked?: boolean; isOffline?: boolean; error?: string }>;
   createUserAccount?: (token: string, user: any, password: string) => Promise<{ success: boolean; user?: any; version?: number; conflict?: boolean; error?: string }>;
-  updateUserAccess?: (token: string, payload: { userId: string; role: string; customPermissions?: Record<string, boolean> | null }) => Promise<{ success: boolean; user?: any; version?: number; error?: string }>;
+  updateUserAccess?: (token: string, payload: { userId: string; role: string; customPermissions?: Record<string, boolean> | null }) => Promise<{ success: boolean; user?: any; version?: number; isRevoked?: boolean; error?: string }>;
   changeUserPassword?: (token: string, payload: any) => Promise<{ success: boolean; error?: string }>;
   deleteUserAccount?: (token: string, userId: string) => Promise<{ success: boolean; error?: string }>;
   toggleUserActiveStatus?: (token: string, userId: string, isActive: boolean) => Promise<{ success: boolean; error?: string }>;
